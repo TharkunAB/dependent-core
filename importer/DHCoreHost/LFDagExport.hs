@@ -54,7 +54,7 @@ module DHCoreHost.LFDagExport (
 ) where
 
 import Control.Monad (when)
-import DHCore.Dep.Check (CheckRoles, checkedRolesOf, wfSig)
+import DHCore.Dep.Check (CheckRoles (NoRoles), checkKind, checkedRolesOf, wfKind, wfSig)
 import DHCore.Dep.Env (
     CheckedDefs (..),
     CheckedExt (..),
@@ -131,13 +131,16 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    KTyClass (..),
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     Repl (..),
     RetVis (..),
     SlotTag (..),
+    SortTyCon (..),
     TermMode (..),
     Ty (..),
     allTagTmLen,
@@ -150,6 +153,8 @@ import DHCore.Dep.Syntax (
     instRCo,
     instTm,
     instTy,
+    kType,
+    kVal,
     lowerTy,
     reflect,
     reflects,
@@ -190,6 +195,7 @@ import DHCore.Dep.Syntax (
     substTy,
     substTys,
     substVar,
+    tArrLifted,
     tConApp,
     tConSpine,
     tagsTmTys,
@@ -221,7 +227,9 @@ import DHCore.Dep.Typing (
     SlotMultsOk (..),
     SlotsOk,
     SlotsOkM (..),
+    SomeRuntimeType (..),
     WfKind (..),
+    WfKindValHead (..),
     WfResultKind (..),
     WfSig,
     relCtx,
@@ -429,8 +437,8 @@ emitSlotTags (t : ts) = do
     emitSyn SSlotTagsCons [tId, tsId]
 
 emitKind :: Kind -> DagM NodeId
-emitKind KType = emitSyn SKType []
-emitKind (KTy a) = do
+emitKind (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) = emitSyn SKType []
+emitKind (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) a) = do
     aId <- emitTy a
     emitSyn SKTy [aId]
 emitKind (KFun m k1 k2) = do
@@ -439,7 +447,7 @@ emitKind (KFun m k1 k2) = do
     k2Id <- emitKind k2
     emitSyn SKFun [mId, k1Id, k2Id]
 emitKind (KCoFun _ _ _) = failDag "unsupported Kind KCoFun in LF fragment"
-emitKind (KUnboxed _) = failDag "unsupported Kind KUnboxed in LF fragment"
+emitKind (KTy _ _) = failDag "unsupported non-lifted Kind KTy in LF fragment"
 
 emitKinds :: [Kind] -> DagM NodeId
 emitKinds [] = emitSyn SKindsNil []
@@ -453,12 +461,12 @@ emitTy TMatchability = emitSyn STMatchability []
 emitTy (TVar x) = do
     xId <- emitNat x
     emitSyn STVar [xId]
-emitTy (TArr ModeP mf TMultMany a b) = do
+emitTy (TArr ModeP mf TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b) = do
     mfId <- emitTy mf
     aId <- emitTy a
     bId <- emitTy b
     emitSyn STArr [mfId, aId, bId]
-emitTy (TArr _ _ _ _ _) = failDag "unsupported non-Many TArr multiplicity in LF fragment"
+emitTy (TArr _ _ _ _ _ _ _) = failDag "unsupported non-lifted or non-Many TArr in LF fragment"
 emitTy (TAll ModeP mf k b) = do
     mfId <- emitTy mf
     kId <- emitKind k
@@ -522,6 +530,18 @@ emitTy (TSizeLe _ _ _) = failDag "unsupported Ty TSizeLe in LF fragment"
 emitTy (TSizeSub _ _) = failDag "unsupported Ty TSizeSub in LF fragment"
 emitTy (TDelayed _ _ _ _) = failDag "unsupported Ty TDelayed in LF fragment"
 emitTy (TSizeArr _ _) = failDag "unsupported Ty TSizeArr in LF fragment"
+emitTy TSort = failDag "unsupported Ty TSort in LF fragment"
+emitTy (TTypeHead _ _) = failDag "unsupported Ty TTypeHead in LF fragment"
+emitTy TLevity = failDag "unsupported Ty TLevity in LF fragment"
+emitTy (TLevVal _) = failDag "unsupported Ty TLevVal in LF fragment"
+emitTy TRuntimeRep = failDag "unsupported Ty TRuntimeRep in LF fragment"
+emitTy (TRepBoxed _) = failDag "unsupported Ty TRepBoxed in LF fragment"
+emitTy (TRepScalar _) = failDag "unsupported Ty TRepScalar in LF fragment"
+emitTy (TRepTuple _) = failDag "unsupported Ty TRepTuple in LF fragment"
+emitTy (TRepSum _) = failDag "unsupported Ty TRepSum in LF fragment"
+emitTy (TStatePrim _) = failDag "unsupported Ty TStatePrim in LF fragment"
+emitTy (TUnboxedTuple _ _) = failDag "unsupported Ty TUnboxedTuple in LF fragment"
+emitTy (TUnboxedSum _ _) = failDag "unsupported Ty TUnboxedSum in LF fragment"
 
 emitTys :: [Ty] -> DagM NodeId
 emitTys [] = emitSyn STysNil []
@@ -902,17 +922,17 @@ emitThick (Succ c) (Succ x) = do
             pure (nid, Nothing)
 
 emitShiftKind :: Nat -> Kind -> DagM (NodeId, Kind)
-emitShiftKind c KType = do
+emitShiftKind c (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) = do
     cId <- emitNat c
     nid <- emitMeta MShiftKindType [cId]
-    pure (nid, KType)
-emitShiftKind c (KTy t) = do
+    pure (nid, kType)
+emitShiftKind c (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) t) = do
     (pId, t') <- emitShiftTy c t
     cId <- emitNat c
     tId <- emitTy t
     t'Id <- emitTy t'
     nid <- emitMeta MShiftKindTy [cId, tId, t'Id, pId]
-    pure (nid, KTy t')
+    pure (nid, kVal t')
 emitShiftKind c (KFun m k1 k2) = do
     (pm, m') <- emitShiftTy c m
     (pk1, k1') <- emitShiftKind c k1
@@ -940,7 +960,7 @@ emitShiftTy c (TVar x) = do
     yId <- emitNat y
     nid <- emitMeta MShiftTyVar [cId, xId, yId, pId]
     pure (nid, TVar y)
-emitShiftTy c (TArr ModeP mf TMultMany a b) = do
+emitShiftTy c (TArr ModeP mf TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b) = do
     (pmf, mf') <- emitShiftTy c mf
     (pa, a') <- emitShiftTy c a
     (pb, b') <- emitShiftTy c b
@@ -952,7 +972,7 @@ emitShiftTy c (TArr ModeP mf TMultMany a b) = do
     a'Id <- emitTy a'
     b'Id <- emitTy b'
     nid <- emitMeta MShiftTyArr [cId, mfId, aId, bId, mf'Id, a'Id, b'Id, pmf, pa, pb]
-    pure (nid, TArr ModeP mf' TMultMany a' b')
+    pure (nid, tArrLifted ModeP mf' TMultMany a' b')
 emitShiftTy c (TAll ModeP mf k b) = do
     (pmf, mf') <- emitShiftTy c mf
     (pk, k') <- emitShiftKind c k
@@ -1484,19 +1504,19 @@ emitSubstVar (Repl t r e) Nothing = do
     pure (nid, t)
 
 emitSubstKind :: Nat -> Repl -> Kind -> DagM (NodeId, Kind)
-emitSubstKind c s KType = do
+emitSubstKind c s (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) = do
     cId <- emitNat c
     sId <- emitRepl s
     nid <- emitMeta MSubstKindType [cId, sId]
-    pure (nid, KType)
-emitSubstKind c s (KTy t) = do
+    pure (nid, kType)
+emitSubstKind c s (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) t) = do
     (pt, t') <- emitSubstTy c s t
     cId <- emitNat c
     sId <- emitRepl s
     tId <- emitTy t
     t'Id <- emitTy t'
     nid <- emitMeta MSubstKindTy [cId, sId, tId, t'Id, pt]
-    pure (nid, KTy t')
+    pure (nid, kVal t')
 emitSubstKind c s (KFun m k1 k2) = do
     (psr, s') <- emitShiftRepl Zero s
     (pm, m') <- emitSubstTy c s m
@@ -1531,7 +1551,7 @@ emitSubstTy c s (TVar x) = do
     resId <- emitTy res
     nid <- emitMeta MSubstTyVar [cId, sId, xId, mnId, resId, pth, psv]
     pure (nid, res)
-emitSubstTy c s (TArr ModeP mf TMultMany a b) = do
+emitSubstTy c s (TArr ModeP mf TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b) = do
     (pmf, mf') <- emitSubstTy c s mf
     (pa, a') <- emitSubstTy c s a
     (pb, b') <- emitSubstTy c s b
@@ -1544,7 +1564,7 @@ emitSubstTy c s (TArr ModeP mf TMultMany a b) = do
     a'Id <- emitTy a'
     b'Id <- emitTy b'
     nid <- emitMeta MSubstTyArr [cId, sId, mfId, aId, bId, mf'Id, a'Id, b'Id, pmf, pa, pb]
-    pure (nid, TArr ModeP mf' TMultMany a' b')
+    pure (nid, tArrLifted ModeP mf' TMultMany a' b')
 emitSubstTy c s (TAll ModeP mf k b) = do
     (psr, s') <- emitShiftRepl Zero s
     (pmf, mf') <- emitSubstTy c s mf
@@ -2123,19 +2143,19 @@ emitArgTy (ArgCo co) = do
     pure (nid, unitBody)
 
 emitSubstParamsKindD :: Nat -> [Arg] -> Kind -> DagM (NodeId, Kind)
-emitSubstParamsKindD d env KType = do
+emitSubstParamsKindD d env (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) = do
     dId <- emitNat d
     envId <- emitArgs env
     nid <- emitMeta MSubstParamsKindType [dId, envId]
-    pure (nid, KType)
-emitSubstParamsKindD d env (KTy t) = do
+    pure (nid, kType)
+emitSubstParamsKindD d env (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) t) = do
     (pt, t') <- emitSubstParamsD d env t
     dId <- emitNat d
     envId <- emitArgs env
     tId <- emitTy t
     t'Id <- emitTy t'
     nid <- emitMeta MSubstParamsKindTy [dId, envId, tId, t'Id, pt]
-    pure (nid, KTy t')
+    pure (nid, kVal t')
 emitSubstParamsKindD d env (KFun m k1 k2) = do
     (pse, env') <- emitShiftArgs Zero env
     (pm, m') <- emitSubstParamsD d env m
@@ -2170,7 +2190,7 @@ emitSubstParamsD d env (TVar x) = do
     resId <- emitTy res
     nid <- emitMeta MSubstParamsVar [dId, envId, xId, argId, resId, pa, pat]
     pure (nid, res)
-emitSubstParamsD d env (TArr ModeP mf TMultMany a b) = do
+emitSubstParamsD d env (TArr ModeP mf TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b) = do
     (pmf, mf') <- emitSubstParamsD d env mf
     (pa, a') <- emitSubstParamsD d env a
     (pb, b') <- emitSubstParamsD d env b
@@ -2183,7 +2203,7 @@ emitSubstParamsD d env (TArr ModeP mf TMultMany a b) = do
     a'Id <- emitTy a'
     b'Id <- emitTy b'
     nid <- emitMeta MSubstParamsArr [dId, envId, mfId, aId, bId, mf'Id, a'Id, b'Id, pmf, pa, pb]
-    pure (nid, TArr ModeP mf' TMultMany a' b')
+    pure (nid, tArrLifted ModeP mf' TMultMany a' b')
 emitSubstParamsD d env (TAll ModeP mf k b) = do
     (pse, env') <- emitShiftArgs Zero env
     (pmf, mf') <- emitSubstParamsD d env mf
@@ -2427,11 +2447,11 @@ emitFreshBoth True b = do
     pure (nid, b)
 
 emitFreshFlagK :: Nat -> Kind -> DagM (NodeId, Bool)
-emitFreshFlagK c KType = do
+emitFreshFlagK c (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) = do
     cId <- emitNat c
     nid <- emitMeta MFreshFlagKType [cId]
     pure (nid, True)
-emitFreshFlagK c (KTy t) = do
+emitFreshFlagK c (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) t) = do
     (pt, b) <- emitFreshFlagTy c t
     cId <- emitNat c
     tId <- emitTy t
@@ -2469,7 +2489,7 @@ emitFreshFlagTy c TMatchability = do
     cId <- emitNat c
     nid <- emitMeta MFreshFlagTyMatchability [cId]
     pure (nid, True)
-emitFreshFlagTy c (TArr ModeP mf TMultMany a b) = do
+emitFreshFlagTy c (TArr ModeP mf TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b) = do
     (pmf, bmf) <- emitFreshFlagTy c mf
     (pa, ba) <- emitFreshFlagTy c a
     (pb, bb) <- emitFreshFlagTy c b
@@ -2917,12 +2937,12 @@ emitUnreflect (TTm e) = do
     eId <- emitExpr e
     nid <- emitMeta MUnreflectTm [eId]
     pure (nid, e)
-emitUnreflect (TArr ModeP mf TMultMany a b) = do
+emitUnreflect (TArr ModeP mf TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b) = do
     mfId <- emitTy mf
     aId <- emitTy a
     bId <- emitTy b
     nid <- emitMeta MUnreflectArr [mfId, aId, bId]
-    pure (nid, ETy (TArr ModeP mf TMultMany a b))
+    pure (nid, ETy (tArrLifted ModeP mf TMultMany a b))
 emitUnreflect (TAll ModeP mf k b) = do
     mfId <- emitTy mf
     kId <- emitKind k
@@ -3018,13 +3038,13 @@ emitSlotOrder :: [Slot] -> DagM (NodeId, [SlotTag])
 emitSlotOrder [] = do
     nid <- emitMeta MSlotOrderNil []
     pure (nid, [])
-emitSlotOrder (SEx KType : ss) = do
+emitSlotOrder (SEx (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) : ss) = do
     (pId, ord) <- emitSlotOrder ss
     ssId <- emitSlots ss
     ordId <- emitSlotTags ord
     nid <- emitMeta MSlotOrderExType [ssId, ordId, pId]
     pure (nid, TagTy : ord)
-emitSlotOrder (SEx (KTy a) : ss) = do
+emitSlotOrder (SEx (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) a) : ss) = do
     (pId, ord) <- emitSlotOrder ss
     aId <- emitTy a
     ssId <- emitSlots ss
@@ -3072,7 +3092,7 @@ emitSlotOrder (other : _) = failDag ("unsupported Slot in slotOrder: " ++ take 4
 emitDeclKind :: [Kind] -> DagM (NodeId, Kind)
 emitDeclKind [] = do
     nid <- emitMeta MDeclKindNil []
-    pure (nid, KType)
+    pure (nid, kType)
 emitDeclKind (k : ks) = do
     (pId, dk) <- emitDeclKind ks
     kId <- emitKind k
@@ -3082,10 +3102,10 @@ emitDeclKind (k : ks) = do
     pure (nid, KFun (TTm (EMatch Matchable)) k dk)
 
 emitRelEntry :: Entry -> DagM (NodeId, Entry)
-emitRelEntry (EType KType) = do
+emitRelEntry (EType (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))) = do
     nid <- emitMeta MRelEntryTypeKType []
-    pure (nid, EType KType)
-emitRelEntry (EType (KTy a)) = do
+    pure (nid, EType kType)
+emitRelEntry (EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) a)) = do
     aId <- emitTy a
     nid <- emitMeta MRelEntryTypeKTy [aId]
     pure (nid, ETypeR a)
@@ -3145,7 +3165,7 @@ emitMkRetFun Required a b = do
             bId <- emitTy b
             b'Id <- emitTy b'
             nid <- emitMeta MMkRetFunReqTrue [aId, bId, b'Id, pFr, pSub]
-            pure (nid, TArr ModeP unmatchableTy TMultMany a b')
+            pure (nid, tArrLifted ModeP unmatchableTy TMultMany a b')
         else do
             aId <- emitTy a
             bId <- emitTy b
@@ -3269,7 +3289,7 @@ emitAltTy [] env i d j ts r acc = do
     srId <- emitTy sr
     conAppId <- emitTy conApp
     nid <- emitMeta MAltTyNil [envId, iId, dId, jId, tsId, rId, accId, raccId, srId, conAppId, pracc, psr, pcon]
-    pure (nid, TCoArr (KTy conApp) (KTy conApp) i (TPro d j ts racc) sr)
+    pure (nid, TCoArr (kVal conApp) (kVal conApp) i (TPro d j ts racc) sr)
 emitAltTy (f : fs) env i d j ts r acc = do
     (pf, f') <- emitSubstParamsD Zero env f
     (pse, senv) <- emitShiftArgs Zero env
@@ -3389,7 +3409,7 @@ emitLookupTy (t0 : ts) (Succ k) (LThere p) = do
 emitLookupTy _ _ _ = failDag "internal error: mismatched type list in emitLookupTy"
 
 emitTypeRetKind :: Kind -> TypeRetKind k -> DagM NodeId
-emitTypeRetKind KType TRKType = emitJudge JTRKType []
+emitTypeRetKind (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TRKType = emitJudge JTRKType []
 emitTypeRetKind (KFun m k1 k2) TRKFun = do
     mId <- emitTy m
     k1Id <- emitKind k1
@@ -3458,11 +3478,25 @@ emitApart _ _ other = case other of
     ApartHead _ _ _ -> failDag "unsupported Apart ApartHead in LF fragment"
     _ -> failDag "internal error: mismatched types in emitApart"
 
+emitWfKindChecked :: Sig -> [Entry] -> Kind -> DagM NodeId
+emitWfKindChecked sig g k =
+    let cr = maybe NoRoles (checkedRolesOf sig) (wfSig sig)
+     in case wfKind sig cr g k of
+            Just wk -> emitWfKind sig g k wk
+            Nothing -> failDag ("LFDagExport: failed to re-derive WfKind for " ++ take 48 (show k))
+
+emitHasKindChecked :: Sig -> [Entry] -> Ty -> DagM NodeId
+emitHasKindChecked sig g a =
+    let cr = maybe NoRoles (checkedRolesOf sig) (wfSig sig)
+     in case checkKind sig cr g a kType of
+            Just dk -> fst <$> emitHasKind sig g a dk
+            Nothing -> failDag ("LFDagExport: failed to re-derive HasKind KType for " ++ take 48 (show a))
+
 emitWfKind :: Sig -> [Entry] -> Kind -> WfKind sig g k -> DagM NodeId
-emitWfKind _ g KType WfKType = do
+emitWfKind _ g (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (WfKTypeHead _) = do
     gId <- emitCtx g
     emitJudge JWfKType [gId]
-emitWfKind sig g (KTy a) (WfKTy da) = do
+emitWfKind sig g (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) a) (WfKTy _ da) = do
     (pDa, _) <- emitHasKind sig g a da
     gId <- emitCtx g
     aId <- emitTy a
@@ -3477,56 +3511,75 @@ emitWfKind sig g (KFun m k1 k2) (WfKFun dm wk1 wk2 trk) = do
     k1Id <- emitKind k1
     k2Id <- emitKind k2
     emitJudge JWfKFun [gId, mId, k1Id, k2Id, pDm, pWk1, pWk2, pTrk]
-emitWfKind _ _ _ WfKPrimIndex = failDag "unsupported WfKind WfKPrimIndex in LF fragment"
+emitWfKind _ _ _ (WfKTypeHead _) = failDag "unsupported non-lifted WfKTypeHead in LF fragment"
+emitWfKind _ _ _ (WfKTy _ _) = failDag "unsupported non-lifted WfKTy in LF fragment"
 emitWfKind _ _ _ (WfKCoFun _ _ _ _) = failDag "unsupported WfKind WfKCoFun in LF fragment"
 emitWfKind _ _ _ _ = failDag "internal error: mismatched kind in emitWfKind"
 
+emitWfResultKind :: Sig -> [Entry] -> Kind -> WfResultKind sig g k -> DagM NodeId
+emitWfResultKind sig g k (WRKBind wk) = emitWfKind sig g k wk
+emitWfResultKind _ _ _ WRKSort = failDag "unsupported WfResultKind WRKSort in LF fragment"
+
 emitHasKind :: Sig -> [Entry] -> Ty -> HasKind sig g t k -> DagM (NodeId, Kind)
-emitHasKind _ g (TVar x) (KVarT p) = do
+emitHasKind sig g (TVar x) (KVarT p wh) = do
     (pLk, en) <- emitLookupEntry g x p
     case en of
         EType k -> do
+            pWk <- case (k, wh) of
+                (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))), _) -> do
+                    gId0 <- emitCtx g
+                    emitJudge JWfKType [gId0]
+                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) a, WKHeadVal (RuntimeType _ ka))
+                    | g == relCtx g -> do
+                        (pDa, _) <- emitHasKind sig g a ka
+                        gId0 <- emitCtx g
+                        aId0 <- emitTy a
+                        emitJudge JWfKTy [gId0, aId0, pDa]
+                _ -> emitWfKindChecked sig g k
             gId <- emitCtx g
             xId <- emitNat x
             kId <- emitKind k
-            nid <- emitJudge JKVarT [gId, xId, kId, pLk]
+            nid <- emitJudge JKVarT [gId, xId, kId, pLk, pWk]
             pure (nid, k)
         _ -> failDag "internal error: KVarT lookup did not yield EType"
-emitHasKind _ g (TVar x) (KVarTR p) = do
+emitHasKind sig g (TVar x) (KVarTR p (RuntimeType _ ka)) = do
     (pLk, en) <- emitLookupEntry g x p
     case en of
         ETypeR a -> do
+            pKa <- if g == relCtx g then fst <$> emitHasKind sig g a ka else emitHasKindChecked sig g a
             gId <- emitCtx g
             xId <- emitNat x
             aId <- emitTy a
-            nid <- emitJudge JKVarTR [gId, xId, aId, pLk]
-            pure (nid, KTy a)
+            nid <- emitJudge JKVarTR [gId, xId, aId, pLk, pKa]
+            pure (nid, kVal a)
         _ -> failDag "internal error: KVarTR lookup did not yield ETypeR"
-emitHasKind _ g (TVar x) (KVarR p) = do
+emitHasKind sig g (TVar x) (KVarR p (RuntimeType _ ka)) = do
     (pLk, en) <- emitLookupEntry g x p
     case en of
         ERet a -> do
+            pKa <- if g == relCtx g then fst <$> emitHasKind sig g a ka else emitHasKindChecked sig g a
             gId <- emitCtx g
             xId <- emitNat x
             aId <- emitTy a
-            nid <- emitJudge JKVarR [gId, xId, aId, pLk]
-            pure (nid, KTy a)
+            nid <- emitJudge JKVarR [gId, xId, aId, pLk, pKa]
+            pure (nid, kVal a)
         _ -> failDag "internal error: KVarR lookup did not yield ERet"
-emitHasKind _ g (TVar x) (KVarO p) = do
+emitHasKind sig g (TVar x) (KVarO p (RuntimeType _ ka)) = do
     (pLk, en) <- emitLookupEntry g x p
     case en of
         ETerm a -> do
+            pKa <- if g == relCtx g then fst <$> emitHasKind sig g a ka else emitHasKindChecked sig g a
             gId <- emitCtx g
             xId <- emitNat x
             aId <- emitTy a
-            nid <- emitJudge JKVarO [gId, xId, aId, pLk]
-            pure (nid, KTy a)
+            nid <- emitJudge JKVarO [gId, xId, aId, pLk, pKa]
+            pure (nid, kVal a)
         _ -> failDag "internal error: KVarO lookup did not yield ETerm"
 emitHasKind _ g TMatchability KMatchability = do
     gId <- emitCtx g
     nid <- emitJudge JKMatchability [gId]
-    pure (nid, KType)
-emitHasKind sig g (TArr ModeP mf TMultMany a b) (KArr dmf _ da db) = do
+    pure (nid, kType)
+emitHasKind sig g (TArr ModeP mf TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b) (KArr dmf _ _ _ da db) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     (pA, _) <- emitHasKind sig g a da
     (pB, _) <- emitHasKind sig g b db
@@ -3535,7 +3588,7 @@ emitHasKind sig g (TArr ModeP mf TMultMany a b) (KArr dmf _ da db) = do
     aId <- emitTy a
     bId <- emitTy b
     nid <- emitJudge JKArr [gId, mfId, aId, bId, pMf, pA, pB]
-    pure (nid, KType)
+    pure (nid, kType)
 emitHasKind sig g (TAll ModeP mf k b) (KAll dmf wk db) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     pWk <- emitWfKind sig g k wk
@@ -3545,7 +3598,7 @@ emitHasKind sig g (TAll ModeP mf k b) (KAll dmf wk db) = do
     kId <- emitKind k
     bId <- emitTy b
     nid <- emitJudge JKAll [gId, mfId, kId, bId, pMf, pWk, pB]
-    pure (nid, KType)
+    pure (nid, kType)
 emitHasKind sig g (TPi ModeP vis TMultMany a b) (KPi _ _ da db) = do
     (pMk, _) <- emitMkRetFun vis a b
     (pA, _) <- emitHasKind sig g a da
@@ -3555,12 +3608,7 @@ emitHasKind sig g (TPi ModeP vis TMultMany a b) (KPi _ _ da db) = do
     aId <- emitTy a
     bId <- emitTy b
     nid <- emitJudge JKPi [gId, visId, aId, bId, pMk, pA, pB]
-    pure (nid, KType)
-emitWfResultKind :: Sig -> [Entry] -> Kind -> WfResultKind sig g k -> DagM NodeId
-emitWfResultKind sig g k (WRKBind wk) = emitWfKind sig g k wk
-emitWfResultKind _ _ _ (WRKUnboxed _) = failDag "unsupported WfResultKind WRKUnboxed in LF fragment"
-emitWfResultKind _ _ _ (WRKSoloIndex _) = failDag "unsupported WfResultKind WRKSoloIndex in LF fragment"
-
+    pure (nid, kType)
 emitHasKind sig g (TCoArr k1 k2 t1 t2 b) (KCoArr wrk1 wrk2 d1 d2 db) = do
     pWk1 <- emitWfResultKind sig g k1 wrk1
     pWk2 <- emitWfResultKind sig g k2 wrk2
@@ -3574,7 +3622,7 @@ emitHasKind sig g (TCoArr k1 k2 t1 t2 b) (KCoArr wrk1 wrk2 d1 d2 db) = do
     k1Id <- emitKind k1
     k2Id <- emitKind k2
     nid <- emitJudge JKCoArr [gId, t1Id, t2Id, bId, k1Id, k2Id, pWk1, pWk2, p1, p2, pB]
-    pure (nid, KType)
+    pure (nid, kType)
 emitHasKind sig g (TCoArrR t1 t2 b) (KCoArrR d1 d2 db) = do
     (p1, _) <- emitHasKind sig g t1 d1
     (p2, _) <- emitHasKind sig g t2 d2
@@ -3584,7 +3632,7 @@ emitHasKind sig g (TCoArrR t1 t2 b) (KCoArrR d1 d2 db) = do
     t2Id <- emitTy t2
     bId <- emitTy b
     nid <- emitJudge JKCoArrR [gId, t1Id, t2Id, bId, p1, p2, pB]
-    pure (nid, KType)
+    pure (nid, kType)
 emitHasKind sig g (TCon d) (KCon pSig) = do
     (pLk, decl) <- emitSigLookup sig d pSig
     case decl of
@@ -3661,23 +3709,23 @@ emitHasKind sig g (TPro d i ts fs) (KPro (LookupAlg ld AlgInd) ka lc fo kf) = do
                     envId <- emitArgs env
                     resId <- emitTy res
                     nid <- emitJudge JKPro [gId, dId, iId, tsId, fsId, ksId, csId, slotsId, ftsId, rtsId, envId, resId, pSig, pKa, pLc, pFo, pRev, pTa, pKf, pApp]
-                    pure (nid, KTy res)
+                    pure (nid, kVal res)
         _ -> failDag "internal error: KPro declaration is not MkDecl"
-emitHasKind sig g (TTm e) (KTm de _) = do
+emitHasKind sig g (TTm e) (KTm de (RuntimeType _ ka) _) = do
     (pRel, rg) <- emitRelCtx g
     (pDe, a) <- emitHasType sig rg e de
     (pRef, _) <- emitReflect e
+    pKa <- if g == rg then fst <$> emitHasKind sig g a ka else emitHasKindChecked sig g a
     gId <- emitCtx g
     rgId <- emitCtx rg
     eId <- emitExpr e
     aId <- emitTy a
-    nid <- emitJudge JKTm [gId, rgId, eId, aId, pRel, pDe, pRef]
-    pure (nid, KTy a)
+    nid <- emitJudge JKTm [gId, rgId, eId, aId, pRel, pDe, pRef, pKa]
+    pure (nid, kVal a)
 emitHasKind _ _ _ (KHidden _ _) = failDag "unsupported HasKind KHidden in LF fragment"
 emitHasKind _ _ _ (KFamily _ _) = failDag "unsupported HasKind KFamily in LF fragment"
 emitHasKind _ _ _ (KIdxFamily _ _ _) = failDag "unsupported HasKind KIdxFamily in LF fragment"
 emitHasKind _ _ _ KPrim = failDag "unsupported HasKind KPrim in LF fragment"
-emitHasKind _ _ _ (KArrPrim _ _ _) = failDag "unsupported HasKind KArrPrim in LF fragment"
 emitHasKind _ _ _ (KExists _ _) = failDag "unsupported HasKind KExists in LF fragment"
 emitHasKind _ _ _ (KCApp _ _ _) = failDag "unsupported HasKind KCApp in LF fragment"
 emitHasKind _ _ _ (KCast _ _ _) = failDag "unsupported HasKind KCast in LF fragment"
@@ -3709,10 +3757,12 @@ emitKFields _ g [] [] env KFieldsNil = do
     gId <- emitCtx g
     envId <- emitArgs env
     emitJudge JKFieldsNil [gId, envId]
-emitKFields sig g (t : fs) (ft : fts) env (KFieldsCons dt rest) = do
+emitKFields sig g (t : fs) (ft : fts) env (KFieldsCons kft dt rest) = do
     (pSub, ft') <- emitSubstParamsD Zero env ft
     (pDt, _) <- emitHasKind sig g t dt
     pRest <- emitKFields sig g fs fts (ArgTy t : env) rest
+    (pRel, rg) <- emitRelCtx g
+    (pKft, _) <- emitHasKind sig rg ft' kft
     gId <- emitCtx g
     tId <- emitTy t
     fsId <- emitTys fs
@@ -3720,7 +3770,8 @@ emitKFields sig g (t : fs) (ft : fts) env (KFieldsCons dt rest) = do
     ftsId <- emitTys fts
     envId <- emitArgs env
     ft'Id <- emitTy ft'
-    emitJudge JKFieldsCons [gId, tId, fsId, ftId, ftsId, envId, ft'Id, pSub, pDt, pRest]
+    rgId <- emitCtx rg
+    emitJudge JKFieldsCons [gId, tId, fsId, ftId, ftsId, envId, ft'Id, rgId, pSub, pDt, pRest, pRel, pKft]
 emitKFields _ _ _ _ _ _ = failDag "internal error: mismatched KFields"
 
 emitCoArgs :: Sig -> [Entry] -> [Co] -> CoArgs sig g kos ts1 ts2 -> DagM (NodeId, [Ty], [Ty])
@@ -3850,11 +3901,11 @@ emitCoHas sig g (CoNth k co) (CNthPro dc l1 l2) = do
             nid <- emitJudge JCNthPro [gId, coId, d1Id, i1Id, ts1Id, fs1Id, d2Id, i2Id, ts2Id, fs2Id, kId, f1Id, f2Id, pDc, pL1, pL2]
             pure (nid, f1, f2)
         _ -> failDag "internal error: CNthPro endpoints are not TPro"
-emitCoHas sig g (CoArr ModeP mf (CoRefl TMultMany) c1 c2) (CArr dmf _ _ _ d1 ka1 ka2 d2 rb1 rb2) = do
+emitCoHas sig g (CoArr ModeP mf (CoRefl TMultMany) c1 c2) (CArr dmf _ _ _ d1 ra1 ra2 d2 rb1 rb2) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     (p1, a1, a2) <- emitCoHas sig g c1 d1
-    (pKa1, _) <- emitHasKind sig g a1 ka1
-    (pKa2, _) <- emitHasKind sig g a2 ka2
+    pKa1 <- emitRuntimeLifted sig g a1 ra1
+    pKa2 <- emitRuntimeLifted sig g a2 ra2
     (p2, b1, b2) <- emitCoHas sig g c2 d2
     pKb1 <- emitRuntimeLifted sig g b1 rb1
     pKb2 <- emitRuntimeLifted sig g b2 rb2
@@ -3867,7 +3918,7 @@ emitCoHas sig g (CoArr ModeP mf (CoRefl TMultMany) c1 c2) (CArr dmf _ _ _ d1 ka1
     b1Id <- emitTy b1
     b2Id <- emitTy b2
     nid <- emitJudge JCArr [gId, mfId, c1Id, c2Id, a1Id, a2Id, b1Id, b2Id, pMf, p1, pKa1, pKa2, p2, pKb1, pKb2]
-    pure (nid, TArr ModeP mf TMultMany a1 b1, TArr ModeP mf TMultMany a2 b2)
+    pure (nid, tArrLifted ModeP mf TMultMany a1 b1, tArrLifted ModeP mf TMultMany a2 b2)
 emitCoHas sig g (CoAll ModeP mf k co) (CAll dmf wk kb1 kb2 dc) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     pWk <- emitWfKind sig g k wk
@@ -3951,11 +4002,11 @@ emitRCoHas sig g (RCoNew d ts) (RCNew ld ka) = do
             nid <- emitJudge JRCNew [gId, dId, tsId, ksId, repId, lhsId, rtsId, envId, rhsId, pSig, pKa, pLhs, pRev, pTa, pSub]
             pure (nid, lhs, rhs)
         _ -> failDag "internal error: RCNew declaration is not MkNewDecl"
-emitRCoHas sig g (RCoArr ModeP mf (CoRefl TMultMany) r1 r2) (RCArr dmf _ _ _ d1 ka1 ka2 d2 rb1 rb2) = do
+emitRCoHas sig g (RCoArr ModeP mf (CoRefl TMultMany) r1 r2) (RCArr dmf _ _ _ d1 ra1 ra2 d2 rb1 rb2) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     (p1, a1, a2) <- emitRCoHas sig g r1 d1
-    (pKa1, _) <- emitHasKind sig g a1 ka1
-    (pKa2, _) <- emitHasKind sig g a2 ka2
+    pKa1 <- emitRuntimeLifted sig g a1 ra1
+    pKa2 <- emitRuntimeLifted sig g a2 ra2
     (p2, b1, b2) <- emitRCoHas sig g r2 d2
     pKb1 <- emitRuntimeLifted sig g b1 rb1
     pKb2 <- emitRuntimeLifted sig g b2 rb2
@@ -3968,7 +4019,7 @@ emitRCoHas sig g (RCoArr ModeP mf (CoRefl TMultMany) r1 r2) (RCArr dmf _ _ _ d1 
     b1Id <- emitTy b1
     b2Id <- emitTy b2
     nid <- emitJudge JRCArr [gId, mfId, r1Id, r2Id, a1Id, a2Id, b1Id, b2Id, pMf, p1, pKa1, pKa2, p2, pKb1, pKb2]
-    pure (nid, TArr ModeP mf TMultMany a1 b1, TArr ModeP mf TMultMany a2 b2)
+    pure (nid, tArrLifted ModeP mf TMultMany a1 b1, tArrLifted ModeP mf TMultMany a2 b2)
 emitRCoHas sig g (RCoAll ModeP mf k r) (RCAll dmf wk kb1 kb2 dr) = do
     (pMf, _) <- emitHasKind sig g mf dmf
     pWk <- emitWfKind sig g k wk
@@ -4040,12 +4091,14 @@ emitSlotsOk sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env (SlotsE
     l'Id <- emitTy l'
     rt'Id <- emitTy rt'
     emitJudge JSlotsEqR [gId, lId, rtId, slotsId, xsId, koId, kosId, esId, envId, l'Id, rt'Id, pl, prt, pDko, pRest]
-emitSlotsOk sig g (SField mp f : slots) xs kos (e : es) env (SlotsField de rest)
+emitSlotsOk sig g (SField mp f : slots) xs kos (e : es) env (SlotsField kf de rest)
     | Just b <- fieldMultToBool mp = do
         (pf, f') <- emitSubstParamsD Zero env f
         (pDe, _) <- emitHasType sig g e de
         (pRef, re) <- emitReflect e
         pRest <- emitSlotsOk sig g slots xs kos es (ArgTy re : env) rest
+        (pRel, rg) <- emitRelCtx g
+        (pKf, _) <- emitHasKind sig rg f' kf
         mId <- emitBool b
         gId <- emitCtx g
         fId <- emitTy f
@@ -4057,8 +4110,9 @@ emitSlotsOk sig g (SField mp f : slots) xs kos (e : es) env (SlotsField de rest)
         envId <- emitArgs env
         f'Id <- emitTy f'
         reId <- emitTy re
-        emitJudge JSlotsField [mId, gId, fId, slotsId, xsId, kosId, eId, esId, envId, f'Id, reId, pf, pDe, pRef, pRest]
-emitSlotsOk _ _ (SField _ _ : _) _ _ _ _ (SlotsField _ _) = failDag "unsupported SField multiplicity in emitSlotsOk"
+        rgId <- emitCtx rg
+        emitJudge JSlotsField [mId, gId, fId, slotsId, xsId, kosId, eId, esId, envId, f'Id, reId, rgId, pf, pDe, pRef, pRest, pRel, pKf]
+emitSlotsOk _ _ (SField _ _ : _) _ _ _ _ (SlotsField _ _ _) = failDag "unsupported SField multiplicity in emitSlotsOk"
 emitSlotsOk _ _ _ _ _ _ _ (SlotsPrim _ _) = failDag "unsupported SlotsOk SlotsPrim in LF fragment"
 emitSlotsOk _ _ _ _ _ _ _ _ = failDag "internal error: mismatched SlotsOk"
 
@@ -4080,7 +4134,7 @@ fieldMultsAllMany :: FieldMultsOk q mpis env pis -> Bool
 fieldMultsAllMany FieldMultsNil = True
 fieldMultsAllMany (FieldMultsCons mp rest) = multProdIsMany mp && fieldMultsAllMany rest
 
-emitAltsOk :: Sig -> [Entry] -> [Expr] -> [Con] -> [Ty] -> Ty -> AltsOkM m sig g q alts cs ts r -> DagM NodeId
+emitAltsOk :: Sig -> [Entry] -> [Expr] -> [Con] -> [Ty] -> Ty -> AltsOkM m sig g q alts cs ts hr r -> DagM NodeId
 emitAltsOk _ g [] [] ts r AltsNil = do
     gId <- emitCtx g
     tsId <- emitTys ts
@@ -4140,10 +4194,12 @@ emitAltsROk sig g (alt : alts) (MkCon slots : cs) ts i d j r (AltsRCons fo fmOk 
     emitJudge JAltsRCons [gId, altId, altsId, slotsId, csId, tsId, iId, dId, jId, rId, fsId, rtsId, envId, altTId, pFo, pRev, pTa, pAltT, pAlt, pRest]
 emitAltsROk _ _ _ _ _ _ _ _ _ _ = failDag "internal error: mismatched AltsROk"
 
-emitRuntimeLifted :: Sig -> [Entry] -> Ty -> RuntimeType sig g r -> DagM NodeId
-emitRuntimeLifted sig g r (LiftedResult kr) = fst <$> emitHasKind sig g r kr
-emitRuntimeLifted _ _ _ (SoloResult _) = failDag "unsupported RuntimeType SoloResult in LF fragment"
-emitRuntimeLifted _ _ _ PrimitiveResult = failDag "unsupported RuntimeType PrimitiveResult in LF fragment"
+emitRuntimeLifted :: Sig -> [Entry] -> Ty -> RuntimeType sig g h r -> DagM NodeId
+emitRuntimeLifted sig g r (RuntimeType _ kr) = do
+    (pKr, k) <- emitHasKind sig g r kr
+    if k == kType
+        then pure pKr
+        else failDag "unsupported non-lifted RuntimeType in LF fragment"
 
 emitHasType :: Sig -> [Entry] -> Expr -> HasTypeM m sig g e a -> DagM (NodeId, Ty)
 emitHasType _ g (EVar x) (TyVar p) = do
@@ -4181,19 +4237,21 @@ emitHasType _ g (EMatch m) TyMatch = do
     mId <- emitMatchFlag m
     nid <- emitJudge JTyMatch [gId, mId]
     pure (nid, TMatchability)
-emitHasType sig g (ELam ModeP TMultMany a e) (TyLam _ da de _) = do
-    (pDa, _) <- emitHasKind sig g a da
+emitHasType sig g (ELam ModeP TMultMany a e) (TyLam _ _ da de _ rb) = do
+    (pDa, kA) <- emitHasKind sig g a da
+    when (kA /= kType) (failDag "unsupported non-lifted TyLam domain in LF fragment")
     (pDe, b) <- emitHasType sig (ETerm a : g) e de
     (pFr, isFr) <- emitFreshFlagTy Zero b
     when (not isFr) (failDag "internal error: TyLam body type failed FreshFlagTy")
     (pSub, b') <- emitSubstTy Zero lowerReplVal b
+    pKb <- emitRuntimeLifted sig g b' rb
     gId <- emitCtx g
     aId <- emitTy a
     eId <- emitExpr e
     bId <- emitTy b
     b'Id <- emitTy b'
-    nid <- emitJudge JTyLam [gId, aId, eId, bId, b'Id, pDa, pDe, pFr, pSub]
-    pure (nid, TArr ModeP unmatchableTy TMultMany a b')
+    nid <- emitJudge JTyLam [gId, aId, eId, bId, b'Id, pDa, pDe, pFr, pSub, pKb]
+    pure (nid, tArrLifted ModeP unmatchableTy TMultMany a b')
 emitHasType sig g (ELamR ModeP vis TMultMany a e) (TyLamR _ da db de) = do
     (pDa, _) <- emitHasKind sig g a da
     (pDe, b) <- emitHasType sig (ERet a : g) e de
@@ -4210,7 +4268,7 @@ emitHasType sig g (ELamR ModeP vis TMultMany a e) (TyLamR _ da db de) = do
 emitHasType sig g (EApp f e) (TyApp df de) = do
     (pDf, tf) <- emitHasType sig g f df
     case tf of
-        TArr ModeP mf TMultMany a b -> do
+        TArr ModeP mf TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b -> do
             (pDe, _) <- emitHasType sig g e de
             gId <- emitCtx g
             fId <- emitExpr f
@@ -4220,7 +4278,7 @@ emitHasType sig g (EApp f e) (TyApp df de) = do
             bId <- emitTy b
             nid <- emitJudge JTyApp [gId, fId, eId, mfId, aId, bId, pDf, pDe]
             pure (nid, b)
-        TArr _ _ _ _ _ -> failDag "unsupported non-Many TArr in TyApp for LF fragment"
+        TArr _ _ _ _ _ _ _ -> failDag "unsupported non-lifted or non-Many TArr in TyApp for LF fragment"
         _ -> failDag "internal error: TyApp function did not yield TArr"
 emitHasType sig g (EApp f e) (TyAppR df de) = do
     (pDf, tf) <- emitHasType sig g f df
@@ -4340,7 +4398,7 @@ emitHasType sig g (ECoAppR f rco) (TyCoAppR df dc) = do
 emitHasType sig g (ECast e co) (TyCast de dc dk2) = do
     (pDe, t1) <- emitHasType sig g e de
     (pDc, _, t2) <- emitCoHas sig g co dc
-    (pK2, _) <- emitHasKind sig g t2 dk2
+    pK2 <- emitRuntimeLifted sig g t2 dk2
     gId <- emitCtx g
     eId <- emitExpr e
     coId <- emitCo co
@@ -4351,7 +4409,7 @@ emitHasType sig g (ECast e co) (TyCast de dc dk2) = do
 emitHasType sig g (ECastR e rco) (TyCastR de dc dk2) = do
     (pDe, t1) <- emitHasType sig g e de
     (pDc, _, t2) <- emitRCoHas sig g rco dc
-    (pK2, _) <- emitHasKind sig g t2 dk2
+    pK2 <- emitRuntimeLifted sig g t2 dk2
     gId <- emitCtx g
     eId <- emitExpr e
     rcoId <- emitRCo rco
@@ -4485,7 +4543,7 @@ emitHasType sig g (EFix a e) (TyFix da de) = do
 emitHasType sig g (EAbsurd r co) (TyAbsurd dc ap kr) = do
     (pDc, t1, t2) <- emitCoHas sig g co dc
     pAp <- emitApart t1 t2 ap
-    (pKr, _) <- emitHasKind sig g r kr
+    pKr <- emitRuntimeLifted sig g r kr
     gId <- emitCtx g
     rId <- emitTy r
     coId <- emitCo co
@@ -4579,6 +4637,12 @@ exprContainsEFix = \case
     ECon _ _ _ _ _ _ es -> any exprContainsEFix es
     ECaseMatch e _ m u -> exprContainsEFix e || exprContainsEFix m || exprContainsEFix u
     EIntAdd _ a b -> exprContainsEFix a || exprContainsEFix b
+    EPrimOp1 _ _ a -> exprContainsEFix a
+    EPrimOp2 _ _ a b -> exprContainsEFix a || exprContainsEFix b
+    EUTuple _ _ es -> any exprContainsEFix es
+    ECaseUTuple scrut _ arm -> exprContainsEFix scrut || exprContainsEFix arm
+    EUSum _ _ _ payload -> exprContainsEFix payload
+    ECaseUSum scrut _ alts -> exprContainsEFix scrut || any exprContainsEFix alts
     ESolo field -> exprContainsEFix field
     ECaseSolo p arm -> exprContainsEFix p || exprContainsEFix arm
     ECaseLit e _ _ arms def -> exprContainsEFix e || any exprContainsEFix arms || exprContainsEFix def
@@ -4682,8 +4746,8 @@ walkReplay useSuperopt targetName sig ws cr scope (ce : rest) = case ceStatus ce
             ReplayScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
                 (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
                     case extendCheckedIn sig cr g wg t term of
-                        Just (CheckedExt wg' rt de)
-                            | runtimeTypeSize rt > 0 && derivSize de > 0 ->
+                        Just (CheckedExt wg' rt@(SomeRuntimeType rt0) de)
+                            | runtimeTypeSize rt0 > 0 && derivSize de > 0 ->
                                 if ceName ce == targetName
                                     then finishReplay useSuperopt targetName sig ws g defs (I.forgetE term) (I.forgetTy t) de
                                     else
@@ -4698,8 +4762,8 @@ walkReplay useSuperopt targetName sig ws cr scope (ce : rest) = case ceStatus ce
             ReplayScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
                 (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
                     case extendTransparentIn sig cr g wg t term of
-                        Just (TransparentExt (Is g2) eqCtx wg2 rt de) ->
-                            if runtimeTypeSize rt > 0 && derivSize de > 0
+                        Just (TransparentExt (Is g2) eqCtx wg2 rt@(SomeRuntimeType rt0) de) ->
+                            if runtimeTypeSize rt0 > 0 && derivSize de > 0
                                 then
                                     if ceName ce == targetName
                                         then finishReplay useSuperopt targetName sig ws g defs (I.forgetE term) (I.forgetTy t) de

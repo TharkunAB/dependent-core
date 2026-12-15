@@ -104,7 +104,7 @@ deriveUnary _ _ resolve ty (EVar slot) = case resolve slot of
     Just proof@(UnaryCertificate _ tm a b _ _) | ty == unaryArrow tm a b -> Just proof
     _ -> Nothing
 deriveUnary sig roles resolve ty (ELam tm TMultMany (TCon a) body) = case ty of
-    TArr _ (TTm (EMatch Unmatchable)) TMultMany (TCon _) (TCon b)
+    TArr _ (TTm (EMatch Unmatchable)) TMultMany _ _ (TCon _) (TCon b)
         | ty == unaryArrow tm a b ->
             case deriveLambda sig roles resolve DeclaredPremises tm a b body of
                 Just proof -> Just proof
@@ -202,7 +202,7 @@ enumType sig d = case lookupAt sig d of
 
 -- | The unrestricted ordinary arrow of the unary fragment.
 unaryArrow :: TermMode -> Nat -> Nat -> Ty
-unaryArrow tm a b = TArr tm (TTm (EMatch Unmatchable)) TMultMany (TCon a) (TCon b)
+unaryArrow tm a b = tArrLifted tm (TTm (EMatch Unmatchable)) TMultMany (TCon a) (TCon b)
 
 -- | Check the closed lambda at its exact arrow and construct its certificate.
 checkedLambda ::
@@ -213,7 +213,7 @@ checkedLambda ::
     Maybe (UnaryCertificate sig)
 checkedLambda sig roles policy tm a b body proof =
     let expr = ELam tm TMultMany (TCon a) body
-        ty = TArr tm (TTm (EMatch Unmatchable)) TMultMany (TCon a) (TCon b)
+        ty = TArr tm (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon a) (TCon b)
      in case I.elaborateE Zero Zero expr of
             Nothing -> Nothing
             Just (I.ImageE (Is e) Refl) -> case I.elaborateTy Zero Zero ty of

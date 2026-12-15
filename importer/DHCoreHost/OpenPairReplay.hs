@@ -62,9 +62,23 @@ checkInOpenWorld ::
 checkInOpenWorld recognize sig b d payload body (MkLogicalWfSig rt ws ls lr@(MkLeastRoles rsig _)) =
     let roles = checkedRolesOf sig ws
         g = ETerm payload : [ERet (TCon b), ERet (TCon b)]
-     in case (lookupAt sig b, lookupAt sig d, checkKind sig roles [ERet (TCon b), ERet (TCon b)] payload KType) of
+     in case (lookupAt sig b, lookupAt sig d, checkKind sig roles [ERet (TCon b), ERet (TCon b)] payload (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))) of
             (Just (Found (MkDecl [] _) groundLookup), Just (Found eqDecl eqLookup), Just kind) ->
-                case sameDecl eqDecl (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]) of
+                case sameDecl
+                    eqDecl
+                    ( MkDecl
+                        [ KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+                        , KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)
+                        , KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero))
+                        ]
+                        [ MkCon
+                            [ SEq
+                                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+                                (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+                                (MkEqn (TVar Zero) (TVar (Succ Zero)))
+                            ]
+                        ]
+                    ) of
                     Just Refl ->
                         case (recognizeLogicalKind0 sig [ERet (TCon b), ERet (TCon b)] payload kind, eqTy (actTyAt (Succ (Succ Zero)) Zero (idSL [ERet (TCon b), ERet (TCon b)]) payload) payload) of
                             (Just lk, Just Refl) ->

@@ -49,7 +49,7 @@ type OrBody = MatchFirst (EVar Zero) TrueBool
 
 -- | Wrap an ordinarily typed body in an ordinary Bool lambda.
 boolLambda :: HasType BoolSig (ETerm (TCon Zero) : g) e (TCon Zero) -> HasType BoolSig g (ELam tm TMultMany (TCon Zero) e) (FirstOrderArrow tm Zero Zero)
-boolLambda body = TyLam KMultMany (KCon LHere) body (FreshTyFlag Zero (TCon Zero) Refl)
+boolLambda body = TyLam KMultMany (ICRBoxed ICLev) (KCon LHere) body (FreshTyFlag Zero (TCon Zero) Refl) (LiftedResult (KCon LHere))
 
 -- | Wrap an ordinarily typed body in two curried Bool lambdas.
 boolBinary ::
@@ -59,9 +59,11 @@ boolBinary ::
 boolBinary q body =
     TyLam
         KMultMany
+        (ICRBoxed ICLev)
         (KCon LHere)
         (boolLambda body)
-        (FreshTyFlag Zero (TArr q (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)) Refl)
+        (FreshTyFlag Zero (TArr q (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon Zero) (TCon Zero)) Refl)
+        (LiftedResult (KArr (KTm TyMatch (LiftedResult KMatchability) Refl) KMultMany (KRepBoxed KLevVal) (KRepBoxed KLevVal) (KCon LHere) (KCon LHere)))
 
 -- | A case derivation whose alternatives share the surrounding binders.
 caseFirst ::

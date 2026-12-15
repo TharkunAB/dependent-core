@@ -171,6 +171,9 @@ run_kernel_level() {
     "$ROOT/src/DHCore/Dep/Prim/StateReturn.hs" "$ROOT/src/DHCore/Dep/Prim/SequentialIO.hs" \
     "$ROOT/src/DHCore/Dep/Logical/ValidateRows.hs" "$ROOT/src/DHCore/Dep/Logical/SequenceOrder.hs" -o "$build_dir/main-$lvl"
   "$build_dir/main-$lvl"
+  DHCORE_JOBS="$jobs" "$ROOT/scripts/ghc.sh" "$lvl" --make "-$lvl" "${extra[@]}" -dcore-lint -dstg-lint -v0 \
+    "$ROOT/test/DepPrimOps.hs" -o "$build_dir/dep-prim-ops-$lvl"
+  "$build_dir/dep-prim-ops-$lvl"
 }
 
 run_compile_time() {
@@ -251,6 +254,12 @@ build_dep_importer
 "$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
   -package ghc -package array -package binary -package bytestring -package containers \
   -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package ghc -package array -package binary -package bytestring -package containers -package directory \
+  -i"$ROOT/importer" -main-is TestPrimOpsRecognize "$ROOT/importer/TestPrimOpsRecognize.hs" -o "$build_dir/test-prim-ops-recognize"
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package ghc -package array -package binary -package bytestring -package containers -package directory \
+  -i"$ROOT/importer" -main-is TestUnboxedRecognize "$ROOT/importer/TestUnboxedRecognize.hs" -o "$build_dir/test-unboxed-recognize"
 "$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
   -package array -package binary -package bytestring -package containers \
   -i"$ROOT/importer" "$ROOT/importer/DepCheck.hs" -o "$build_dir/dhcore-check"
@@ -799,6 +808,65 @@ check_dep_forallco() {
     echo "PASS DepForAllCo.hs"
   else
     echo "FAIL DepForAllCo.hs: expected all bindings in the subset at -O0/-O1/-O2 and all mutations rejected"
+    exit 1
+  fi
+}
+
+check_primops_recognize() {
+  timeout 120 "$build_dir/test-prim-ops-recognize" "$ohs_libdir" "$build_dir/primops-recog" "$ROOT/importer/examples/DepPrimOps.hs"
+}
+
+check_unboxed_recognize() {
+  timeout 120 "$build_dir/test-unboxed-recognize" "$ohs_libdir" "$build_dir/unboxed-recog" \
+    "$ROOT/importer/examples/DepUnboxed.hs" "$ROOT/importer/examples/DepLevity.hs"
+}
+
+check_dep_primops() {
+  local out
+  # shellcheck disable=SC2046
+  out=$(run_dep_example "$ROOT/importer/examples/DepPrimOps.hs" $(ex_opts 0 2)) || { echo "$out"; exit 1; }
+  echo "$out"
+  if grep -q "^70 checked, 0 failed, 15 outside the subset" <<<"$out" &&
+    grep -q "^70 changed bindings rejected, 0 accepted, 0 not changed" <<<"$out" &&
+    grep -q "^SKIP negQuotInt " <<<"$out" &&
+    grep -q "^SKIP negChr " <<<"$out" &&
+    grep -q "^SKIP negFloatAdd " <<<"$out" &&
+    grep -q "^SKIP negAddrToInt " <<<"$out"; then
+    echo "PASS DepPrimOps.hs"
+  else
+    echo "FAIL DepPrimOps.hs: expected 70 positive bindings checked, 15 negative controls skipped, and all mutations rejected"
+    exit 1
+  fi
+}
+
+check_dep_unboxed() {
+  local out
+  # shellcheck disable=SC2046
+  out=$(run_dep_example "$ROOT/importer/examples/DepUnboxed.hs" $(ex_opts 0 2)) || { echo "$out"; exit 1; }
+  echo "$out"
+  if grep -q "^20 checked, 0 failed, 2 outside the subset" <<<"$out" &&
+    grep -q "^20 changed bindings rejected, 0 accepted, 0 not changed" <<<"$out" &&
+    grep -q "^SKIP negVecId:" <<<"$out" &&
+    { [[ "$fast_mode" -eq 1 ]] || { grep -q "^28 checked, 0 failed, 1 outside the subset" <<<"$out" && grep -q "^28 changed bindings rejected, 0 accepted, 0 not changed" <<<"$out"; }; }; then
+    echo "PASS DepUnboxed.hs"
+  else
+    echo "FAIL DepUnboxed.hs: expected unboxed tuple/sum bindings checked, VecRep rejected, and all mutations rejected"
+    exit 1
+  fi
+}
+
+check_dep_levity() {
+  local out
+  # shellcheck disable=SC2046
+  out=$(run_dep_example "$ROOT/importer/examples/DepLevity.hs" $(ex_opts 0 2)) || { echo "$out"; exit 1; }
+  echo "$out"
+  if grep -q "^8 checked, 0 failed, 1 outside the subset" <<<"$out" &&
+    grep -q "^8 changed bindings rejected, 0 accepted, 0 not changed" <<<"$out" &&
+    grep -q "^SKIP negFamRep: unsupported RuntimeRep:" <<<"$out" &&
+    { [[ "$fast_mode" -eq 1 ]] || { grep -q "^11 checked, 0 failed, 1 outside the subset" <<<"$out" && grep -q "^11 changed bindings rejected, 0 accepted, 0 not changed" <<<"$out"; }; }; then
+    echo "PASS DepLevity.hs"
+  else
+    echo "FAIL DepLevity.hs: expected levity/representation-polymorphic and State# bindings checked, MyRep rejected, and all mutations rejected"
     exit 1
   fi
 }
@@ -3803,7 +3871,12 @@ batch_add "surface-rt-export-DepVec" export_surface_rt_one DepVec
 batch_add "surface-rt-export-FamilyWitnesses" export_surface_rt_one FamilyWitnesses
 batch_add "surface-rt-export-DepSlotTm" export_surface_rt_one DepSlotTm
 batch_add "surface-rt-export-DepForAllCo" export_surface_rt_one DepForAllCo
+batch_add "surface-rt-export-DepPrimOps" export_surface_rt_one DepPrimOps
+batch_add "surface-rt-export-DepUnboxed" export_surface_rt_one DepUnboxed
+batch_add "surface-rt-export-DepLevity" export_surface_rt_one DepLevity
 batch_add "raw-checks" check_raw_checks
+batch_add "primops-recognize" check_primops_recognize
+batch_add "unboxed-recognize" check_unboxed_recognize
 batch_add "iota-emit" check_iota_emit
 batch_add "surface-smoke" check_surface_smoke
 for spec in \
@@ -3831,6 +3904,9 @@ batch_add "DepTeleKind" check_dep_tele_kind
 batch_add "DepSlotTm" check_dep_slottm
 batch_add "DepHEq" check_dep_heq
 batch_add "DepForAllCo" check_dep_forallco
+batch_add "DepPrimOps" check_dep_primops
+batch_add "DepUnboxed" check_dep_unboxed
+batch_add "DepLevity" check_dep_levity
 batch_add "DepExistsDiscard" check_dep_exists_discard
 batch_add "DepExistsLibrary" check_dep_exists_library
 batch_add "DepPrimitive" check_dep_primitive
@@ -3916,13 +3992,16 @@ for spec in \
   "DepLinkTop.bundle:$build_dir/ohs-bundle/DepLinkTop.bundle.ohs:RtDepLinkTop:1" \
   "OpaqueDownstream.bundle:$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs:RtOpaqueDownstream:1" \
   "DepSlotTm:$build_dir/surface-rt/DepSlotTm.ohs:RtDepSlotTm:0" \
-  "DepForAllCo:$build_dir/surface-rt/DepForAllCo.ohs:RtDepForAllCo:0"; do
+  "DepForAllCo:$build_dir/surface-rt/DepForAllCo.ohs:RtDepForAllCo:0" \
+  "DepPrimOps:$build_dir/surface-rt/DepPrimOps.ohs:RtDepPrimOps:0" \
+  "DepUnboxed:$build_dir/surface-rt/DepUnboxed.ohs:RtDepUnboxed:0" \
+  "DepLevity:$build_dir/surface-rt/DepLevity.ohs:RtDepLevity:0"; do
   IFS=':' read -r rt_name _ _ _ <<<"$spec"
   batch_add "surface-rt-$rt_name" check_surface_rt_one "$spec"
 done
 batch_add "surface-rt-misc" check_surface_rt_misc
 batch_wait
-echo "PASS Lossless .ohs <-> .dhs round-trips (7 real modules/bundles) and --emit-hs GHC re-inference (5 real modules/bundles)"
+echo "PASS Lossless .ohs <-> .dhs round-trips (10 real modules/bundles) and --emit-hs GHC re-inference (5 real modules/bundles)"
 t_w2=$((SECONDS - t_w2_start))
 
 # ---------------------------------------------------------------------------

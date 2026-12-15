@@ -24,8 +24,10 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     TermMode (..),
     Ty (..),
+    kVal,
     reflect,
     shiftEN,
+    tArrLifted,
     tConApp,
     unmatchableTy,
  )
@@ -118,7 +120,7 @@ transparentGroupSample =
         boolTy = TCon (ix 1)
         grpTy = TCon (ix 2)
         isTrue b = tConApp (ix 3) [b]
-        arrTy = TArr ModeP unmatchableTy TMultMany natTy boolTy
+        arrTy = tArrLifted ModeP unmatchableTy TMultMany natTy boolTy
         zeroE = ECon (ix 0) (ix 0) [] [] [] [] []
         succE e = ECon (ix 0) (ix 1) [] [TagTm] [] [] [e]
         boolE i = ECon (ix 1) (ix i) [] [] [] [] []
@@ -133,7 +135,7 @@ transparentGroupSample =
             [ MkDecl [] [MkCon [], MkCon [SField TMultMany natTy]]
             , MkDecl [] [MkCon [], MkCon []]
             , MkDecl [] [MkCon [SField TMultMany arrTy, SField TMultMany arrTy]]
-            , MkDecl [KTy boolTy] [MkCon [SEq (KTy boolTy) (KTy boolTy) (MkEqn (TVar (ix 0)) trueTy)]]
+            , MkDecl [kVal boolTy] [MkCon [SEq (kVal boolTy) (kVal boolTy) (MkEqn (TVar (ix 0)) trueTy)]]
             ]
         decls =
             [ DeclDef (DKTyCon modName "Nat" []) (sig !! 0) zeroFingerprint
@@ -177,7 +179,7 @@ transparentGroupSample =
                 "stepTwo"
                 (GKBinding modName "stepTwo")
                 OhsVerified
-                (Just (TPi ModeP Required TMultMany natTy (TArr ModeP unmatchableTy TMultMany (evenAt (EVar (ix 0))) (evenAt (succE (succE (EVar (ix 0))))))))
+                (Just (TPi ModeP Required TMultMany natTy (tArrLifted ModeP unmatchableTy TMultMany (evenAt (EVar (ix 0))) (evenAt (succE (succE (EVar (ix 0))))))))
                 (Just (ELamR ModeP Required TMultMany natTy (ELam ModeP TMultMany (isTrue (reflect (EApp (EVar (ix 5)) (EVar (ix 0))))) (ECast (EVar (ix 0)) (CoCon (ix 3) [CoSym kStep])))))
                 ""
                 zeroFingerprint
@@ -254,7 +256,7 @@ evenControl up down = do
         ECase mp (EVar gi) ty alts | gi == ix gV -> Right (\t -> ECase mp t ty alts)
         other -> Left ("evenN is not a projection of the group row: " ++ show other)
     (natD, boolD) <- case fTy of
-        TArr _ _ _ (TCon a) (TCon b) -> Right (a, b)
+        TArr _ _ _ _ _ (TCon a) (TCon b) -> Right (a, b)
         _ -> Left ("unexpected type of evenN: " ++ show fTy)
     isTrueD <- case fourTy of
         TApp (TCon d) _ -> Right d
@@ -306,7 +308,7 @@ transparentSample =
         mkTagZ = ECon n1 n0 [proZ] [] [] [] []
         decls =
             [ DeclDef (DKTyCon modName "Nat" []) (MkDecl [] [MkCon [], MkCon [SField TMultMany natTy]]) zeroFingerprint
-            , DeclDef (DKTyCon modName "Tag" []) (MkDecl [KTy natTy] [MkCon []]) zeroFingerprint
+            , DeclDef (DKTyCon modName "Tag" []) (MkDecl [kVal natTy] [MkCon []]) zeroFingerprint
             ]
         -- Binding 0 (transparent): zDef :: Nat = Z, exposing CoVar 0 :: TVar 1 ~ 'Z.
         b0 = OhsBinding "zDef" (GKBinding modName "zDef") OhsTransparent (Just natTy) (Just zeroE) "" zeroFingerprint Nothing
@@ -421,7 +423,7 @@ checkTransparentAssumptions = do
         sig :: Sig
         sig =
             [ MkDecl [] [MkCon [], MkCon [SField TMultMany natTy]]
-            , MkDecl [KTy natTy] [MkCon []]
+            , MkDecl [kVal natTy] [MkCon []]
             ]
         aRoot = Set.singleton ("a", 1)
         bRoot = Set.singleton ("b", 2)

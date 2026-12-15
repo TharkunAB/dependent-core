@@ -8,7 +8,7 @@ import Control.Monad (unless)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..), substRTerm)
 import DHCore.Dep.EraseThm.Step (eraseTerm)
 import DHCore.Dep.Hilbert.BetaSyntax (CertTier (..))
-import DHCore.Dep.Syntax (Expr (..), TermMode (..), Ty (..), unmatchableTy)
+import DHCore.Dep.Syntax (Expr (..), TermMode (..), Ty (..), tArrLifted, unmatchableTy)
 import DHCoreHost.BLC (BLCTerm (..), fromKernelLTerm, readBLCBool, stringToBits)
 import DHCoreHost.TierBatch (TierBatch (..), TierGroup (..), checkOpaqueTierBatch, verifyOpaqueTierBatch)
 import Data.List (isInfixOf)
@@ -52,8 +52,8 @@ decodeChain (group : rest) codes = do
 testTierBatch :: IO Unit
 testTierBatch = do
     let a = TMatchability
-        t = TArr ModeP unmatchableTy TMultOne a a
-        workerTy = TArr ModeP unmatchableTy TMultMany t (TArr ModeP unmatchableTy TMultMany t t)
+        t = tArrLifted ModeP unmatchableTy TMultOne a a
+        workerTy = tArrLifted ModeP unmatchableTy TMultMany t (tArrLifted ModeP unmatchableTy TMultMany t t)
         worker = ELam ModeP TMultMany t (ELam ModeP TMultMany t (ELam ModeP TMultOne a (EVar Zero)))
         identity = ELam ModeP TMultOne a (EVar Zero)
         appWorker w arg p = EApp (EApp (EApp (EVar w) arg) identity) p
@@ -87,8 +87,8 @@ testTierBatch = do
     unless (reject "does not match the verified entry" (checkOpaqueTierBatch [] (wrap caller) RAbsurd)) (fail "a different closed root was accepted")
     unless (reject "unreachable from its root" (checkOpaqueTierBatch [] (wrap (withCaller orphanRoot)) (expectedRelay orphanRoot))) (fail "a dead group counted towards ownership")
     let symbolic = TMultMul TMultOne TMultOne
-        symbolicTy = TArr ModeP unmatchableTy symbolic a a
-        symbolicWorkerTy = TArr ModeP unmatchableTy TMultMany symbolicTy t
+        symbolicTy = tArrLifted ModeP unmatchableTy symbolic a a
+        symbolicWorkerTy = tArrLifted ModeP unmatchableTy TMultMany symbolicTy t
         symbolicWorker = ELam ModeP TMultMany symbolicTy identity
         symbolicArg = ELam ModeP symbolic a (EVar Zero)
         symbolicCaller = ELam ModeP TMultOne a (EApp (EApp (EVar (Succ Zero)) symbolicArg) (EVar Zero))
@@ -98,7 +98,7 @@ testTierBatch = do
         fail "a symbolic multiplicity was admitted to typed opaque replay"
     chain <- failOnLeft (checkOpaqueTierBatch [] (wrap (withCaller relay)) (expectedRelay relay))
     unless (map groupConnection (batchGroups chain) == [Nothing, Just (1, [[(1, 3)]]), Just (2, [[(1, 1)]])]) (fail "the three-group chain has the wrong connections")
-    let combineTy = TArr ModeP unmatchableTy TMultOne a t
+    let combineTy = tArrLifted ModeP unmatchableTy TMultOne a t
         call p = EApp (EVar (Succ (Succ (Succ Zero)))) (EVar p)
         fork p q =
             ELam ModeP TMultOne a

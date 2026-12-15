@@ -25,13 +25,13 @@ import Control.Monad (unless, when)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Comb (compileIota, compileIotaHalt, compileIotaTotal, compileMhs)
 import DHCore.Dep.Comb.BLCSyntax (compileBLC, compileBLCOpt)
-import qualified DHCore.Dep.Comb.Lambda as KLambda
-import qualified DHCore.Dep.Comb.Syntax as KCombSyntax
+import DHCore.Dep.Comb.Lambda qualified as KLambda
+import DHCore.Dep.Comb.Syntax qualified as KCombSyntax
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
-import qualified DHCore.Dep.Force as DepForce
+import DHCore.Dep.Force qualified as DepForce
 import DHCore.Dep.Hilbert.BetaSyntax (CertTier (..))
-import qualified DHCore.Dep.Hilbert.BetaSyntax as KBeta
+import DHCore.Dep.Hilbert.BetaSyntax qualified as KBeta
 import DHCore.Dep.Hilbert.LF (sigHilbertLF)
 import DHCore.Dep.Hilbert.LFDag (dagHilbertExample, dagHilbertExampleTy)
 import DHCore.Dep.Hilbert.LFDagSyntax (checkLFDag, decodeLFDagBits, encodeLFDagBits)
@@ -53,6 +53,9 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     TermMode (..),
     Ty (..),
+    kType,
+    kVal,
+    tArrLifted,
     unmatchableTy,
  )
 import DHCoreHost.BLC (
@@ -154,7 +157,7 @@ import DHCoreHost.LFDagExport (
 import DHCoreHost.Link (checkLinkedOhs)
 import DHCoreHost.OHS (OhsModule (..), readOhsFile)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import System.Environment (getArgs)
@@ -198,8 +201,8 @@ testSig =
     [ MkDecl [] [MkCon [], MkCon []]
     , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (nat 1))]]
     , MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon (nat 0)), SField TMultMany (TCon (nat 2))]]
-    , MkDecl [KTy (TCon (nat 1))] [MkCon [SField TMultMany (TCon (nat 0))]]
-    , MkDecl [] [MkCon [SEx KType, SField TMultMany (TCon (nat 0))]]
+    , MkDecl [kVal (TCon (nat 1))] [MkCon [SField TMultMany (TCon (nat 0))]]
+    , MkDecl [] [MkCon [SEx kType, SField TMultMany (TCon (nat 0))]]
     , MkDecl [] [MkCon [SPrimField PInt]]
     ]
 
@@ -502,7 +505,7 @@ miniSig =
     ]
 
 arrTy :: Ty -> Ty -> Ty
-arrTy = TArr ModeP unmatchableTy TMultMany
+arrTy = tArrLifted ModeP unmatchableTy TMultMany
 
 conE :: Int -> Int -> [Expr] -> Expr
 conE d i es = ECon (nat d) (nat i) [] (map (const TagTm) es) [] [] es

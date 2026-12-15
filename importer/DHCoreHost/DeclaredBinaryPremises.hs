@@ -6,8 +6,8 @@
 module DHCoreHost.DeclaredBinaryPremises (isBinaryArrow, rederiveBinary) where
 
 import DHCore.Dep.Check (CheckRoles, checkIn)
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.Logical.DeclaredBinaryPremises
 import DHCore.Dep.Logical.DeclaredPremises (Premises (..), argumentMode (..))
 import DHCore.Dep.Sig (Con (MkCon), Decl (MkDecl), Found (Found), Is (Is), Sig, lookupAlgInd, lookupAt)
@@ -19,14 +19,14 @@ import GHC.List (List)
 
 -- | Dispatch by the declared arity. Exclude arrows with further arguments.
 isBinaryArrow :: Ty -> Bool
-isBinaryArrow (TArr _ _ _ _ (TArr _ _ _ _ (TArr _ _ _ _ _))) = False
-isBinaryArrow (TArr _ _ _ _ (TArr _ _ _ _ _)) = True
+isBinaryArrow (TArr _ _ _ _ _ _ (TArr _ _ _ _ _ _ (TArr _ _ _ _ _ _ _))) = False
+isBinaryArrow (TArr _ _ _ _ _ _ (TArr _ _ _ _ _ _ _)) = True
 isBinaryArrow _ = False
 
 -- | Report the policy established by the exact row body.
 rederiveBinary :: foreach (sig :: Sig) -> CheckRoles sig -> Ty -> Expr -> Maybe String
 rederiveBinary sig roles ty (ELam tm1 TMultMany (TCon a) (ELam tm2 TMultMany (TCon b) body))
-    | TArr _ _ _ _ (TArr _ _ _ _ (TCon d)) <- ty
+    | TArr _ _ _ _ _ _ (TArr _ _ _ _ _ _ (TCon d)) <- ty
     , Is arrow <- binaryArrow tm1 tm2 a b d
     , ty == arrow =
         case deriveWith sig DeclaredPremises tm1 tm2 a b d body of

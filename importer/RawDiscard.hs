@@ -9,16 +9,16 @@ import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.EraseThm (eraseTerm)
 import DHCore.Dep.Force (derivSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (ExistsFlag (ExplicitExists), Expr (..), Kind (KType), MatchFlag (Unmatchable), TermMode (..), Ty (..), unmatchableTy)
+import DHCore.Dep.Syntax (ExistsFlag (ExplicitExists), Expr (..), MatchFlag (Unmatchable), TermMode (..), Ty (..), kType, tArrLifted, unmatchableTy)
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
 import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, unitTy)
-import qualified GHC.Core as Core
+import GHC.Core qualified as Core
 import GHC.Core.FVs (exprFreeVars)
 import GHC.Core.Lint (lintExpr)
-import qualified GHC.Core.TyCo.Rep as Rep
+import GHC.Core.TyCo.Rep qualified as Rep
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
@@ -26,7 +26,7 @@ import GHC.Driver.Session (DynFlags)
 import GHC.Types.Id (mkSysLocal)
 import GHC.Types.Name (mkSysTvName)
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
-import qualified GHC.Types.Var as Var
+import GHC.Types.Var qualified as Var
 import GHC.Types.Var.Set (elemVarSet)
 import GHC.Utils.Outputable (showSDocUnsafe, vcat)
 import System.Environment (getArgs)
@@ -72,7 +72,7 @@ checkOpenings flags = do
         observeOpening label usesField body = do
             (scope, ty, translated) <- importOpening label body
             case (ty, translated) of
-                (TArr _ _ _ b@(TCon tag) (TArr _ _ _ ex@(TExists ExplicitExists KType _) result), Right e) | result == b -> do
+                (TArr _ _ _ _ _ b@(TCon tag) (TArr _ _ _ _ _ ex@(TExists ExplicitExists kd _) result), Right e) | kd == kType && result == b -> do
                     let outerValue = ECon tag Zero [] [] [] [] []
                         fieldValue = ECon tag (Succ Zero) [] [] [] [] []
                         package = if usesField then EPack ex b fieldValue else EFix ex (EVar Zero)
@@ -88,28 +88,29 @@ checkOpenings flags = do
         fail "exprFreeVars missed the witness in a local variable's own type"
     (packSig, packTy, packExpr) <- importRhs "pack" (Core.Lam outer (Core.Pack schema boolTy (Core.Var outer)))
     case (packTy, packExpr) of
-        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany outerTy ex@(TExists ExplicitExists KType payloadTy), Right e)
-            | outerTy == payloadTy && e == ELam ModeP TMultMany outerTy (EPack ex outerTy (EVar Zero)) ->
+        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany _ _ outerTy ex@(TExists ExplicitExists kd payloadTy), Right e)
+            | kd == kType && outerTy == payloadTy && e == ELam ModeP TMultMany outerTy (EPack ex outerTy (EVar Zero)) ->
                 case checkClosed packSig e of
                     Just (Checked _ actual d) | actual == packTy && derivSize d > 0 -> pure ()
                     _ -> fail "pack: kernel rejected the annotated package"
         _ -> fail ("pack: unexpected translation " ++ show (packTy, packExpr))
     (sig, ty, translated) <- importOpening "discard" (Core.Var outer)
     case (ty, translated) of
-        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany outerTy@(TCon bool) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany schemaTy@(TExists ExplicitExists KType payloadTy) resultTy), Right e) -> do
-            let expected = ELam ModeP TMultMany outerTy (ELam ModeP TMultMany schemaTy (ELet TMultMany schemaTy (EVar Zero) (EVar (Succ (Succ Zero)))))
-            unless (payloadTy == outerTy && resultTy == outerTy && e == expected) $
-                fail ("discard: unexpected translation " ++ show e)
-            case checkClosed sig e of
-                Just (Checked _ actual d) | actual == ty && derivSize d > 0 -> pure ()
-                _ -> fail "discard: kernel rejected the checked lazy let"
-            let result = ECon bool Zero [] [] [] [] []
-                applied = EApp (EApp e result) (EFix schemaTy (EVar Zero))
-            case checkClosed sig applied of
-                Just (Checked ws _ d) -> case eval sig ws (iterate Succ Zero !! 4) applied d of
-                    Evaluated v _ _ _ | v == result -> pure ()
-                    _ -> fail "discard: opening forced the looping package"
-                Nothing -> fail "discard: kernel rejected the closed application"
+        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany _ _ outerTy@(TCon bool) (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany _ _ schemaTy@(TExists ExplicitExists kd payloadTy) resultTy), Right e)
+            | kd == kType -> do
+                let expected = ELam ModeP TMultMany outerTy (ELam ModeP TMultMany schemaTy (ELet TMultMany schemaTy (EVar Zero) (EVar (Succ (Succ Zero)))))
+                unless (payloadTy == outerTy && resultTy == outerTy && e == expected) $
+                    fail ("discard: unexpected translation " ++ show e)
+                case checkClosed sig e of
+                    Just (Checked _ actual d) | actual == ty && derivSize d > 0 -> pure ()
+                    _ -> fail "discard: kernel rejected the checked lazy let"
+                let result = ECon bool Zero [] [] [] [] []
+                    applied = EApp (EApp e result) (EFix schemaTy (EVar Zero))
+                case checkClosed sig applied of
+                    Just (Checked ws _ d) -> case eval sig ws (iterate Succ Zero !! 4) applied d of
+                        Evaluated v _ _ _ | v == result -> pure ()
+                        _ -> fail "discard: opening forced the looping package"
+                    Nothing -> fail "discard: kernel rejected the closed application"
         _ -> fail ("discard: unexpected binding " ++ show (ty, translated))
     observeOpening "usedPayload" True (Core.Var payload)
     observeOpening "usedWitness" False bodyWithTypeArg
@@ -129,10 +130,10 @@ checkOpenings flags = do
     unless (aliasSig == closureSig && aliasTy == closureTy && translatedAlias == translatedClosure) $
         fail "aliasedClosure: opening a named package differs from opening it directly"
     case (closureTy, translatedClosure) of
-        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany b@(TCon bool) resultTy, Right e) -> do
+        (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany _ _ b@(TCon bool) resultTy, Right e) -> do
             let a0 = TVar Zero
-                declared = TExists ExplicitExists KType (TArr ModeP unmatchableTy TMultMany (TArr ModeP unmatchableTy TMultMany a0 a0) b)
-                payloadE = ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany b b) (EApp (EVar Zero) (EVar (Succ Zero)))
+                declared = TExists ExplicitExists kType (tArrLifted ModeP unmatchableTy TMultMany (tArrLifted ModeP unmatchableTy TMultMany a0 a0) b)
+                payloadE = ELam ModeP TMultMany (tArrLifted ModeP unmatchableTy TMultMany b b) (EApp (EVar Zero) (EVar (Succ Zero)))
                 bodyE = EApp (EVar Zero) (ELam ModeP TMultMany (TVar (Succ Zero)) (EVar Zero))
             unless (b == resultTy && e == ELam ModeP TMultMany b (EUnpackPack TMultMany declared b payloadE bodyE)) $
                 fail ("visibleClosure: unexpected translation " ++ show e)

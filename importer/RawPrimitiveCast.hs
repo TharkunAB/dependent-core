@@ -9,7 +9,7 @@ import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), CoSynth (..), checkClosed, checkedRolesOf, coSynth, rcoSynth, synth, wfSig)
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Syntax (Co (CoVar), Expr (..), RCo (..), SlotTag (TagPrim), TermMode (..), Ty (..))
-import DHCore.Dep.Typing (Entry (ECoer, ECoerR), HasType, HasTypeM (TyCastRPrim, TyLam, TyLit), RCoHas (RCRefl))
+import DHCore.Dep.Typing (Entry (ECoer, ECoerR), HasType, HasTypeM (TyCastR, TyLam, TyLit), RCoHas (RCRefl))
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import DHCoreHost.Prim (bigNatLit, doubleBits, floatBits, intLit, wordLit)
 import Data.List (isPrefixOf)
@@ -72,7 +72,7 @@ checkCasts flags = do
     case (ty, out) of
         (Right expected, Right e@(ELam _ _ _ (ECastR (ELit l) (RCoRefl (TPrim PInt))))) | l == intLit (-7) ->
             case checkClosed sig e of
-                Just (Checked _ actual (TyLam _ _ (TyCastRPrim TyLit (RCRefl _)) _)) | actual == expected -> pure ()
+                Just (Checked _ actual (TyLam _ _ _ (TyCastR TyLit (RCRefl _) _) _ _)) | actual == expected -> pure ()
                 _ -> fail "sameRep: the kernel rejected the checked Int# cast"
         _ -> fail ("sameRep: unexpected translation " ++ show (ty, out))
 

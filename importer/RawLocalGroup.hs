@@ -16,6 +16,7 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     TermMode (..),
     Ty (..),
+    kVal,
     reflect,
     shiftEN,
     shiftTy,
@@ -145,7 +146,7 @@ run lib out file = do
                             ([rg], [ra]) -> pure (rg, ra)
                             _ -> fail "missing transparent a+b or a row"
                         (natD, boolD) <- case aTy of
-                            TArr _ _ _ (TCon nd) (TCon bd) -> pure (nd, bd)
+                            TArr _ _ _ _ _ (TCon nd) (TCon bd) -> pure (nd, bd)
                             _ -> fail ("unexpected type of a: " ++ show aTy)
                         let gV = valIx kg
                             aV = valIx ka
@@ -156,7 +157,7 @@ run lib out file = do
                         let isTrueD = ix (length sig)
                             boolTyK = TCon boolD
                             trueTyK = TPro boolD (Succ Zero) [] []
-                            sig' = sig ++ [MkDecl [KTy boolTyK] [MkCon [SEq (KTy boolTyK) (KTy boolTyK) (MkEqn (TVar Zero) trueTyK)]]]
+                            sig' = sig ++ [MkDecl [kVal boolTyK] [MkCon [SEq (kVal boolTyK) (kVal boolTyK) (MkEqn (TVar Zero) trueTyK)]]]
                             zeroE = ECon natD Zero [] [] [] [] []
                             boolE tagI = ECon boolD tagI [] [] [] [] []
                             expectedBool = boolE (if closed || input then Succ Zero else Zero)
@@ -201,7 +202,7 @@ run lib out file = do
                         -- Also verify a false reduction for closed = True (claiming IsFalse (a Z) when a Z ~ True) is rejected!
                         let isFalseD = ix (length sig)
                             falseTyK = TPro boolD Zero [] []
-                            sigFalse = sig ++ [MkDecl [KTy boolTyK] [MkCon [SEq (KTy boolTyK) (KTy boolTyK) (MkEqn (TVar Zero) falseTyK)]]]
+                            sigFalse = sig ++ [MkDecl [kVal boolTyK] [MkCon [SEq (kVal boolTyK) (kVal boolTyK) (MkEqn (TVar Zero) falseTyK)]]]
                             claimFalse =
                                 ECon
                                     isFalseD

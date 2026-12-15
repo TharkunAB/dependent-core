@@ -7,17 +7,17 @@ module RawFunCoherence (main) where
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), checkClosed)
-import qualified DHCore.Dep.Syntax as D
+import DHCore.Dep.Syntax qualified as D
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
 import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, matchabilityTy, matchableDataConTy, promotedTrueDataCon, trueDataConId, unitTy, unmatchableDataConTy)
-import qualified GHC.Core as Core
+import GHC.Core qualified as Core
 import GHC.Core.Coercion (coercionKind, coercionRole, mkReflCo, mkUnivCo)
 import GHC.Core.Lint (lintExpr)
 import GHC.Core.Predicate (mkNomEqPred, mkReprEqPred)
 import GHC.Core.TyCo.Compare (eqType)
-import qualified GHC.Core.TyCo.Rep as R
+import GHC.Core.TyCo.Rep qualified as R
 import GHC.Core.Type (mkAppTy, mkTyVarTy, typeKind)
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit)
@@ -117,7 +117,8 @@ checkCoherence flags = do
     reject "changedCodomain" "unsupported kind coercion:" (termAt [] (mkScoped (changeKind (R.Refl liftedTypeKind) badK) constRep))
     c <- check "constant" constant
     fapp <- check "applied" term
-    let scopedProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) = True
+    let isKType k = k == D.kType
+        scopedProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl k1) (D.KCoRefl k2)) _) = isKType k1 && isKType k2
         scopedProof _ = False
         appliedProof (D.RCoSub (D.CoTrans c1 _)) = appliedProof (D.RCoSub c1)
         appliedProof (D.RCoSub (D.CoApp (D.CoGReflFun _ (D.KCoAllDom gamma)) D.CoRefl{})) = scopedProof gamma
@@ -128,18 +129,18 @@ checkCoherence flags = do
         hasCast p (D.ELam _ _ _ rhs) = hasCast p rhs
         hasCast p (D.ECastR _ evidence) = p evidence
         hasCast _ _ = False
-        depProof (D.RCoTrans (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) _) = True
-        depProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) = True
+        depProof (D.RCoTrans (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl k1) (D.KCoRefl k2)) _) _) = isKType k1 && isKType k2
+        depProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl k1) (D.KCoRefl k2)) _) = isKType k1 && isKType k2
         depProof _ = False
-        nominalProof (D.RCoSub (D.CoTrans (D.CoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _) _)) = True
-        nominalProof (D.RCoSub (D.CoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) _)) = True
+        nominalProof (D.RCoSub (D.CoTrans (D.CoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl k1) (D.KCoRefl k2)) _) _)) = isKType k1 && isKType k2
+        nominalProof (D.RCoSub (D.CoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl k1) (D.KCoRefl k2)) _)) = isKType k1 && isKType k2
         nominalProof _ = False
-        representationalProof (D.RCoTrans (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) (D.RCoArr _ _ _ _ D.RCoVar{})) _) = True
-        representationalProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl D.KType) (D.KCoRefl D.KType)) (D.RCoArr _ _ _ _ D.RCoVar{})) = True
+        representationalProof (D.RCoTrans (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl k1) (D.KCoRefl k2)) (D.RCoArr _ _ _ _ D.RCoVar{})) _) = isKType k1 && isKType k2
+        representationalProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoRefl k1) (D.KCoRefl k2)) (D.RCoArr _ _ _ _ D.RCoVar{})) = isKType k1 && isKType k2
         representationalProof _ = False
-        indexProof (D.RCoAllD _ _ (D.KCoFunK (D.CoRefl _) (D.KCoTy D.CoVar{}) (D.KCoRefl D.KType)) _) = True
+        indexProof (D.RCoAllD _ _ (D.KCoFunK (D.CoRefl _) (D.KCoTy D.CoVar{}) (D.KCoRefl k2)) _) = isKType k2
         indexProof _ = False
-        indexAndFlagProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoTy D.CoVar{}) (D.KCoRefl D.KType)) _) = True
+        indexAndFlagProof (D.RCoAllD _ _ (D.KCoFunK D.CoVar{} (D.KCoTy D.CoVar{}) (D.KCoRefl k2)) _) = isKType k2
         indexAndFlagProof _ = False
     unless (hasCast indexProof index && hasCast indexAndFlagProof indexAndFlag) (fail "the nominal index domain evidence was lost")
     unless (hasCast nominalProof nom && hasCast representationalProof rep) (fail "the imported composition lost its nominal or representational body")

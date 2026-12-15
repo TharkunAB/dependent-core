@@ -126,7 +126,7 @@ runBoolean sig b proof body tag tagDecl wf boolDecl typed = do
             (Succ Zero)
             (LThere LHere)
             typed
-            (LTyApp (LTyLam KMultMany boolKind (LTyVar EHere (LLiftedResult (LKConApp (Is b) (Is []) boolDecl LKArgsNil))) (fTyTCon b)) (LTyCon boolDecl tagDecl LKArgsNil LSlotsNil))
+            (LTyApp (LTyLam KMultMany boolKind (LTyVar EHere (LLiftedResult (LKConApp (Is b) (Is []) boolDecl LKArgsNil))) (fTyTCon b) (LLiftedResultH boolKind)) (LTyCon boolDecl tagDecl LKArgsNil LSlotsNil))
     putStrLn ("PASS matched the actual projectB application and entered its typed arm in " ++ show steps ++ " steps")
   where
     boolKind = LKConApp (Is b) (Is []) boolDecl LKArgsNil
@@ -151,7 +151,7 @@ checkTransport index provider transport = do
     let sig = checkedEnvSig env
     closure <- maybe (fail "cannot close the open transport body over its imports") pure (closeInCheckedEnv env (EVar transportSlot))
     (openSig, openClosure) <- either fail pure (reachableSignature sig closure)
-    case (findDecl openSig (MkDecl [] [MkCon [], MkCon []]), findDecl openSig (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]])) of
+    case (findDecl openSig (MkDecl [] [MkCon [], MkCon []]), findDecl openSig (MkDecl [kType, kVal (TVar Zero), kVal (TVar (Succ Zero))] [MkCon [SEq (kVal (TVar (Succ (Succ Zero)))) (kVal (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]])) of
         (Just openBool, Just openEq) -> do
             putStrLn ("open body reachable declarations " ++ show (length openSig) ++ "/" ++ show (length sig))
             checkOpenBody recognizeLogicalBinding openSig openBool openEq openClosure

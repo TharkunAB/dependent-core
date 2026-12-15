@@ -6,18 +6,18 @@ module RawMatch (main) where
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), TermMode (..), Ty (..), matchableTy, reflect, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), TermMode (..), Ty (..), kType, kVal, matchableTy, reflect, unmatchableTy, unreflect)
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
 import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, matchabilityTy, matchableDataCon, matchableDataConTy, maybeTyCon, multiplicityTy, trueDataCon, unmatchableDataCon, unmatchableDataConTy)
-import qualified GHC.Core as Core
+import GHC.Core qualified as Core
 import GHC.Core.Coercion (matchableAppProjectionRule)
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.Lint (lintExpr)
 import GHC.Core.Predicate (mkNomEqPred, mkReprEqPred)
-import qualified GHC.Core.TyCo.Rep as R
+import GHC.Core.TyCo.Rep qualified as R
 import GHC.Core.Type (mkAppTy, mkTyConApp)
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit)
@@ -27,7 +27,7 @@ import GHC.Types.Basic (LeftOrRight (..))
 import GHC.Types.Id (mkSysLocal)
 import GHC.Types.Name (mkSysTvName, mkSystemVarName)
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
-import qualified GHC.Types.Var as Var
+import GHC.Types.Var qualified as Var
 import GHC.Utils.Outputable (showSDocUnsafe, vcat)
 import System.Environment (getArgs)
 
@@ -103,10 +103,11 @@ checkProjections flags = do
         Just errors -> fail (showSDocUnsafe (vcat (foldr (:) [] errors)))
         Nothing -> pure ()
     case importBinds [Core.NonRec top openFlag] of
-        Right (Imported sig [Binding _ (Right t@(TAll _ _ (KTy TMatchability) (TAll _ _ (KFun (TVar Zero) KType KType) _))) (Right e) _]) ->
-            case checkClosed sig e of
-                Just (Checked _ actual _) | actual == t -> pure ()
-                _ -> fail "the kernel rejected a scoped matchability operand"
+        Right (Imported sig [Binding _ (Right t@(TAll _ _ kM (TAll _ _ (KFun (TVar Zero) k1 k2) _))) (Right e) _])
+            | kM == kVal TMatchability && k1 == kType && k2 == kType ->
+                case checkClosed sig e of
+                    Just (Checked _ actual _) | actual == t -> pure ()
+                    _ -> fail "the kernel rejected a scoped matchability operand"
         _ -> fail "the importer lost a scoped matchability operand"
     let opaque = Core.Lam m (rhs (R.TyVarTy m) CRight good)
     (_, _, projected) <- imported "abstractProjection" (exprType opaque) opaque
@@ -121,7 +122,7 @@ checkProjections flags = do
                 Nothing -> pure ()
             (sig, t, translated) <- imported label (exprType term) term
             case (t, translated) of
-                (TArr ModeP arrow _ dom cod, Right expr) | arrow == unmatchableTy && dom == cod && hasFlag dom ->
+                (TArr ModeP arrow _ _ _ dom cod, Right expr) | arrow == unmatchableTy && dom == cod && hasFlag dom ->
                     case checkClosed sig expr of
                         Just (Checked _ actual _) | actual == t -> pure ()
                         _ -> fail (label ++ ": kernel rejected the identity")
@@ -130,8 +131,8 @@ checkProjections flags = do
         underFlags (mTy, expected) = do
             let arrow = R.mkVisFunTyMany mTy boolTy boolTy
                 quantified = R.ForAllTy mTy (Var.Bndr a Var.coreTyLamForAllTyFlag) (R.TyVarTy a)
-            keep "arrowFlag" arrow (\t -> case t of TArr ModeP m' _ _ _ -> m' == expected; _ -> False)
-            keep "forallFlag" quantified (\t -> case t of TAll ModeP m' KType _ -> m' == expected; _ -> False)
+            keep "arrowFlag" arrow (\t -> case t of TArr ModeP m' _ _ _ _ _ -> m' == expected; _ -> False)
+            keep "forallFlag" quantified (\t -> case t of TAll ModeP m' k' _ -> k' == kType && m' == expected; _ -> False)
     mapM_ underFlags [(matchableDataConTy, matchableTy), (unmatchableDataConTy, unmatchableTy)]
     let literal (dc, flag) = do
             let term = Core.Var (dataConWorkId dc)

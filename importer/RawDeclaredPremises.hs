@@ -10,8 +10,8 @@ import Control.Monad (unless, when)
 import DHCore.Dep.Check (checkIn, checkedRolesOf, wfSig)
 import DHCore.Dep.Eq (eqE)
 import DHCore.Dep.Fresh (FreshTy (FreshTyFlag))
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.LinkedClosure (closeValue, continueAfterSteps, opaqueClosure)
 import DHCore.Dep.Logical.DeclaredPremises
 import DHCore.Dep.Run (EvalResult (..), eval)
@@ -29,7 +29,7 @@ import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.Internal.Tuple (Unit)
 import GHC.Tuple (Tuple4)
-import qualified RawDeclaredIface
+import RawDeclaredIface qualified
 
 -- | The independent Bool signature used by the fixture.
 type BoolSig = [MkDecl [] [MkCon [], MkCon []]]
@@ -68,7 +68,7 @@ identityTy = boolLambda (TyVar EHere)
 
 -- | Wrap an ordinarily typed body in an ordinary Bool lambda.
 boolLambda :: HasType BoolSig (ETerm (TCon Zero) : g) e (TCon Zero) -> HasType BoolSig g (ELam tm TMultMany (TCon Zero) e) (FirstOrderArrow tm Zero Zero)
-boolLambda body = TyLam KMultMany (KCon LHere) body (FreshTyFlag Zero (TCon Zero) Refl)
+boolLambda body = TyLam KMultMany icrLifted (KCon LHere) body (FreshTyFlag Zero (TCon Zero) Refl) (liftedResult (KCon LHere))
 
 -- | Ordinary typing of False.
 falseType :: HasType BoolSig g FalseBool (TCon Zero)
@@ -119,7 +119,7 @@ strictFlip =
                 (TyVar EHere)
                 alg
                 KArgsNil
-                (LiftedResult (KCon LHere))
+                (liftedResult (KCon LHere))
                 (AltsCons SlotMultsNil trueType (AltsCons SlotMultsNil falseType AltsNil))
         choices =
             EnumCons
@@ -359,7 +359,7 @@ checkImport provider client name localWidth index =
 
 -- | The ordinary Bool arrow used in the imported declarations.
 arrow :: TermMode -> Ty
-arrow tm = TArr tm (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)
+arrow tm = tArrLifted tm (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)
 
 -- | Check which constructor the proof reaches.
 expectTrue :: String -> Actual BoolSig ModeL Zero e -> IO Unit

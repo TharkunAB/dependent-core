@@ -35,7 +35,8 @@ import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (ExSlotTag (..), FamilyMode (..), FamilyPat (..), GadtSlotPat (..), ParamPat (..))
 import DHCore.Dep.Family.RegistryToken (RegistryToken (..), linkRegistryToken)
-import DHCore.Dep.Prim (PrimLit (LUnit))
+import DHCore.Dep.Prim (Binary (BZero), PrimLit (..))
+import DHCore.Dep.Prim.Ops (ArithOp (..), BitOp (..), BitWidth (..), CmpOp (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
     CloseCoSlot (..),
@@ -44,17 +45,23 @@ import DHCore.Dep.Syntax (
     Expr (..),
     IntWidth (..),
     KCo (..),
+    KTyClass (..),
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
+    PrimOp1 (..),
+    PrimOp2 (..),
     PrimTy (..),
     RArg (..),
     RCo (..),
     RetVis (..),
+    ScalarRep (..),
     SizeOrdEv (..),
     SizeOrdRel (..),
     SizeSort (..),
     SizeSubEv (..),
     SlotTag (..),
+    SortTyCon (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
@@ -62,8 +69,14 @@ import DHCore.Dep.Syntax (
     adjustFixBody,
     adjustLamBody,
     adjustTLamBody,
+    kType,
+    kTypeRep,
+    kVal,
+    primRepTy,
     reflect,
+    tArrLifted,
     tConApp,
+    typeHeadLifted,
     unmatchableTy,
     unreflect,
  )
@@ -131,7 +144,7 @@ import DHCoreHost.OHS (
     validateOhsTarget,
     zeroFingerprint,
  )
-import DHCoreHost.Prim (intLit, wordLit)
+import DHCoreHost.Prim (int8Lit, intLit, word64Lit, wordLit)
 import DHCoreHost.Surface (parseSurfaceFileBytes, surfaceFileBytesToOhs, surfaceFileToOhs)
 import DHCoreHost.SurfaceDhs (renderOhsToDhs)
 import DHCoreHost.SurfaceHs (emitHaskellFile)
@@ -243,7 +256,7 @@ testNonPrefixRemap = do
         tagKey = DKTyCon "UpNonPrefix" "Tag" []
         boolKey = DKTyCon "DownNonPrefix" "Bool" []
         natDeclAt d = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon d)]]
-        tagDeclAt dNat = MkDecl [KTy (TCon dNat)] [MkCon []]
+        tagDeclAt dNat = MkDecl [kVal (TCon dNat)] [MkCon []]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
         -- Up: decls = [Nat (0), Tag (1)]
         upNat = TCon n0
@@ -257,7 +270,7 @@ testNonPrefixRemap = do
             [mkDef natKey (natDeclAt n0), mkDef tagKey (tagDeclAt n0)]
             []
             [ mkBind "UpNonPrefix" "zeroVal" OhsVerified (Just upNat) (Just upZ)
-            , mkBind "UpNonPrefix" "succVal" OhsVerified (Just (TArr ModeP uFlag TMultMany upNat upNat)) (Just upSuccFn)
+            , mkBind "UpNonPrefix" "succVal" OhsVerified (Just (tArrLifted ModeP uFlag TMultMany upNat upNat)) (Just upSuccFn)
             ]
     impNat <- declImportFrom upMod natKey
     impTag <- declImportFrom upMod tagKey
@@ -309,7 +322,7 @@ testStructuralTwins = do
     impBTrue <- globalImportFrom upMod "bTrue" SlotVal
     let famDecl =
             MkFamilyDecl
-                [KType]
+                [kType]
                 OpenEquations
                 [ MkFamilyRule [] [Constructor n0 []] (TCon n0)
                 , MkFamilyRule [] [Constructor n1 []] (TCon n1)
@@ -324,7 +337,7 @@ testStructuralTwins = do
                 "DownSwitch"
                 "switchToBool"
                 OhsVerified
-                (Just (TArr ModeP uFlag TMultMany (TCon n1) (TCon n0)))
+                (Just (tArrLifted ModeP uFlag TMultMany (TCon n1) (TCon n0)))
                 (Just (ELam ModeP TMultMany (TCon n1) (EVar n1)))
             ]
     (linked, _) <- expectRight (checkLinkedOhs True False False [upMod] downMod) "structural twins check"
@@ -340,7 +353,7 @@ testPromotedFamilyRemap = do
         enumDecl = MkDecl [] [MkCon [], MkCon []]
         pickDecl d =
             MkFamilyDecl
-                [KTy (TCon d)]
+                [kVal (TCon d)]
                 ClosedEquations
                 [ MkFamilyRule [] [Promoted d n1 [] []] (TCon d)
                 , MkFamilyRule [] [Promoted d n0 [] []] (TCon d)
@@ -360,7 +373,7 @@ testTransparentCrossModule = do
     let natKey = DKTyCon "UpTrans" "Nat" []
         tagKey = DKTyCon "UpTrans" "Tag" []
         natDecl = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
-        tagDecl = MkDecl [KTy (TCon n0)] [MkCon []]
+        tagDecl = MkDecl [kVal (TCon n0)] [MkCon []]
         natTy = TCon n0
         tagTy i = tConApp n1 [i]
         zeroE = ECon n0 n0 [] [] [] [] []
@@ -420,7 +433,7 @@ testDiamondAndBundledDecls = do
         natDecl = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
         badBoolDecl = MkDecl [] [MkCon [], MkCon [], MkCon []]
-        pairDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar n1), SField TMultMany (TVar n1)]]
+        pairDecl = MkDecl [kType, kType] [MkCon [SField TMultMany (TVar n1), SField TMultMany (TVar n1)]]
         natTy = TCon n0
         zE = ECon n0 n0 [] [] [] [] []
         sE x = ECon n0 n1 [] [TagTm] [] [] [x]
@@ -508,7 +521,7 @@ testAbiStability = do
         extraKey = DKTyCon "UpStable" "Extra" []
         boolKey = DKTyCon "UpStable" "Bool" []
         natDeclAt d = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon d)]]
-        tagDeclAt d = MkDecl [KTy (TCon d)] [MkCon []]
+        tagDeclAt d = MkDecl [kVal (TCon d)] [MkCon []]
         enumDecl = MkDecl [] [MkCon [], MkCon []]
         natTy = TCon n0
         zE = ECon n0 n0 [] [] [] [] []
@@ -763,7 +776,7 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 13)) "format-13 artifact must be rejected with a re-export hint"
     expectLeftWith "unsupported .ohs version 20" (decodeOhs (withVer 20)) "format-20 artifact must be rejected with a version error"
     let unitModName = "FixedUnit"
-        unitTy = TArr ModeP uFlag TMultMany TMatchability (TPrim PUnit)
+        unitTy = TArr ModeP uFlag TMultMany typeHeadLifted (TTypeHead SortType (primRepTy PUnit)) TMatchability (TPrim PUnit)
         unitExpr = ELam ModeP TMultMany TMatchability (ELit LUnit)
         unitRow = mkBind unitModName "unit" OhsVerified (Just unitTy) (Just unitExpr)
     unitMod <- mkMod unitModName [] [] [] [unitRow]
@@ -779,7 +792,7 @@ testOldFormat = do
     -- EMultOne/EMultMany/EMultMul, CoMultMul/CoSelMult/CoSelMultR, SubMultCo/ESubMult),
     -- plus v8 CoLam/CoLamR/CoTLam/CoCoLam/CoFix/CoLet/CoAbsurd,
     -- v7 KCo/CoKindDom/CoAllD/RCoAllD/TCast/CoGReflFun, and v6 KCoFun/TCApp/CoCApp/CoCoArr.
-    let kCo = KCoFun TMatchability TMatchability KType
+    let kCo = KCoFun TMatchability TMatchability kType
         tyCApp = TAll ModeP uFlag kCo (TCApp (TVar n0) (CoRefl TMatchability))
         coCAppExpr =
             ETLam
@@ -791,20 +804,20 @@ testOldFormat = do
                     (TCApp (TVar n0) (CoRefl TMatchability))
                     (ECast (EVar n0) (CoCApp (CoRefl (TVar n1)) (CoRefl TMatchability) (CoRefl TMatchability)))
                 )
-        tyCoArr = TCoArr KType KType TMatchability TMatchability TMatchability
+        tyCoArr = TCoArr kType kType TMatchability TMatchability TMatchability
         coCoArrExpr =
             ELam
                 ModeP
                 TMultMany
                 tyCoArr
                 (ECast (EVar n0) (CoCoArr (CoRefl TMatchability) (CoRefl TMatchability) (CoRefl TMatchability)))
-        kFun = KFun (TTm (EMatch Matchable)) (KTy TMatchability) KType
+        kFun = KFun (TTm (EMatch Matchable)) (kVal TMatchability) kType
         kcoFun =
             KCoTrans
-                (KCoFunK (CoRefl (TTm (EMatch Matchable))) (KCoTy (CoRefl TMatchability)) (KCoRefl KType))
+                (KCoFunK (CoRefl (TTm (EMatch Matchable))) (KCoTy (CoRefl TMatchability)) (KCoRefl kType))
                 (KCoSym (KCoRefl kFun))
-        kcoCo = KCoCoFun (CoRefl TMatchability) (CoRefl TMatchability) (KCoRefl KType)
-        tyAllIdx = TAll ModeP uFlag (KTy TMatchability) TMatchability
+        kcoCo = KCoCoFun (CoRefl TMatchability) (CoRefl TMatchability) (KCoRefl kType)
+        tyAllIdx = TAll ModeP uFlag (kVal TMatchability) TMatchability
         kcoAllDom = KCoAllDom (RCoRefl tyAllIdx)
         coAllDExpr =
             ELam
@@ -839,7 +852,7 @@ testOldFormat = do
                 ModeP
                 uFlag
                 kFun
-                ( TArr
+                ( tArrLifted
                     ModeP
                     uFlag
                     TMultMany
@@ -848,15 +861,15 @@ testOldFormat = do
                 )
         -- v8 expression congruence coercions observed via CoCoArr.
         wrapCong kL kR lhsE rhsE co =
-            ( TArr ModeP uFlag TMultMany (TCoArr kL KType (TTm lhsE) TMatchability TMatchability) (TCoArr kR KType (TTm rhsE) TMatchability TMatchability)
+            ( tArrLifted ModeP uFlag TMultMany (TCoArr kL kType (TTm lhsE) TMatchability TMatchability) (TCoArr kR kType (TTm rhsE) TMatchability TMatchability)
             , ELam
                 ModeP
                 TMultMany
-                (TCoArr kL KType (TTm lhsE) TMatchability TMatchability)
+                (TCoArr kL kType (TTm lhsE) TMatchability TMatchability)
                 (ECast (EVar n0) (CoCoArr co (CoRefl TMatchability) (CoRefl TMatchability)))
             )
         (tyCoLam, coLamExpr) =
-            let k = KTy (TArr ModeP uFlag TMultMany TMatchability TMatchability)
+            let k = kVal (tArrLifted ModeP uFlag TMultMany TMatchability TMatchability)
              in wrapCong
                     k
                     k
@@ -865,21 +878,21 @@ testOldFormat = do
                     (CoLam ModeP TMultMany (CoRefl TMatchability) (CoRefl (TVar n0)))
         (tyCoLamR, coLamRExpr) =
             wrapCong
-                (KTy (TPi ModeP Specified TMultMany TMatchability TMatchability))
-                (KTy (TPi ModeP Inferred TMultMany TMatchability TMatchability))
+                (kVal (TPi ModeP Specified TMultMany TMatchability TMatchability))
+                (kVal (TPi ModeP Inferred TMultMany TMatchability TMatchability))
                 (ELamR ModeP Specified TMultMany TMatchability (EVar n0))
                 (ELamR ModeP Inferred TMultMany TMatchability (adjustLamBody (CoRefl TMatchability) (EVar n0)))
                 (CoLamR ModeP Specified Inferred TMultMany (CoRefl TMatchability) (CoRefl (TVar n0)))
         (tyCoTLam, coTLamExpr) =
-            let k = KTy (TAll ModeP uFlag KType (TArr ModeP uFlag TMultMany (TVar n0) (TVar n0)))
+            let k = kVal (TAll ModeP uFlag kType (tArrLifted ModeP uFlag TMultMany (TVar n0) (TVar n0)))
              in wrapCong
                     k
                     k
-                    (ETLam ModeP KType (ELam ModeP TMultMany (TVar n0) (EVar n0)))
-                    (ETLam ModeP KType (adjustTLamBody KType (KCoRefl KType) (ELam ModeP TMultMany (TVar n0) (EVar n0))))
-                    (CoTLam ModeP (KCoRefl KType) (CoRefl (TTm (ELam ModeP TMultMany (TVar n0) (EVar n0)))))
+                    (ETLam ModeP kType (ELam ModeP TMultMany (TVar n0) (EVar n0)))
+                    (ETLam ModeP kType (adjustTLamBody kType (KCoRefl kType) (ELam ModeP TMultMany (TVar n0) (EVar n0))))
+                    (CoTLam ModeP (KCoRefl kType) (CoRefl (TTm (ELam ModeP TMultMany (TVar n0) (EVar n0)))))
         (tyCoCoLam, coCoLamExpr) =
-            let k = KTy (TCoArr KType (KTy TMatchability) TMatchability (TTm (EMatch Matchable)) TMatchability)
+            let k = kVal (TCoArr kType (kVal TMatchability) TMatchability (TTm (EMatch Matchable)) TMatchability)
              in wrapCong
                     k
                     k
@@ -888,30 +901,30 @@ testOldFormat = do
                     (CoCoLam (CoRefl TMatchability) (CoRefl (TTm (EMatch Matchable))) (CoRefl (TTm (EMatch Matchable))))
         (tyCoFix, coFixExpr) =
             wrapCong
-                (KTy TMatchability)
-                (KTy TMatchability)
+                (kVal TMatchability)
+                (kVal TMatchability)
                 (EFix TMatchability (EVar n0))
                 (EFix TMatchability (adjustFixBody (CoRefl TMatchability) (EVar n0)))
                 (CoFix (CoRefl TMatchability) (CoRefl (TVar n0)))
         (tyCoLet, coLetExpr) =
             wrapCong
-                (KTy TMatchability)
-                (KTy TMatchability)
+                (kVal TMatchability)
+                (kVal TMatchability)
                 (ELet TMultMany TMatchability (EMatch Matchable) (EVar n0))
                 (ELet TMultMany TMatchability (EMatch Matchable) (adjustLamBody (CoRefl TMatchability) (EVar n0)))
                 (CoLet TMultMany (CoRefl TMatchability) (CoRefl (TTm (EMatch Matchable))) (CoRefl (TVar n0)))
         tyCoAbsurd =
             TCoArr
-                (KTy TMatchability)
-                (KTy TMatchability)
+                (kVal TMatchability)
+                (kVal TMatchability)
                 (TTm (EMatch Matchable))
                 (TTm (EMatch Unmatchable))
-                ( TArr
+                ( tArrLifted
                     ModeP
                     uFlag
                     TMultMany
-                    (TCoArr (KTy TMatchability) KType (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
-                    (TCoArr (KTy TMatchability) KType (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
+                    (TCoArr (kVal TMatchability) kType (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
+                    (TCoArr (kVal TMatchability) kType (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
                 )
         coAbsurdExpr =
             ECoLam
@@ -920,43 +933,43 @@ testOldFormat = do
                 ( ELam
                     ModeP
                     TMultMany
-                    (TCoArr (KTy TMatchability) KType (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
+                    (TCoArr (kVal TMatchability) kType (TTm (EAbsurd TMatchability (CoVar n0))) TMatchability TMatchability)
                     (ECast (EVar n0) (CoCoArr (CoAbsurd (CoRefl TMatchability) (CoVar n1) (CoVar n1)) (CoRefl TMatchability) (CoRefl TMatchability)))
                 )
         -- v9 graded multiplicity and directed sub-multiplicity nodes.
-        mArr1 = TArr ModeP uFlag TMultOne TMatchability TMatchability
-        mArrW = TArr ModeP uFlag TMultMany TMatchability TMatchability
+        mArr1 = tArrLifted ModeP uFlag TMultOne TMatchability TMatchability
+        mArrW = tArrLifted ModeP uFlag TMultMany TMatchability TMatchability
         smOne = SMCoOne ModeP uFlag TMultMany TMatchability TMatchability
-        tySubMultOne = TArr ModeP uFlag TMultMany mArr1 mArrW
+        tySubMultOne = tArrLifted ModeP uFlag TMultMany mArr1 mArrW
         subMultOneExpr = ELam ModeP TMultMany mArr1 (ESubMult (EVar n0) (SMCoTrans (SMCoRefl mArr1) smOne))
         tySubMultArr =
-            TArr
+            tArrLifted
                 ModeP
                 uFlag
                 TMultMany
-                (TArr ModeP uFlag TMultOne mArrW mArr1)
-                (TArr ModeP uFlag TMultOne mArr1 mArrW)
+                (tArrLifted ModeP uFlag TMultOne mArrW mArr1)
+                (tArrLifted ModeP uFlag TMultOne mArr1 mArrW)
         subMultArrExpr =
             ELam
                 ModeP
                 TMultMany
-                (TArr ModeP uFlag TMultOne mArrW mArr1)
+                (tArrLifted ModeP uFlag TMultOne mArrW mArr1)
                 (ESubMult (EVar n0) (SMCoArr ModeP uFlag TMultOne smOne smOne))
         tySubMultAll =
-            TArr
+            tArrLifted
                 ModeP
                 uFlag
                 TMultMany
-                (TAll ModeP uFlag KType (TArr ModeP uFlag TMultOne (TVar n0) (TVar n0)))
-                (TAll ModeP uFlag KType (TArr ModeP uFlag TMultMany (TVar n0) (TVar n0)))
+                (TAll ModeP uFlag kType (tArrLifted ModeP uFlag TMultOne (TVar n0) (TVar n0)))
+                (TAll ModeP uFlag kType (tArrLifted ModeP uFlag TMultMany (TVar n0) (TVar n0)))
         subMultAllExpr =
             ELam
                 ModeP
                 TMultMany
-                (TAll ModeP uFlag KType (TArr ModeP uFlag TMultOne (TVar n0) (TVar n0)))
-                (ESubMult (EVar n0) (SMCoAll ModeP uFlag KType (SMCoOne ModeP uFlag TMultMany (TVar n0) (TVar n0))))
+                (TAll ModeP uFlag kType (tArrLifted ModeP uFlag TMultOne (TVar n0) (TVar n0)))
+                (ESubMult (EVar n0) (SMCoAll ModeP uFlag kType (SMCoOne ModeP uFlag TMultMany (TVar n0) (TVar n0))))
         tySubMultPi =
-            TArr
+            tArrLifted
                 ModeP
                 uFlag
                 TMultMany
@@ -968,16 +981,16 @@ testOldFormat = do
                 TMultMany
                 (TPi ModeP Specified TMultMany TMatchability mArr1)
                 (ESubMult (EVar n0) (SMCoPi ModeP Specified TMultMany TMatchability smOne))
-        tyMultMulEq = TCoArr (KTy TMultiplicity) (KTy TMultiplicity) (TMultMul TMultOne TMultMany) (TMultMul TMultOne TMultMany) TMatchability
-        tyCoMultMul = TArr ModeP uFlag TMultMany tyMultMulEq tyMultMulEq
+        tyMultMulEq = TCoArr (kVal TMultiplicity) (kVal TMultiplicity) (TMultMul TMultOne TMultMany) (TMultMul TMultOne TMultMany) TMatchability
+        tyCoMultMul = tArrLifted ModeP uFlag TMultMany tyMultMulEq tyMultMulEq
         coMultMulExpr =
             ELam
                 ModeP
                 TMultMany
                 tyMultMulEq
                 (ECast (EVar n0) (CoCoArr (CoMultMul (CoRefl TMultOne) (CoRefl TMultMany)) (CoRefl (TMultMul TMultOne TMultMany)) (CoRefl TMatchability)))
-        tyMultOneEq = TCoArr (KTy TMultiplicity) (KTy TMultiplicity) TMultOne TMultOne TMatchability
-        tyCoSelMult = TCoArr KType KType mArr1 mArr1 (TArr ModeP uFlag TMultMany tyMultOneEq tyMultOneEq)
+        tyMultOneEq = TCoArr (kVal TMultiplicity) (kVal TMultiplicity) TMultOne TMultOne TMatchability
+        tyCoSelMult = TCoArr kType kType mArr1 mArr1 (tArrLifted ModeP uFlag TMultMany tyMultOneEq tyMultOneEq)
         coSelMultExpr =
             ECoLam
                 mArr1
@@ -988,7 +1001,7 @@ testOldFormat = do
                     tyMultOneEq
                     (ECast (EVar n0) (CoCoArr (CoSelMult (CoVar n1)) (CoRefl TMultOne) (CoRefl TMatchability)))
                 )
-        tyCoSelMultR = TCoArrR mArr1 mArr1 (TArr ModeP uFlag TMultMany tyMultOneEq tyMultOneEq)
+        tyCoSelMultR = TCoArrR mArr1 mArr1 (tArrLifted ModeP uFlag TMultMany tyMultOneEq tyMultOneEq)
         coSelMultRExpr =
             ECoLamR
                 mArr1
@@ -1005,11 +1018,11 @@ testOldFormat = do
             []
             []
             []
-            [ mkBind "V9Nodes" "cappId" OhsVerified (Just (TAll ModeP uFlag kCo (TArr ModeP uFlag TMultMany (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
-            , mkBind "V9Nodes" "coArrId" OhsVerified (Just (TArr ModeP uFlag TMultMany tyCoArr tyCoArr)) (Just coCoArrExpr)
-            , mkBind "V9Nodes" "allDId" OhsVerified (Just (TArr ModeP uFlag TMultMany (TAll ModeP uFlag kFun TMatchability) (TAll ModeP uFlag kFun TMatchability))) (Just coAllDExpr)
-            , mkBind "V9Nodes" "rallDId" OhsVerified (Just (TArr ModeP uFlag TMultMany (TAll ModeP uFlag kCo TMatchability) (TAll ModeP uFlag kCo TMatchability))) (Just rcoAllDExpr)
-            , mkBind "V9Nodes" "kindDomId" OhsVerified (Just (TArr ModeP uFlag TMultMany TMatchability TMatchability)) (Just kindDomExpr)
+            [ mkBind "V9Nodes" "cappId" OhsVerified (Just (TAll ModeP uFlag kCo (tArrLifted ModeP uFlag TMultMany (TCApp (TVar n0) (CoRefl TMatchability)) (TCApp (TVar n0) (CoRefl TMatchability))))) (Just coCAppExpr)
+            , mkBind "V9Nodes" "coArrId" OhsVerified (Just (tArrLifted ModeP uFlag TMultMany tyCoArr tyCoArr)) (Just coCoArrExpr)
+            , mkBind "V9Nodes" "allDId" OhsVerified (Just (tArrLifted ModeP uFlag TMultMany (TAll ModeP uFlag kFun TMatchability) (TAll ModeP uFlag kFun TMatchability))) (Just coAllDExpr)
+            , mkBind "V9Nodes" "rallDId" OhsVerified (Just (tArrLifted ModeP uFlag TMultMany (TAll ModeP uFlag kCo TMatchability) (TAll ModeP uFlag kCo TMatchability))) (Just rcoAllDExpr)
+            , mkBind "V9Nodes" "kindDomId" OhsVerified (Just (tArrLifted ModeP uFlag TMultMany TMatchability TMatchability)) (Just kindDomExpr)
             , mkBind "V9Nodes" "greflFunId" OhsVerified (Just tyGReflFun) (Just greflFunExpr)
             , mkBind "V9Nodes" "coLamId" OhsVerified (Just tyCoLam) (Just coLamExpr)
             , mkBind "V9Nodes" "coLamRId" OhsVerified (Just tyCoLamR) (Just coLamRExpr)
@@ -1042,25 +1055,25 @@ testOldFormat = do
     -- ESizeOrdLam/EDelay/EForce/ECoerceSize/SubDelay).
     let snatDecl =
             MkDecl
-                [KTy TSize]
+                [kVal TSize]
                 [ MkCon []
-                , MkCon [SEx (KTy TSize), SSizeOrd SizeLt SortSize (TVar n0) (TVar n1), SField TMultMany (TApp (TCon n0) (TVar n1))]
+                , MkCon [SEx (kVal TSize), SSizeOrd SizeLt SortSize (TVar n0) (TVar n1), SField TMultMany (TApp (TCon n0) (TVar n1))]
                 ]
-        coboxDecl = MkCoDecl [KTy TSize, KType] [MkCon [SField TMultMany (TVar n0)]]
-        tyLogId = TArr ModeL uFlag TMultMany TMatchability TMatchability
+        coboxDecl = MkCoDecl [kVal TSize, kType] [MkCon [SField TMultMany (TVar n0)]]
+        tyLogId = tArrLifted ModeL uFlag TMultMany TMatchability TMatchability
         logIdExpr = ELam ModeL TMultMany TMatchability (EVar n0)
         tySubDelay =
             TAll
                 ModeP
                 uFlag
-                (KTy TSize)
+                (kVal TSize)
                 ( TAll
                     ModeP
                     uFlag
-                    (KTy TSize)
+                    (kVal TSize)
                     ( TSizeArr
                         (TSizeLe SortSize (TVar n0) (TVar n1))
-                        ( TArr
+                        ( tArrLifted
                             ModeP
                             uFlag
                             TMultMany
@@ -1072,10 +1085,10 @@ testOldFormat = do
         subDelayExpr =
             ETLam
                 ModeP
-                (KTy TSize)
+                (kVal TSize)
                 ( ETLam
                     ModeP
-                    (KTy TSize)
+                    (kVal TSize)
                     ( ESizeOrdLam
                         (TSizeLe SortSize (TVar n0) (TVar n1))
                         ( ELam
@@ -1120,19 +1133,19 @@ testOldFormat = do
     let n3 = Succ n2
         n5 = Succ (Succ n3)
         n6 = Succ n5
-        snat2Decl = MkDecl [KTy TSize, KTy TSize] [MkCon []]
+        snat2Decl = MkDecl [kVal TSize, kVal TSize] [MkCon []]
         tySubDelay2 =
             TAll
                 ModeP
                 uFlag
-                (KTy TSize)
+                (kVal TSize)
                 ( TAll
                     ModeP
                     uFlag
-                    (KTy TSize)
+                    (kVal TSize)
                     ( TSizeArr
                         (TSizeLe SortSize (TVar n0) (TVar n1))
-                        ( TArr
+                        ( tArrLifted
                             ModeP
                             uFlag
                             TMultMany
@@ -1144,10 +1157,10 @@ testOldFormat = do
         subDelay2Expr =
             ETLam
                 ModeP
-                (KTy TSize)
+                (kVal TSize)
                 ( ETLam
                     ModeP
-                    (KTy TSize)
+                    (kVal TSize)
                     ( ESizeOrdLam
                         (TSizeLe SortSize (TVar n0) (TVar n1))
                         ( ELam
@@ -1177,10 +1190,10 @@ testOldFormat = do
     let subDelayUsingOuter =
             ETLam
                 ModeP
-                (KTy TSize)
+                (kVal TSize)
                 ( ETLam
                     ModeP
-                    (KTy TSize)
+                    (kVal TSize)
                     ( ESizeOrdLam
                         (TSizeLe SortSize (TVar n0) (TVar n1))
                         ( ELam
@@ -1235,7 +1248,7 @@ testOldFormat = do
     _ <- expectRight (checkLinkedOhs True True False [] v10FromDhs) "v10 lossless .ohs <-> .dhs kernel check"
     let modName = "V11Nodes"
         decls = [mkDef (DKTyCon modName "Equality" []) (MkDecl [] [MkCon []])]
-        funTy = TArr ModeP uFlag TMultMany TMatchability TMatchability
+        funTy = tArrLifted ModeP uFlag TMultMany TMatchability TMatchability
         castBody co = ELam ModeP TMultMany TMatchability (ECast (EVar n0) co)
         node = CoFunExt n0 TMatchability (TCon n0) (EVar n0)
         binding name co = mkBind modName name OhsVerified (Just funTy) (Just (castBody co))
@@ -1267,7 +1280,7 @@ testIntAddTarget :: IO ()
 testIntAddTarget = do
     let mod64 = "Native64"
         mod32 = "Native32"
-        scalar p = TArr ModeP uFlag TMultMany TMatchability (TPrim p)
+        scalar p = TArr ModeP uFlag TMultMany typeHeadLifted (TTypeHead SortType (primRepTy p)) TMatchability (TPrim p)
         constant = ELam ModeP TMultMany TMatchability
         lit = ELit . intLit
         binding m p e = mkBind m "computed" OhsVerified (Just (scalar p)) (Just (constant e))
@@ -1316,7 +1329,7 @@ testIntAddSurface = do
     let mdl = "MachineCache"
         result = TPrim PInt
         fuel = iterate Succ Zero !! 24
-        arrow = TArr ModeP uFlag TMultMany TMatchability result
+        arrow = TArr ModeP uFlag TMultMany typeHeadLifted (TTypeHead SortType (primRepTy PInt)) TMatchability result
         lit = ELit . intLit
         bytes = BS.pack . map (fromIntegral . fromEnum)
         render artifact = expectRight (renderOhsToDhs Nothing artifact) "render a target-stamped module"
@@ -1405,7 +1418,7 @@ testTransparentGroupAbi = do
         boolTy = TCon (ix 1)
         grpTy = TCon (ix 2)
         isTrue b = tConApp (ix 3) [b]
-        arrTy = TArr ModeP uFlag TMultMany natTy boolTy
+        arrTy = tArrLifted ModeP uFlag TMultMany natTy boolTy
         zeroE = ECon (ix 0) (ix 0) [] [] [] [] []
         succE e = ECon (ix 0) (ix 1) [] [TagTm] [] [] [e]
         boolE i = ECon (ix 1) (ix i) [] [] [] [] []
@@ -1420,7 +1433,7 @@ testTransparentGroupAbi = do
             [ MkDecl [] [MkCon [], MkCon [SField TMultMany natTy]]
             , MkDecl [] [MkCon [], MkCon []]
             , MkDecl [] [MkCon [SField TMultMany arrTy, SField TMultMany arrTy]]
-            , MkDecl [KTy boolTy] [MkCon [SEq (KTy boolTy) (KTy boolTy) (MkEqn (TVar (ix 0)) trueTy)]]
+            , MkDecl [kVal boolTy] [MkCon [SEq (kVal boolTy) (kVal boolTy) (MkEqn (TVar (ix 0)) trueTy)]]
             ]
         decls =
             [ mkDef natKey (sig !! 0)
@@ -1649,7 +1662,7 @@ testBundleAndTreeShake = do
         unusedKey = DKTyCon "UpBundle" "Unused" []
         localDeadKey = DKTyCon "DownBundle" "LocalDead" []
         natDecl = MkDecl [] [MkCon [], MkCon [SField TMultMany (TCon n0)]]
-        tagDecl = MkDecl [KTy (TCon n0)] [MkCon []]
+        tagDecl = MkDecl [kVal (TCon n0)] [MkCon []]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
         unitDecl = MkDecl [] [MkCon []]
         natTy = TCon n0
@@ -1790,13 +1803,24 @@ countFreeVars :: Int -> Expr -> Int
 countFreeVars = goE
   where
     goK c k = case k of
-        KType -> 0
-        KUnboxed _ -> 0
-        KTy t -> goT c t
+        KTy KClassSort h -> goT c h
+        KTy (KClassVal h) t -> goT c h + goT c t
         KFun m k1 k2 -> goT c m + goK c k1 + goK (c + 1) k2
         KCoFun t1 t2 k -> goT c t1 + goT c t2 + goK (c + 1) k
     goT c t = case t of
         TVar x -> if natToInt x >= c then 1 else 0
+        TSort -> 0
+        TTypeHead _ r -> goT c r
+        TLevity -> 0
+        TLevVal _ -> 0
+        TRuntimeRep -> 0
+        TRepBoxed lv -> goT c lv
+        TRepScalar _ -> 0
+        TRepTuple rs -> sum (map (goT c) rs)
+        TRepSum rs -> sum (map (goT c) rs)
+        TStatePrim s -> goT c s
+        TUnboxedTuple rs ts -> sum (map (goT c) rs) + sum (map (goT c) ts)
+        TUnboxedSum rs ts -> sum (map (goT c) rs) + sum (map (goT c) ts)
         TMatchability -> 0
         TMultiplicity -> 0
         TMultOne -> 0
@@ -1814,7 +1838,7 @@ countFreeVars = goE
         TSizeSub a b -> goT c a + goT c b
         TDelayed _ mf i fn -> goT c mf + goT c i + goT c fn
         TSizeArr p b -> goT c p + goT c b
-        TArr _ m mp a b -> goT c m + goT c mp + goT c a + goT c b
+        TArr _ m mp h1 h2 a b -> goT c m + goT c mp + goT c h1 + goT c h2 + goT c a + goT c b
         TAll _ m k b -> goT c m + goK c k + goT (c + 1) b
         TExists _ k b -> goK c k + goT (c + 1) b
         TPi _ _ mp a b -> goT c mp + goT c a + goT (c + 1) b
@@ -1888,6 +1912,12 @@ countFreeVars = goE
         ECaseMatch s r m u -> goE c s + goT c r + goE c m + goE c u
         ECaseR mp i s _ r alts -> goT c mp + goT c i + goE c s + goT c r + sum (map (goE c) alts)
         EIntAdd _ a b -> goE c a + goE c b
+        EPrimOp1 _ _ a -> goE c a
+        EPrimOp2 _ _ a b -> goE c a + goE c b
+        EUTuple rs ts es -> sum (map (goT c) rs) + sum (map (goT c) ts) + sum (map (goE c) es)
+        ECaseUTuple s r arm -> goE c s + goT c r + goE c arm
+        EUSum rs ts _ e0 -> sum (map (goT c) rs) + sum (map (goT c) ts) + goE c e0
+        ECaseUSum s r arms -> goE c s + goT c r + sum (map (goE c) arms)
         ESolo field -> goE c field
         ECaseSolo p arm -> goE c p + goE c arm
         ECaseLit s r _ arms def -> goE c s + goT c r + sum (map (goE (c + 1)) arms) + goE (c + 1) def
@@ -2104,7 +2134,7 @@ testRegisteredNeutralV19 = do
         mkTLamKs (k : ks) body = ETLam ModeP k (mkTLamKs ks body)
         unEqMorTy =
             mkForallKs params $
-                TArr
+                tArrLifted
                     ModeP
                     uFlag
                     TMultMany
@@ -2143,10 +2173,10 @@ testRegisteredNeutralV19 = do
         maybe
             (fail "expected non-closed test token")
             pure
-            (linkRegistryToken (RegistryToken [n1] [KTy (TCon n0)]) (RegistryToken [n1] [KTy (TCon n0)]))
+            (linkRegistryToken (RegistryToken [n1] [kVal (TCon n0)]) (RegistryToken [n1] [kVal (TCon n0)]))
     expectLeftWith
         "non-closed parameter kinds"
-        (remapDecl (IntMap.singleton 0 1) (MkFamilyDecl [KTy (TCon n0)] (RegisteredNeutral nonClosedTok) []))
+        (remapDecl (IntMap.singleton 0 1) (MkFamilyDecl [kVal (TCon n0)] (RegisteredNeutral nonClosedTok) []))
         "remapDecl must reject RegisteredNeutral with non-closed parameter kinds"
     -- 5. Adversarial registry controls: stale unused row (colliding compact code), switched Hask RHS, out-of-scope bound var, wrong unit, wrong key.
     staleMod <- mkMod "Test.Stale" [] [mkRegEntry famKey staleReg, mkDef eqMorKey eqMorDecl] [] [unEqMorBind]
@@ -2179,7 +2209,7 @@ testRegisteredNeutralV19 = do
     upForeign <- mkMod "Test.UpForeign" [] [mkRegEntry foreignKey foreignReg] [] []
     expectLeftWith "duplicate head" (linkOhsModulesWithRefs bothRefs [upForeign] funDecoded) "cross-module two-unit duplicate head must fail"
     let specKey = DKTyCon famMod famOcc (Just (BS.pack [1]) : replicate 5 Nothing)
-        specDecl = MkFamilyDecl [KType] OpenEquations []
+        specDecl = MkFamilyDecl [kType] OpenEquations []
     upSpec <- mkMod "Test.UpSpec" [] [mkDef specKey specDecl] [] []
     _ <- expectRight (checkLinkedOhsWithRefs refs False False False [upSpec] funDecoded) "kind-specialized DKTyCon sibling may coexist with RegisteredNeutral"
     -- 7. Cross-module DeclImport, missing import refusal, and diamond deduplication.
@@ -2215,22 +2245,22 @@ testIdxFamilyV20 = do
         n4 = Succ n3
         n5 = Succ n4
         n6 = Succ n5
-        kF = KFun (TTm (EMatch Matchable)) KType KType
+        kF = KFun (TTm (EMatch Matchable)) kType kType
         -- Upstream declarations (indices 0..3):
         -- 0: MonadSpec, 1: PureOp (MkIdxFamilyDecl), 2: MonadWitness, 3: LawfulMonad
         monadSpecKey = DKTyCon "Test.Monad" "MonadSpec" [Nothing, Nothing]
         pureOpKey = DKTyCon "Test.Monad" "PureOp" [Nothing, Nothing, Nothing]
         monadWitKey = DKTyCon "Test.Monad" "MonadWitness" [Nothing, Nothing, Nothing]
         lawfulMonadKey = DKTyCon "Test.Monad" "LawfulMonad" [Nothing]
-        monadSpecDeclUp = MkFamilyDecl [kF, KType] OpenEquations []
-        pureOpParams = [kF, KType, KTy (TVar n0)]
+        monadSpecDeclUp = MkFamilyDecl [kF, kType] OpenEquations []
+        pureOpParams = [kF, kType, kVal (TVar n0)]
         pureOpDeclUp = MkIdxFamilyDecl pureOpParams (TFam n0 [TVar n2, TVar n1]) OpenEquations []
-        monadWitDeclUp = MkFamilyDecl [kF, KType, KTy (TFam n0 [TVar n1, TVar n0])] OpenEquations []
+        monadWitDeclUp = MkFamilyDecl [kF, kType, kVal (TFam n0 [TVar n1, TVar n0])] OpenEquations []
         mPureWMethodTyUp =
             TAll
                 ModeP
                 unmatchableTy
-                KType
+                kType
                 (TPi ModeP Required TMultMany (TVar n0) (TFam n2 [TVar n2, TVar n1, TFam n1 [TVar n2, TVar n1, TVar n0]]))
         lawfulMonadDeclUp = MkDecl [kF] [MkCon [SField TMultMany mPureWMethodTyUp]]
         mkDef dk d = DeclDef dk d zeroFingerprint
@@ -2269,13 +2299,13 @@ testIdxFamilyV20 = do
         identityTWitKey = DKTyCon "Test.IdentityT" "IdentityTWitness" [Nothing, Nothing, Nothing]
         monadSpecDownKey = DKTyCon "Test.IdentityT" "MonadSpecInst" [Nothing, Nothing]
         pureOpDownKey = DKTyCon "Test.IdentityT" "PureOpInst" [Nothing, Nothing, Nothing]
-        identityTDecl = MkNewDecl [kF, KType] (TApp (TVar n1) (TVar n0))
+        identityTDecl = MkNewDecl [kF, kType] (TApp (TVar n1) (TVar n0))
         monadSpecDown =
             MkFamilyDecl
-                [kF, KType]
+                [kF, kType]
                 OpenEquations
-                [MkFamilyRule [kF, KType] [Constructor n0 [Capture], Capture] (tConApp n1 [TVar n1, TVar n0])]
-        identityTSpecDecl = MkDecl [kF, KType] [MkCon [SField TMultMany (TFam n5 [TVar n1, TVar n0])]]
+                [MkFamilyRule [kF, kType] [Constructor n0 [Capture], Capture] (tConApp n1 [TVar n1, TVar n0])]
+        identityTSpecDecl = MkDecl [kF, kType] [MkCon [SField TMultMany (TFam n5 [TVar n1, TVar n0])]]
         pureOpRhsDown =
             TTm
                 ( ECast
@@ -2290,10 +2320,10 @@ testIdxFamilyV20 = do
                 [MkFamilyRule pureOpParams [Constructor n0 [Capture], Capture, Capture] pureOpRhsDown]
         identityTWitDecl =
             MkDecl
-                [kF, KType, KTy (tConApp n1 [TVar n1, TVar n0])]
+                [kF, kType, kVal (tConApp n1 [TVar n1, TVar n0])]
                 [ MkCon
-                    [ SEx (KTy (TFam n5 [TVar n2, TVar n1]))
-                    , SEq (KTy (tConApp n1 [TVar n3, TVar n2])) (KTy (tConApp n1 [TVar n3, TVar n2])) (MkEqn (TVar n1) (TPro n1 n0 [TVar n3, TVar n2] [TVar n0]))
+                    [ SEx (kVal (TFam n5 [TVar n2, TVar n1]))
+                    , SEq (kVal (tConApp n1 [TVar n3, TVar n2])) (kVal (tConApp n1 [TVar n3, TVar n2])) (MkEqn (TVar n1) (TPro n1 n0 [TVar n3, TVar n2] [TVar n0]))
                     , SField TMultMany (TFam n4 [TVar n4, TVar n3, TVar n1])
                     ]
                 ]
@@ -2308,7 +2338,7 @@ testIdxFamilyV20 = do
                 ModeP
                 unmatchableTy
                 kF
-                ( TArr
+                ( tArrLifted
                     ModeP
                     unmatchableTy
                     TMultMany
@@ -2316,7 +2346,7 @@ testIdxFamilyV20 = do
                     ( TAll
                         ModeP
                         unmatchableTy
-                        KType
+                        kType
                         (TPi ModeP Required TMultMany (TVar n0) (TFam n2 [TVar n2, TVar n1, TFam n1 [TVar n2, TVar n1, TVar n0]]))
                     )
                 )
@@ -2330,7 +2360,7 @@ testIdxFamilyV20 = do
                     (tConApp n0 [TVar n0])
                     ( ETLam
                         ModeP
-                        KType
+                        kType
                         ( ELamR
                             ModeP
                             Required
@@ -2346,7 +2376,7 @@ testIdxFamilyV20 = do
                                     ( TAll
                                         ModeP
                                         unmatchableTy
-                                        KType
+                                        kType
                                         (TPi ModeP Required TMultMany (TVar n0) (TFam n2 [TVar n5, TVar n1, TFam n1 [TVar n5, TVar n1, TVar n0]]))
                                     )
                                     (EApp (ETApp (EVar n0) (TVar n2)) (EVar n1))
@@ -2391,8 +2421,8 @@ testIdxFamilyV20 = do
             [ mkDef identityTKey identityTDecl
             , mkDef identityTSpecKey identityTSpecDecl
             , mkDef identityTWitKey identityTWitDecl
-            , mkDef (DKTyCon "Test.IdentityT" "LawfulMonad" [Nothing]) (MkDecl [kF] [MkCon [SField TMultMany (TAll ModeP unmatchableTy KType (TPi ModeP Required TMultMany (TVar n0) (TFam n4 [TVar n2, TVar n1, TFam n6 [TVar n2, TVar n1, TVar n0]])))]])
-            , mkDef (DKTyCon "Test.IdentityT" "MonadWitness" [Nothing, Nothing, Nothing]) (MkFamilyDecl [kF, KType, KTy (TFam n5 [TVar n1, TVar n0])] OpenEquations [])
+            , mkDef (DKTyCon "Test.IdentityT" "LawfulMonad" [Nothing]) (MkDecl [kF] [MkCon [SField TMultMany (TAll ModeP unmatchableTy kType (TPi ModeP Required TMultMany (TVar n0) (TFam n4 [TVar n2, TVar n1, TFam n6 [TVar n2, TVar n1, TVar n0]])))]])
+            , mkDef (DKTyCon "Test.IdentityT" "MonadWitness" [Nothing, Nothing, Nothing]) (MkFamilyDecl [kF, kType, kVal (TFam n5 [TVar n1, TVar n0])] OpenEquations [])
             , mkDef monadSpecDownKey monadSpecDown
             , mkDef pureOpDownKey pureOpDown
             ]
@@ -2406,7 +2436,7 @@ testIdxFamilyV20 = do
                     (tConApp n3 [TVar n0])
                     ( ETLam
                         ModeP
-                        KType
+                        kType
                         ( ELamR
                             ModeP
                             Required
@@ -2422,7 +2452,7 @@ testIdxFamilyV20 = do
                                     ( TAll
                                         ModeP
                                         unmatchableTy
-                                        KType
+                                        kType
                                         (TPi ModeP Required TMultMany (TVar n0) (TFam n4 [TVar n5, TVar n1, TFam n6 [TVar n5, TVar n1, TVar n0]]))
                                     )
                                     ( ECon
@@ -2444,7 +2474,7 @@ testIdxFamilyV20 = do
                 ModeP
                 unmatchableTy
                 kF
-                ( TArr
+                ( tArrLifted
                     ModeP
                     unmatchableTy
                     TMultMany
@@ -2452,7 +2482,7 @@ testIdxFamilyV20 = do
                     ( TAll
                         ModeP
                         unmatchableTy
-                        KType
+                        kType
                         ( TPi
                             ModeP
                             Required
@@ -2490,18 +2520,18 @@ testIdxFamilyV20 = do
                         ( TAll
                             ModeP
                             uFlag
-                            KType
+                            kType
                             ( TPi
                                 ModeP
                                 Required
                                 TMultMany
-                                (TArr ModeP uFlag TMultMany (TVar n0) (TVar n0))
+                                (tArrLifted ModeP uFlag TMultMany (TVar n0) (TVar n0))
                                 ( TPi
                                     ModeP
                                     Required
                                     TMultMany
                                     (TVar n1)
-                                    (TArr ModeP uFlag TMultMany (TCoArr (KTy (TVar n2)) (KTy (TVar n2)) (TTm (EApp (EVar n1) (EVar n0))) (TTm (EApp (EVar n1) (EVar n0))) (TVar n3)) (TVar n2))
+                                    (tArrLifted ModeP uFlag TMultMany (TCoArr (kVal (TVar n2)) (kVal (TVar n2)) (TTm (EApp (EVar n1) (EVar n0))) (TTm (EApp (EVar n1) (EVar n0))) (TVar n3)) (TVar n2))
                                 )
                             )
                         )
@@ -2509,12 +2539,12 @@ testIdxFamilyV20 = do
                     Just
                         ( ETLam
                             ModeP
-                            KType
+                            kType
                             ( ELamR
                                 ModeP
                                 Required
                                 TMultMany
-                                (TArr ModeP uFlag TMultMany (TVar n0) (TVar n0))
+                                (tArrLifted ModeP uFlag TMultMany (TVar n0) (TVar n0))
                                 ( ELamR
                                     ModeP
                                     Required
@@ -2523,7 +2553,7 @@ testIdxFamilyV20 = do
                                     ( ELam
                                         ModeP
                                         TMultMany
-                                        (TCoArr (KTy (TVar n2)) (KTy (TVar n2)) (TTm (EApp (EVar n1) (EVar n0))) (TTm (EApp (EVar n1) (EVar n0))) (TVar n3))
+                                        (TCoArr (kVal (TVar n2)) (kVal (TVar n2)) (TTm (EApp (EVar n1) (EVar n0))) (TTm (EApp (EVar n1) (EVar n0))) (TVar n3))
                                         (ECoApp (EVar n0) (CoAppE (CoRefl (TVar n2)) (CoRefl (TVar n1))))
                                     )
                                 )
@@ -2559,10 +2589,10 @@ testIdxFamilyV20 = do
         maybe
             (fail "expected non-closed idx token")
             pure
-            (linkRegistryToken (RegistryToken [n1] [KTy (TCon n0)]) (RegistryToken [n1] [KTy (TCon n0)]))
+            (linkRegistryToken (RegistryToken [n1] [kVal (TCon n0)]) (RegistryToken [n1] [kVal (TCon n0)]))
     expectLeftWith
         "non-closed parameter kinds"
-        (remapDecl (IntMap.singleton 0 1) (MkIdxFamilyDecl [KTy (TCon n0)] (TVar n0) (RegisteredNeutral nonClosedIdxTok) []))
+        (remapDecl (IntMap.singleton 0 1) (MkIdxFamilyDecl [kVal (TCon n0)] (TVar n0) (RegisteredNeutral nonClosedIdxTok) []))
         "remapDecl must reject MkIdxFamilyDecl RegisteredNeutral with non-closed parameter kinds"
     -- Tamper upstream PureOp result type (MonadSpec m a -> TMatchability) and check ABI hash mismatch on link.
     tamperedUp <-
@@ -2578,7 +2608,7 @@ testIdxFamilyV20 = do
             []
     expectLeftWith "ABI hash mismatch" (checkLinkedOhs False False False [tamperedUp] crossMod) "tampered MkIdxFamilyDecl result type must fail ABI hash check"
     -- Runtime ETy (TFam ...) body mutation + restamp must be rejected by kernel.
-    let badRuntimeETyBody = ETLam ModeP kF (ELam ModeP TMultMany (tConApp n3 [TVar n0]) (ETLam ModeP KType (ELamR ModeP Required TMultMany (TVar n0) (ETy (TFam n6 [TVar n3, TVar n1, TVar n0])))))
+    let badRuntimeETyBody = ETLam ModeP kF (ELam ModeP TMultMany (tConApp n3 [TVar n0]) (ETLam ModeP kType (ELamR ModeP Required TMultMany (TVar n0) (ETy (TFam n6 [TVar n3, TVar n1, TVar n0])))))
     mutatedSelf <- expectRight (stampOhsAbiHashes selfRT{ohsBindings = [idTBind{ohbBody = Just badRuntimeETyBody}], ohsKernelChecked = True}) "restamp runtime ETy mutation"
     expectLeftWith "verification failed in Test.IdentityT" (checkLinkedOhs False False False [] mutatedSelf) "restamped runtime ETy body mutation must fail in kernel"
     putStrLn "PASS TestOhsLink: v20 MkIdxFamilyDecl round-trip, cross-module remapping, bundling, $fLawfulMonadIdentityT2, and 6 adversarial controls"
@@ -2596,8 +2626,8 @@ testParamPatAndRepeatV21 = do
         n10 = Succ n9
         n11 = Succ n10
         mFlag = TTm (EMatch Matchable)
-        kF = KFun mFlag KType KType
-        funU a b = TArr ModeP uFlag TMultMany a b
+        kF = KFun mFlag kType kType
+        funU a b = tArrLifted ModeP uFlag TMultMany a b
         unitKey = DKTyCon "Test.V21Up" "Unit" []
         boolKey = DKTyCon "Test.V21Up" "Bool" []
         pairKey = DKTyCon "Test.V21Up" "Pair" []
@@ -2612,12 +2642,12 @@ testParamPatAndRepeatV21 = do
         extraKey = DKTyCon "Test.V21Down" "Extra" []
         unitDecl = MkDecl [] [MkCon []]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
-        pairDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar n1), SField TMultMany (TVar n1)]]
-        eitherDecl = MkDecl [KType, KType] [MkCon [SField TMultMany (TVar n1)], MkCon [SField TMultMany (TVar n0)]]
+        pairDecl = MkDecl [kType, kType] [MkCon [SField TMultMany (TVar n1), SField TMultMany (TVar n1)]]
+        eitherDecl = MkDecl [kType, kType] [MkCon [SField TMultMany (TVar n1)], MkCon [SField TMultMany (TVar n0)]]
         passAccDeclAt dPair =
             let pair a b = tConApp dPair [a, b]
-                passAccParams = [KType, KType, KTy (pair (pair (TVar n1) (funU (TVar n0) (TVar n0))) (TVar n0))]
-                passAccBinds = [KType, KType, KTy (TVar n1), KTy (funU (TVar n1) (TVar n1)), KTy (TVar n2)]
+                passAccParams = [kType, kType, kVal (pair (pair (TVar n1) (funU (TVar n0) (TVar n0))) (TVar n0))]
+                passAccBinds = [kType, kType, kVal (TVar n1), kVal (funU (TVar n1) (TVar n1)), kVal (TVar n2)]
                 arrWW = PArr ModeP (PMatch Unmatchable) PMultMany (PVar n3) (PVar n3)
                 pat =
                     Promoted
@@ -2628,27 +2658,27 @@ testParamPatAndRepeatV21 = do
              in MkFamilyDecl passAccParams ClosedEquations [MkFamilyRule passAccBinds [Capture, Capture, pat] (TVar n4)]
         throwOpDeclAt dPair dEither =
             MkFamilyDecl
-                [KType, kF]
+                [kType, kF]
                 OpenEquations
-                [ MkFamilyRule [KType] [Capture, Constructor dEither [Repeat n0]] (TVar n0)
-                , MkFamilyRule [KType] [Capture, Constructor dPair [Repeat n0]] (TVar n0)
+                [ MkFamilyRule [kType] [Capture, Constructor dEither [Repeat n0]] (TVar n0)
+                , MkFamilyRule [kType] [Capture, Constructor dPair [Repeat n0]] (TVar n0)
                 ]
         sameDeclAt dUnit =
             MkFamilyDecl
-                [KType, KType]
+                [kType, kType]
                 ClosedEquations
-                [ MkFamilyRule [KType] [Capture, Repeat n0] (TVar n0)
-                , MkFamilyRule [KType, KType] [Capture, Capture] (TCon dUnit)
+                [ MkFamilyRule [kType] [Capture, Repeat n0] (TVar n0)
+                , MkFamilyRule [kType, kType] [Capture, Capture] (TCon dUnit)
                 ]
-        idFamDecl = MkFamilyDecl [KType] ClosedEquations [MkFamilyRule [KType] [Capture] (TVar n0)]
-        boxDecl = MkDecl [KType] [MkCon []]
-        box2DeclAt dUnit = MkDecl [KType, KTy (TCon dUnit), KTy TMultiplicity] [MkCon []]
+        idFamDecl = MkFamilyDecl [kType] ClosedEquations [MkFamilyRule [kType] [Capture] (TVar n0)]
+        boxDecl = MkDecl [kType] [MkCon []]
+        box2DeclAt dUnit = MkDecl [kType, kVal (TCon dUnit), kVal TMultiplicity] [MkCon []]
         wrapAllDeclAt dUnit dIdFam dBox dBox2 =
             MkFamilyDecl
-                [KType, KTy (tConApp dBox2 [TFam dIdFam [TApp (TCon dBox) (TVar n0)], TPro dUnit n0 [] [], TMultOne])]
+                [kType, kVal (tConApp dBox2 [TFam dIdFam [TApp (TCon dBox) (TVar n0)], TPro dUnit n0 [] [], TMultOne])]
                 ClosedEquations
                 [ MkFamilyRule
-                    [KType]
+                    [kType]
                     [ Capture
                     , Promoted
                         dBox2
@@ -2759,10 +2789,10 @@ testParamPatAndRepeatV21 = do
     -- 5. Adversarial controls: tampered ParamPat / Repeat ABI hash mismatch.
     let badParamPatDecl =
             MkFamilyDecl
-                [KType, KType, KTy (tConApp n2 [tConApp n2 [TVar n1, funU (TVar n0) (TVar n0)], TVar n0])]
+                [kType, kType, kVal (tConApp n2 [tConApp n2 [TVar n1, funU (TVar n0) (TVar n0)], TVar n0])]
                 ClosedEquations
                 [ MkFamilyRule
-                    [KType, KType, KTy (TVar n1), KTy (funU (TVar n1) (TVar n1)), KTy (TVar n2)]
+                    [kType, kType, kVal (TVar n1), kVal (funU (TVar n1) (TVar n1)), kVal (TVar n2)]
                     [ Capture
                     , Capture
                     , Promoted
@@ -2794,10 +2824,10 @@ testParamPatAndRepeatV21 = do
     expectLeftWith "ABI hash mismatch" (checkLinkedOhs False False False [tamperedParamUp] downMod) "tampered ParamPat must fail ABI hash check"
     let badRepeatDecl =
             MkFamilyDecl
-                [KType, kF]
+                [kType, kF]
                 OpenEquations
-                [ MkFamilyRule [KType, KType] [Capture, Constructor n3 [Capture]] (TVar n1)
-                , MkFamilyRule [KType] [Capture, Constructor n2 [Repeat n0]] (TVar n0)
+                [ MkFamilyRule [kType, kType] [Capture, Constructor n3 [Capture]] (TVar n1)
+                , MkFamilyRule [kType] [Capture, Constructor n2 [Repeat n0]] (TVar n0)
                 ]
     tamperedRepeatUp <-
         mkMod
@@ -2854,9 +2884,9 @@ testParamPatAndRepeatV21 = do
             , mkDef
                 (DKTyCon "Test.BadOverlap" "BadOpen" [])
                 ( MkFamilyDecl
-                    [KType, KType]
+                    [kType, kType]
                     OpenEquations
-                    [ MkFamilyRule [KType] [Capture, Repeat n0] (TVar n0)
+                    [ MkFamilyRule [kType] [Capture, Repeat n0] (TVar n0)
                     , MkFamilyRule [] [Constructor n0 [], Constructor n1 []] (TCon n0)
                     ]
                 )
@@ -2867,7 +2897,7 @@ testParamPatAndRepeatV21 = do
             [ mkDef unitKey unitDecl
             , mkDef
                 (DKTyCon "Test.BadOob" "BadOob" [])
-                (MkFamilyDecl [KType, KType] ClosedEquations [MkFamilyRule [KType] [Capture, Repeat n5] (TVar n0)])
+                (MkFamilyDecl [kType, kType] ClosedEquations [MkFamilyRule [kType] [Capture, Repeat n5] (TVar n0)])
             ]
     oobRepeatMod <- mkMod "Test.BadOob" [] oobRepeatMod0 [] []
     expectLeftWith "the kernel rejects the signature" (checkLinkedOhs False False False [] oobRepeatMod) "out-of-scope Repeat must fail wfSig in GHC-free reader"
@@ -3015,7 +3045,7 @@ testRegisteredNeutralExtendedV21 = do
         catObjIdAt dCat =
             let ty =
                     mkForallKs catObjParams $
-                        TArr ModeP uFlag TMultMany (TFam dCat [TVar n2, TVar n1, TVar n0]) (TFam dCat [TVar n2, TVar n1, TVar n0])
+                        tArrLifted ModeP uFlag TMultMany (TFam dCat [TVar n2, TVar n1, TVar n0]) (TFam dCat [TVar n2, TVar n1, TVar n0])
                 body =
                     mkTLamKs catObjParams $
                         ELam ModeP TMultMany (TFam dCat [TVar n2, TVar n1, TVar n0]) (EVar n0)
@@ -3025,7 +3055,7 @@ testRegisteredNeutralExtendedV21 = do
             let homAB = TApp (TApp (TVar n3) (TVar n1)) (TVar n0)
                 homAB1 = TApp (TApp (TVar n4) (TVar n2)) (TVar n1)
                 homAB2 = TApp (TApp (TVar n5) (TVar n3)) (TVar n2)
-                ks9 = take 7 fMapParams ++ [KTy homAB, KTy homAB1]
+                ks9 = take 7 fMapParams ++ [kVal homAB, kVal homAB1]
                 fmapApp1 x = TFam dFMap [TVar n9, TVar n8, TVar n7, TVar n6, TVar n5, TVar n4, TVar n3, x]
                 fmapRes =
                     TApp
@@ -3033,8 +3063,8 @@ testRegisteredNeutralExtendedV21 = do
                         (TFam dFObj [TVar n9, TVar n8, TVar n7, TVar n3])
                 ty =
                     mkForallKs ks9
-                        $ TCoArr (KTy homAB2) (KTy homAB2) (TVar n1) (TVar n0)
-                        $ TArr ModeP uFlag TMultMany (TCoArr (KTy fmapRes) (KTy fmapRes) (fmapApp1 (TVar n2)) (fmapApp1 (TVar n1)) (TVar n10)) (TVar n9)
+                        $ TCoArr (kVal homAB2) (kVal homAB2) (TVar n1) (TVar n0)
+                        $ tArrLifted ModeP uFlag TMultMany (TCoArr (kVal fmapRes) (kVal fmapRes) (fmapApp1 (TVar n2)) (fmapApp1 (TVar n1)) (TVar n10)) (TVar n9)
                 congCo =
                     CoFamilyCong
                         dFMap
@@ -3050,7 +3080,7 @@ testRegisteredNeutralExtendedV21 = do
                 body =
                     mkTLamKs ks9
                         $ ECoLam (TVar n1) (TVar n0)
-                        $ ELam ModeP TMultMany (TCoArr (KTy fmapRes) (KTy fmapRes) (fmapApp1 (TVar n2)) (fmapApp1 (TVar n1)) (TVar n10))
+                        $ ELam ModeP TMultMany (TCoArr (kVal fmapRes) (kVal fmapRes) (fmapApp1 (TVar n2)) (fmapApp1 (TVar n1)) (TVar n10))
                         $ ECoApp (EVar n0) congCo
              in mkBind "Test.CatUser" "fMapCong" OhsVerified (Just ty) (Just body)
     -- 1. Single-module out-of-order table (FMap at 0, CatObj at 1, FObj at 2, NtOp at 3) round-trips and verifies.
@@ -3172,7 +3202,7 @@ testRegisteredNeutralExtendedV21 = do
             let orig = fMapCongAt n0 n2
                 homAB = TApp (TApp (TVar n3) (TVar n1)) (TVar n0)
                 homAB1 = TApp (TApp (TVar n4) (TVar n2)) (TVar n1)
-                ks9 = take 7 fMapParams ++ [KTy homAB, KTy homAB1]
+                ks9 = take 7 fMapParams ++ [kVal homAB, kVal homAB1]
                 fmapApp1 x = TFam n0 [TVar n9, TVar n8, TVar n7, TVar n6, TVar n5, TVar n4, TVar n3, x]
                 fmapRes =
                     TApp
@@ -3181,7 +3211,7 @@ testRegisteredNeutralExtendedV21 = do
                 badBody =
                     mkTLamKs ks9
                         $ ECoLam (TVar n1) (TVar n0)
-                        $ ELam ModeP TMultMany (TCoArr (KTy fmapRes) (KTy fmapRes) (fmapApp1 (TVar n2)) (fmapApp1 (TVar n1)) (TVar n10))
+                        $ ELam ModeP TMultMany (TCoArr (kVal fmapRes) (kVal fmapRes) (fmapApp1 (TVar n2)) (fmapApp1 (TVar n1)) (TVar n10))
                         $ ECoApp (EVar n0) (CoFamily n0 n0 [] [])
              in orig{ohbBody = Just badBody}
     badRedMod <-
@@ -3211,24 +3241,24 @@ testPromotedGadtV22 = do
         extraKey = DKTyCon "Test.V22Down" "Extra" []
         unitDecl = MkDecl [] [MkCon []]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
-        maybeDecl = MkDecl [KType] [MkCon [], MkCon [SField TMultMany (TVar n0)]]
+        maybeDecl = MkDecl [kType] [MkCon [], MkCon [SField TMultMany (TVar n0)]]
         homDeclAt dMaybe =
             let maybeTy a = tConApp dMaybe [a]
                 homTy dHom a b = tConApp dHom [a, b]
                 dHom = Succ dMaybe
              in MkDecl
-                    [KType, KType]
-                    [ MkCon [SEq KType KType (MkEqn (TVar n0) (TVar n1))]
+                    [kType, kType]
+                    [ MkCon [SEq kType kType (MkEqn (TVar n0) (TVar n1))]
                     , MkCon
-                        [ SEx KType
+                        [ SEx kType
                         , SField TMultMany (homTy dHom (TVar n0) (TVar n1))
                         , SField TMultMany (homTy dHom (TVar n3) (TVar n1))
                         ]
                     , MkCon
-                        [ SEx KType
-                        , SEx KType
-                        , SEq KType KType (MkEqn (TVar n3) (maybeTy (TVar n1)))
-                        , SEq KType KType (MkEqn (TVar n3) (maybeTy (TVar n1)))
+                        [ SEx kType
+                        , SEx kType
+                        , SEq kType kType (MkEqn (TVar n3) (maybeTy (TVar n1)))
+                        , SEq kType kType (MkEqn (TVar n3) (maybeTy (TVar n1)))
                         , SField TMultMany (homTy dHom (TVar n3) (TVar n2))
                         ]
                     , MkCon [SField TMultMany (TVar n0)]
@@ -3237,19 +3267,19 @@ testPromotedGadtV22 = do
             let homTy a b = tConApp dHom [a, b]
                 nothingVal a = TPro dMaybe n0 [a] []
              in MkIdxFamilyDecl
-                    [KType, KType, KTy (homTy (TVar n1) (TVar n0)), KTy (TVar n2)]
+                    [kType, kType, kVal (homTy (TVar n1) (TVar n0)), kVal (TVar n2)]
                     (TVar n2)
                     ClosedEquations
                     [ MkFamilyRule
-                        [KType, KTy (TVar n0)]
+                        [kType, kVal (TVar n0)]
                         [Capture, Repeat n1, PromotedGadt dHom n0 [PVar n1, PVar n1] [GSlotEq (PVar n1)], Capture]
                         (TVar n0)
                     , MkFamilyRule
-                        [KType, KType, KType, KTy (homTy (TVar n0) (TVar n1)), KTy (homTy (TVar n3) (TVar n1)), KTy (TVar n4)]
+                        [kType, kType, kType, kVal (homTy (TVar n0) (TVar n1)), kVal (homTy (TVar n3) (TVar n1)), kVal (TVar n4)]
                         [Capture, Capture, PromotedGadt dHom n1 [PVar n5, PVar n4] [GSlotEx ExTagTy Capture, GSlotField Capture, GSlotField Capture], Capture]
                         (TFam dEval [TVar n3, TVar n4, TVar n2, TFam dEval [TVar n5, TVar n3, TVar n1, TVar n0]])
                     , MkFamilyRule
-                        [KType, KType, KTy (homTy (TVar n1) (TVar n0))]
+                        [kType, kType, kVal (homTy (TVar n1) (TVar n0))]
                         [ Constructor dMaybe [Capture]
                         , Constructor dMaybe [Capture]
                         , PromotedGadt
@@ -3266,16 +3296,16 @@ testPromotedGadtV22 = do
                         ]
                         (nothingVal (TVar n1))
                     , MkFamilyRule
-                        [KType, KType, KTy (TVar n0), KTy (TVar n2)]
+                        [kType, kType, kVal (TVar n0), kVal (TVar n2)]
                         [Capture, Capture, Promoted dHom n3 [PVar n3, PVar n2] [Capture], Capture]
                         (TVar n1)
                     ]
         openDeclAt dUnit dBool dHom =
             MkFamilyDecl
-                [KType, KType, KTy (tConApp dHom [TVar n1, TVar n0])]
+                [kType, kType, kVal (tConApp dHom [TVar n1, TVar n0])]
                 OpenEquations
-                [ MkFamilyRule [KType] [Capture, Repeat n0, PromotedGadt dHom n0 [PVar n0, PVar n0] [GSlotEq (PVar n0)]] (TCon dUnit)
-                , MkFamilyRule [KType, KType, KTy (TVar n0)] [Capture, Capture, Promoted dHom n3 [PVar n2, PVar n1] [Capture]] (TCon dBool)
+                [ MkFamilyRule [kType] [Capture, Repeat n0, PromotedGadt dHom n0 [PVar n0, PVar n0] [GSlotEq (PVar n0)]] (TCon dUnit)
+                , MkFamilyRule [kType, kType, kVal (TVar n0)] [Capture, Capture, Promoted dHom n3 [PVar n2, PVar n1] [Capture]] (TCon dBool)
                 ]
         upDecls =
             [ mkDef unitKey unitDecl -- 0
@@ -3334,14 +3364,14 @@ testPromotedGadtV22 = do
                 "Test.V22Down"
                 "useId"
                 OhsVerified
-                (Just (TCoArr (KTy dUnit) (KTy dUnit) (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) dUnitVal dUnit))
+                (Just (TCoArr (kVal dUnit) (kVal dUnit) (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) dUnitVal dUnit))
                 (Just (ECoLam (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) dUnitVal dUnitCon))
         useIdProof =
             mkBind
                 "Test.V22Down"
                 "useIdProof"
                 OhsVerified
-                (Just (TCoArr (KTy dUnit) (KTy dUnit) (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) dUnit))
+                (Just (TCoArr (kVal dUnit) (kVal dUnit) (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal]) dUnit))
                 ( Just
                     ( ECoLam
                         (TFam n5 [dUnit, dUnit, dIdUnit, dUnitVal])
@@ -3406,10 +3436,10 @@ testPromotedGadtV22 = do
             , mkDef
                 (DKTyCon "Test.V22Dhs" "GadtOnly" [])
                 ( MkFamilyDecl
-                    [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                    [kType, kType, kVal (tConApp n3 [TVar n1, TVar n0])]
                     ClosedEquations
                     [ MkFamilyRule
-                        [KType, KType, KType, KTy (tConApp n3 [TVar n0, TVar n1]), KTy (tConApp n3 [TVar n3, TVar n1])]
+                        [kType, kType, kType, kVal (tConApp n3 [TVar n0, TVar n1]), kVal (tConApp n3 [TVar n3, TVar n1])]
                         [Capture, Capture, PromotedGadt n3 n1 [PVar n4, PVar n3] [GSlotEx ExTagTy Capture, GSlotField Capture, GSlotField Capture]]
                         (TCon n0)
                     ]
@@ -3421,10 +3451,10 @@ testPromotedGadtV22 = do
     -- 5. Adversarial controls: tampered GSlotEq / ExSlotTag ABI hash mismatch.
     let badEqOpenDecl =
             MkFamilyDecl
-                [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                [kType, kType, kVal (tConApp n3 [TVar n1, TVar n0])]
                 OpenEquations
-                [ MkFamilyRule [KType] [Capture, Repeat n0, PromotedGadt n3 n0 [PVar n0, PVar n0] [GSlotEq (PCon n0 [])]] (TCon n0)
-                , MkFamilyRule [KType, KType, KTy (TVar n0)] [Capture, Capture, Promoted n3 n3 [PVar n2, PVar n1] [Capture]] (TCon n1)
+                [ MkFamilyRule [kType] [Capture, Repeat n0, PromotedGadt n3 n0 [PVar n0, PVar n0] [GSlotEq (PCon n0 [])]] (TCon n0)
+                , MkFamilyRule [kType, kType, kVal (TVar n0)] [Capture, Capture, Promoted n3 n3 [PVar n2, PVar n1] [Capture]] (TCon n1)
                 ]
     tamperedEqUp <-
         mkMod
@@ -3486,19 +3516,19 @@ testPromotedGadtV22 = do
         mkBadSigMod
             "Test.BadVanillaGadt"
             ( MkFamilyDecl
-                [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                [kType, kType, kVal (tConApp n3 [TVar n1, TVar n0])]
                 ClosedEquations
-                [MkFamilyRule [KType, KType, KTy (TVar n0)] [Capture, Capture, PromotedGadt n3 n3 [PVar n2, PVar n1] [GSlotField Capture]] (TCon n0)]
+                [MkFamilyRule [kType, kType, kVal (TVar n0)] [Capture, Capture, PromotedGadt n3 n3 [PVar n2, PVar n1] [GSlotField Capture]] (TCon n0)]
             )
     expectLeftWith "the kernel rejects the signature" (checkLinkedOhs False False False [] vanillaAsGadt) "vanilla constructor via PromotedGadt must fail wfSig"
     wrongExTag <-
         mkBadSigMod
             "Test.BadExTag"
             ( MkFamilyDecl
-                [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                [kType, kType, kVal (tConApp n3 [TVar n1, TVar n0])]
                 ClosedEquations
                 [ MkFamilyRule
-                    [KType, KType, KType, KTy (tConApp n3 [TVar n0, TVar n1]), KTy (tConApp n3 [TVar n3, TVar n1])]
+                    [kType, kType, kType, kVal (tConApp n3 [TVar n0, TVar n1]), kVal (tConApp n3 [TVar n3, TVar n1])]
                     [Capture, Capture, PromotedGadt n3 n1 [PVar n4, PVar n3] [GSlotEx ExTagTyK Capture, GSlotField Capture, GSlotField Capture]]
                     (TCon n0)
                 ]
@@ -3508,19 +3538,19 @@ testPromotedGadtV22 = do
         mkBadSigMod
             "Test.BadEqSlot"
             ( MkFamilyDecl
-                [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                [kType, kType, kVal (tConApp n3 [TVar n1, TVar n0])]
                 ClosedEquations
-                [MkFamilyRule [KType] [Capture, Repeat n0, PromotedGadt n3 n0 [PVar n0, PVar n0] [GSlotEq (PCon n0 [])]] (TCon n0)]
+                [MkFamilyRule [kType] [Capture, Repeat n0, PromotedGadt n3 n0 [PVar n0, PVar n0] [GSlotEq (PCon n0 [])]] (TCon n0)]
             )
     expectLeftWith "the kernel rejects the signature" (checkLinkedOhs False False False [] wrongEqSlot) "wrong GSlotEq must fail wfSig"
     oobRepeatEx <-
         mkBadSigMod
             "Test.BadOobEx"
             ( MkFamilyDecl
-                [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                [kType, kType, kVal (tConApp n3 [TVar n1, TVar n0])]
                 ClosedEquations
                 [ MkFamilyRule
-                    [KType, KType, KTy (tConApp n3 [TVar n1, TVar n0])]
+                    [kType, kType, kVal (tConApp n3 [TVar n1, TVar n0])]
                     [ Constructor n2 [Capture]
                     , Constructor n2 [Capture]
                     , PromotedGadt
@@ -3541,14 +3571,14 @@ testSizedPhase2V23 :: IO ()
 testSizedPhase2V23 = do
     let n3 = Succ n2
         n4 = Succ n3
-        kSizeFun = KFun (TTm (EMatch Matchable)) (KTy TSize) KType
+        kSizeFun = KFun (TTm (EMatch Matchable)) (kVal TSize) kType
         -- Decl 0: inductive SList (i :: Size) (a :: Type)
         slistDecl =
             MkDecl
-                [KTy TSize, KType]
+                [kVal TSize, kType]
                 [ MkCon []
                 , MkCon
-                    [ SEx (KTy TSize)
+                    [ SEx (kVal TSize)
                     , SSizeOrd SizeLt SortSize (TVar n0) (TVar n2)
                     , SField TMultMany (TVar n1)
                     , SField TMultMany (tConApp n0 [TVar n1, TVar n2])
@@ -3557,7 +3587,7 @@ testSizedPhase2V23 = do
         -- Decl 1: coinductive CoDelay (f :: Size -> Type) (s :: ExtSize) (a :: Type)
         coDelayDecl =
             MkCoDecl
-                [kSizeFun, KTy TExtSize, KType]
+                [kSizeFun, kVal TExtSize, kType]
                 [ MkCon
                     [ SField TMultMany (TVar n0)
                     , SField TMultMany (TDelayed SortExtSize (TTm (EMatch Matchable)) (TVar n2) (TVar n3))
@@ -3569,80 +3599,80 @@ testSizedPhase2V23 = do
             ]
         -- widenSList :: forall (i :: Size) (j :: Size) (a :: Type). (i <=# j) => SList i a -> SList j a
         tyWidenSList =
-            TAll ModeP uFlag (KTy TSize)
-                $ TAll ModeP uFlag (KTy TSize)
-                $ TAll ModeP uFlag KType
+            TAll ModeP uFlag (kVal TSize)
+                $ TAll ModeP uFlag (kVal TSize)
+                $ TAll ModeP uFlag kType
                 $ TSizeArr (TSizeLe SortSize (TVar n2) (TVar n1))
-                $ TArr ModeP uFlag TMultMany (tConApp n0 [TVar n2, TVar n0]) (tConApp n0 [TVar n1, TVar n0])
+                $ tArrLifted ModeP uFlag TMultMany (tConApp n0 [TVar n2, TVar n0]) (tConApp n0 [TVar n1, TVar n0])
         widenSListExpr =
-            ETLam ModeP (KTy TSize)
-                $ ETLam ModeP (KTy TSize)
-                $ ETLam ModeP KType
+            ETLam ModeP (kVal TSize)
+                $ ETLam ModeP (kVal TSize)
+                $ ETLam ModeP kType
                 $ ESizeOrdLam (TSizeLe SortSize (TVar n2) (TVar n1))
                 $ ELam ModeP TMultMany (tConApp n0 [TVar n3, TVar n1])
                 $ ECoerceSize (EVar n0) (SubCov SortSize n0 [] [TVar n2] (TVar n4) (TVar n3) (SOrdVar n1))
         -- narrowCoDelay :: forall (f :: Size -> Type) (i :: ExtSize) (j :: ExtSize) (a :: Type). (i <=#E j) => CoDelay f j a -> CoDelay f i a
         tyNarrowCoDelay =
             TAll ModeP uFlag kSizeFun
-                $ TAll ModeP uFlag (KTy TExtSize)
-                $ TAll ModeP uFlag (KTy TExtSize)
-                $ TAll ModeP uFlag KType
+                $ TAll ModeP uFlag (kVal TExtSize)
+                $ TAll ModeP uFlag (kVal TExtSize)
+                $ TAll ModeP uFlag kType
                 $ TSizeArr (TSizeLe SortExtSize (TVar n2) (TVar n1))
-                $ TArr ModeP uFlag TMultMany (tConApp n1 [TVar n3, TVar n1, TVar n0]) (tConApp n1 [TVar n3, TVar n2, TVar n0])
+                $ tArrLifted ModeP uFlag TMultMany (tConApp n1 [TVar n3, TVar n1, TVar n0]) (tConApp n1 [TVar n3, TVar n2, TVar n0])
         narrowCoDelayExpr =
             ETLam ModeP kSizeFun
-                $ ETLam ModeP (KTy TExtSize)
-                $ ETLam ModeP (KTy TExtSize)
-                $ ETLam ModeP KType
+                $ ETLam ModeP (kVal TExtSize)
+                $ ETLam ModeP (kVal TExtSize)
+                $ ETLam ModeP kType
                 $ ESizeOrdLam (TSizeLe SortExtSize (TVar n2) (TVar n1))
                 $ ELam ModeP TMultMany (tConApp n1 [TVar n4, TVar n2, TVar n1])
                 $ ECoerceSize (EVar n0) (SubContra SortExtSize n1 [TVar (Succ n4)] [TVar n2] (TVar n3) (TVar n4) (SOrdVar n1))
         -- closeDelay :: forall (f :: Size -> Type). (forall (i :: Size). ExtDelayed (Fin i) f) -> ExtDelayed Infty f
         tyCloseDelay =
             TAll ModeP uFlag kSizeFun $
-                TArr
+                tArrLifted
                     ModeP
                     uFlag
                     TMultMany
-                    (TAll ModeP uFlag (KTy TSize) (TDelayed SortExtSize (TTm (EMatch Matchable)) (TSizeFin (TVar n0)) (TVar n1)))
+                    (TAll ModeP uFlag (kVal TSize) (TDelayed SortExtSize (TTm (EMatch Matchable)) (TSizeFin (TVar n0)) (TVar n1)))
                     (TDelayed SortExtSize (TTm (EMatch Matchable)) TSizeInfty (TVar n0))
         closeDelayExpr =
             ETLam ModeP kSizeFun
-                $ ELam ModeP TMultMany (TAll ModeP uFlag (KTy TSize) (TDelayed SortExtSize (TTm (EMatch Matchable)) (TSizeFin (TVar n0)) (TVar n1)))
+                $ ELam ModeP TMultMany (TAll ModeP uFlag (kVal TSize) (TDelayed SortExtSize (TTm (EMatch Matchable)) (TSizeFin (TVar n0)) (TVar n1)))
                 $ ECloseCo (CCTDelay (TTm (EMatch Matchable)) (TVar n1)) (ETApp (EVar n1) (TVar n0))
         -- closeCoDelay :: forall (f :: Size -> Type) (a :: Type). (forall (i :: Size). CoDelay f (Fin i) a) -> CoDelay f Infty a
         coDelayTgt fVar aVar = CCTCon n1 [fVar] [aVar] [[CCSlotFresh, CCSlotClose (CCTDelay (TTm (EMatch Matchable)) fVar)]]
         tyCloseCoDelay =
             TAll ModeP uFlag kSizeFun
-                $ TAll ModeP uFlag KType
-                $ TArr
+                $ TAll ModeP uFlag kType
+                $ tArrLifted
                     ModeP
                     uFlag
                     TMultMany
-                    (TAll ModeP uFlag (KTy TSize) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1]))
+                    (TAll ModeP uFlag (kVal TSize) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1]))
                     (tConApp n1 [TVar n1, TSizeInfty, TVar n0])
         closeCoDelayExpr =
             ETLam ModeP kSizeFun
-                $ ETLam ModeP KType
-                $ ELam ModeP TMultMany (TAll ModeP uFlag (KTy TSize) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1]))
+                $ ETLam ModeP kType
+                $ ELam ModeP TMultMany (TAll ModeP uFlag (kVal TSize) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1]))
                 $ ECloseCo (coDelayTgt (TVar n2) (TVar n1)) (ETApp (EVar n1) (TVar n0))
         -- closeArrCoDelay :: forall (f :: Size -> Type) (a :: Type). (forall (i :: Size). a -> CoDelay f (Fin i) a) -> (a -> CoDelay f Infty a)
         tyCloseArrCoDelay =
             TAll ModeP uFlag kSizeFun
-                $ TAll ModeP uFlag KType
-                $ TArr
+                $ TAll ModeP uFlag kType
+                $ tArrLifted
                     ModeP
                     uFlag
                     TMultMany
-                    (TAll ModeP uFlag (KTy TSize) (TArr ModeP uFlag TMultMany (TVar n1) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1])))
-                    (TArr ModeP uFlag TMultMany (TVar n0) (tConApp n1 [TVar n1, TSizeInfty, TVar n0]))
+                    (TAll ModeP uFlag (kVal TSize) (tArrLifted ModeP uFlag TMultMany (TVar n1) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1])))
+                    (tArrLifted ModeP uFlag TMultMany (TVar n0) (tConApp n1 [TVar n1, TSizeInfty, TVar n0]))
         closeArrCoDelayExpr =
             ETLam ModeP kSizeFun
-                $ ETLam ModeP KType
+                $ ETLam ModeP kType
                 $ ELam
                     ModeP
                     TMultMany
-                    (TAll ModeP uFlag (KTy TSize) (TArr ModeP uFlag TMultMany (TVar n1) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1])))
+                    (TAll ModeP uFlag (kVal TSize) (tArrLifted ModeP uFlag TMultMany (TVar n1) (tConApp n1 [TVar n2, TSizeFin (TVar n0), TVar n1])))
                     (ECloseCo (CCTArr ModeP uFlag TMultMany (TVar n1) (coDelayTgt (TVar n2) (TVar n1))) (ETApp (EVar n1) (TVar n0)))
     v23Mod <-
         mkMod
@@ -3672,43 +3702,43 @@ testSizedPhase2V23 = do
     -- Negative controls: ill-polarized SubCov on coinductive CoDelay, SubContra on inductive SList, ECloseCo on inductive SList.
     let badCovCoDelayTy =
             TAll ModeP uFlag kSizeFun
-                $ TAll ModeP uFlag (KTy TExtSize)
-                $ TAll ModeP uFlag (KTy TExtSize)
-                $ TAll ModeP uFlag KType
+                $ TAll ModeP uFlag (kVal TExtSize)
+                $ TAll ModeP uFlag (kVal TExtSize)
+                $ TAll ModeP uFlag kType
                 $ TSizeArr (TSizeLe SortExtSize (TVar n2) (TVar n1))
-                $ TArr ModeP uFlag TMultMany (tConApp n1 [TVar n3, TVar n2, TVar n0]) (tConApp n1 [TVar n3, TVar n1, TVar n0])
+                $ tArrLifted ModeP uFlag TMultMany (tConApp n1 [TVar n3, TVar n2, TVar n0]) (tConApp n1 [TVar n3, TVar n1, TVar n0])
         badCovCoDelayExpr =
             ETLam ModeP kSizeFun
-                $ ETLam ModeP (KTy TExtSize)
-                $ ETLam ModeP (KTy TExtSize)
-                $ ETLam ModeP KType
+                $ ETLam ModeP (kVal TExtSize)
+                $ ETLam ModeP (kVal TExtSize)
+                $ ETLam ModeP kType
                 $ ESizeOrdLam (TSizeLe SortExtSize (TVar n2) (TVar n1))
                 $ ELam ModeP TMultMany (tConApp n1 [TVar n4, TVar n3, TVar n1])
                 $ ECoerceSize (EVar n0) (SubCov SortExtSize n1 [TVar (Succ n4)] [TVar n2] (TVar n4) (TVar n3) (SOrdVar n1))
         badContraSListTy =
-            TAll ModeP uFlag (KTy TSize)
-                $ TAll ModeP uFlag (KTy TSize)
-                $ TAll ModeP uFlag KType
+            TAll ModeP uFlag (kVal TSize)
+                $ TAll ModeP uFlag (kVal TSize)
+                $ TAll ModeP uFlag kType
                 $ TSizeArr (TSizeLe SortSize (TVar n2) (TVar n1))
-                $ TArr ModeP uFlag TMultMany (tConApp n0 [TVar n1, TVar n0]) (tConApp n0 [TVar n2, TVar n0])
+                $ tArrLifted ModeP uFlag TMultMany (tConApp n0 [TVar n1, TVar n0]) (tConApp n0 [TVar n2, TVar n0])
         badContraSListExpr =
-            ETLam ModeP (KTy TSize)
-                $ ETLam ModeP (KTy TSize)
-                $ ETLam ModeP KType
+            ETLam ModeP (kVal TSize)
+                $ ETLam ModeP (kVal TSize)
+                $ ETLam ModeP kType
                 $ ESizeOrdLam (TSizeLe SortSize (TVar n2) (TVar n1))
                 $ ELam ModeP TMultMany (tConApp n0 [TVar n2, TVar n1])
                 $ ECoerceSize (EVar n0) (SubContra SortSize n0 [] [TVar n2] (TVar n3) (TVar n4) (SOrdVar n1))
         badCloseSListTy =
-            TAll ModeP uFlag KType $
-                TArr
+            TAll ModeP uFlag kType $
+                tArrLifted
                     ModeP
                     uFlag
                     TMultMany
-                    (TAll ModeP uFlag (KTy TSize) (tConApp n0 [TSizeFin (TVar n0), TVar n1]))
+                    (TAll ModeP uFlag (kVal TSize) (tConApp n0 [TSizeFin (TVar n0), TVar n1]))
                     (tConApp n0 [TSizeInfty, TVar n0])
         badCloseSListExpr =
-            ETLam ModeP KType
-                $ ELam ModeP TMultMany (TAll ModeP uFlag (KTy TSize) (tConApp n0 [TSizeFin (TVar n0), TVar n1]))
+            ETLam ModeP kType
+                $ ELam ModeP TMultMany (TAll ModeP uFlag (kVal TSize) (tConApp n0 [TSizeFin (TVar n0), TVar n1]))
                 $ ECloseCo (CCTCon n0 [] [TVar n1] [[], [CCSlotFresh, CCSlotFresh, CCSlotFresh, CCSlotFresh]]) (ETApp (EVar n1) (TVar n0))
     badCovMod <- mkMod "V23BadCov" [] decls [] [mkBind "V23BadCov" "bad" OhsVerified (Just badCovCoDelayTy) (Just badCovCoDelayExpr)]
     badContraMod <- mkMod "V23BadContra" [] decls [] [mkBind "V23BadContra" "bad" OhsVerified (Just badContraSListTy) (Just badContraSListExpr)]
@@ -3724,50 +3754,50 @@ testKCoKindV24 = do
     let n3 = Succ n2
         n4 = Succ n3
         -- Decl 0: Proxy (k :: Type) (a :: k)
-        proxyDecl = MkDecl [KType, KTy (TVar n0)] [MkCon []]
+        proxyDecl = MkDecl [kType, kVal (TVar n0)] [MkCon []]
         -- Decl 1: HeteroEq (k1 :: Type) (k2 :: Type) (a :: k1) (b :: k2) where HRefl :: (a ~@k1 @k2 b) => HeteroEq k1 k2 a b
         hEqDecl =
             MkDecl
-                [KType, KType, KTy (TVar n1), KTy (TVar n1)]
-                [MkCon [SEq (KTy (TVar n3)) (KTy (TVar n2)) (MkEqn (TVar n1) (TVar n0))]]
+                [kType, kType, kVal (TVar n1), kVal (TVar n1)]
+                [MkCon [SEq (kVal (TVar n3)) (kVal (TVar n2)) (MkEqn (TVar n1) (TVar n0))]]
         decls =
             [ mkDef (DKTyCon "V24KCoKind" "Proxy" []) proxyDecl
             , mkDef (DKTyCon "V24KCoKind" "HeteroEq" []) hEqDecl
             ]
         -- castByKindCo :: forall (k1 :: Type) (k2 :: Type) (a :: k1) (b :: k2). (c :: a ~@k1 @k2 b) => k1 -> k2
         tyCastByKindCo =
-            TAll ModeP uFlag KType
-                $ TAll ModeP uFlag KType
-                $ TAll ModeP uFlag (KTy (TVar n1))
-                $ TAll ModeP uFlag (KTy (TVar n1))
-                $ TCoArr (KTy (TVar n3)) (KTy (TVar n2)) (TVar n1) (TVar n0)
-                $ TArr ModeP uFlag TMultMany (TVar n4) (TVar n3)
+            TAll ModeP uFlag kType
+                $ TAll ModeP uFlag kType
+                $ TAll ModeP uFlag (kVal (TVar n1))
+                $ TAll ModeP uFlag (kVal (TVar n1))
+                $ TCoArr (kVal (TVar n3)) (kVal (TVar n2)) (TVar n1) (TVar n0)
+                $ tArrLifted ModeP uFlag TMultMany (TVar n4) (TVar n3)
         castByKindCoExpr =
-            ETLam ModeP KType
-                $ ETLam ModeP KType
-                $ ETLam ModeP (KTy (TVar n1))
-                $ ETLam ModeP (KTy (TVar n1))
+            ETLam ModeP kType
+                $ ETLam ModeP kType
+                $ ETLam ModeP (kVal (TVar n1))
+                $ ETLam ModeP (kVal (TVar n1))
                 $ ECoLam (TVar n1) (TVar n0)
                 $ ELam ModeP TMultMany (TVar n4)
                 $ ECast (EVar n0) (CoKindDom (KCoKind (CoVar n1)))
         -- proxyKindCast :: forall (k1 :: Type) (k2 :: Type) (a :: k1) (b :: k2). (c :: a ~@k1 @k2 b) => Proxy k1 a -> Proxy k2 b
         tyProxyKindCast =
-            TAll ModeP uFlag KType
-                $ TAll ModeP uFlag KType
-                $ TAll ModeP uFlag (KTy (TVar n1))
-                $ TAll ModeP uFlag (KTy (TVar n1))
-                $ TCoArr (KTy (TVar n3)) (KTy (TVar n2)) (TVar n1) (TVar n0)
-                $ TArr
+            TAll ModeP uFlag kType
+                $ TAll ModeP uFlag kType
+                $ TAll ModeP uFlag (kVal (TVar n1))
+                $ TAll ModeP uFlag (kVal (TVar n1))
+                $ TCoArr (kVal (TVar n3)) (kVal (TVar n2)) (TVar n1) (TVar n0)
+                $ tArrLifted
                     ModeP
                     uFlag
                     TMultMany
                     (tConApp n0 [TVar n4, TVar n2])
                     (tConApp n0 [TVar n3, TVar n1])
         proxyKindCastExpr =
-            ETLam ModeP KType
-                $ ETLam ModeP KType
-                $ ETLam ModeP (KTy (TVar n1))
-                $ ETLam ModeP (KTy (TVar n1))
+            ETLam ModeP kType
+                $ ETLam ModeP kType
+                $ ETLam ModeP (kVal (TVar n1))
+                $ ETLam ModeP (kVal (TVar n1))
                 $ ECoLam (TVar n1) (TVar n0)
                 $ ELam ModeP TMultMany (tConApp n0 [TVar n4, TVar n2])
                 $ ECast
@@ -3789,7 +3819,7 @@ testKCoKindV24 = do
             ]
     v24Bytes <- expectRight (encodeOhs v24Mod) "encode v24Mod"
     v24Stats <- expectRight (inspectOhsBytes v24Bytes) "inspect v24Mod bytes"
-    expect (stVersion v24Stats == ohsVersion && stVersion v24Stats == 24) "inspect must report v24"
+    expect (stVersion v24Stats == ohsVersion) "inspect must report current ohsVersion"
     let staleV23 = LBS.take 4 v24Bytes <> LBS.pack [0, 0, 0, 23] <> LBS.drop 8 v24Bytes
     expectLeftWith "unsupported .ohs version 23" (decodeOhs staleV23) "reject stale v23 header"
     v24Rt <- expectRight (decodeOhs v24Bytes) "decode v24Mod"
@@ -3803,15 +3833,121 @@ testKCoKindV24 = do
     _ <- expectRight (checkLinkedOhs True True False [] v24FromDhs) "v24 lossless .ohs <-> .dhs kernel check"
     -- Negative control: mismatched endpoint kinds on TCoArr must fail kernel check.
     let badTy =
-            TAll ModeP uFlag KType
-                $ TAll ModeP uFlag KType
-                $ TAll ModeP uFlag (KTy (TVar n1))
-                $ TAll ModeP uFlag (KTy (TVar n1))
-                $ TCoArr (KTy (TVar n2)) (KTy (TVar n3)) (TVar n1) (TVar n0)
-                $ TArr ModeP uFlag TMultMany (TVar n4) (TVar n3)
+            TAll ModeP uFlag kType
+                $ TAll ModeP uFlag kType
+                $ TAll ModeP uFlag (kVal (TVar n1))
+                $ TAll ModeP uFlag (kVal (TVar n1))
+                $ TCoArr (kVal (TVar n2)) (kVal (TVar n3)) (TVar n1) (TVar n0)
+                $ tArrLifted ModeP uFlag TMultMany (TVar n4) (TVar n3)
     badMod <- mkMod "V24BadKinds" [] decls [] [mkBind "V24BadKinds" "bad" OhsVerified (Just badTy) (Just castByKindCoExpr)]
     expectLeftWith "verification failed in V24BadKinds" (checkLinkedOhs True False False [] badMod{ohsKernelChecked = True}) "mismatched TCoArr endpoint kinds must fail"
-    putStrLn "PASS TestOhsLink: v24 KCoKind & explicit TCoArr/SEq/TDelayed round-trip, .ohs <-> .dhs, stale v23 rejection, and negative control"
+    putStrLn "PASS TestOhsLink: KCoKind & explicit TCoArr/SEq/TDelayed round-trip, .ohs <-> .dhs, stale v23 rejection, and negative control"
+
+-- | Test v25 Option A2 wire round-trip, stale v24 rejection, lossless .dhs round-trip, and primop target-width checks.
+testOptionA2V25 :: IO ()
+testOptionA2V25 = do
+    let intRep = TRepScalar SIntRep
+        liftedRep = TRepBoxed (TLevVal LevLifted)
+        zeroBitRep = TRepTuple []
+        hInt = TTypeHead SortType intRep
+        hInt8 = TTypeHead SortType (TRepScalar SInt8Rep)
+        hWord64 = TTypeHead SortType (TRepScalar SWord64Rep)
+        hAddr = TTypeHead SortType (TRepScalar SAddrRep)
+        hState = TTypeHead SortType zeroBitRep
+        tupleRs = [intRep, liftedRep]
+        tupleTs = [TPrim PInt, TMatchability]
+        hTuple = TTypeHead SortType (TRepTuple tupleRs)
+        sumRs = [intRep, liftedRep]
+        sumTs = [TPrim PInt, TMatchability]
+        hSum = TTypeHead SortType (TRepSum sumRs)
+        tyPrim1 = TArr ModeP uFlag TMultMany hInt hInt (TPrim PInt) (TPrim PInt)
+        exprPrim1 = ELam ModeP TMultMany (TPrim PInt) (EPrimOp1 Int64Bits OpIntNeg (EVar n0))
+        tyPrim2 = TArr ModeP uFlag TMultMany hInt8 (TTypeHead SortType liftedRep) (TPrim PInt8) (TArr ModeP uFlag TMultMany hInt8 hInt8 (TPrim PInt8) (TPrim PInt8))
+        exprPrim2 = ELam ModeP TMultMany (TPrim PInt8) (ELam ModeP TMultMany (TPrim PInt8) (EPrimOp2 Int64Bits (OpIntSArith W8 ArithAdd) (EVar n1) (EVar n0)))
+        tyFixedLits = TArr ModeP uFlag TMultMany hAddr (TTypeHead SortType liftedRep) (TPrim PAddr) (TArr ModeP uFlag TMultMany hWord64 hInt8 (TPrim PWord64) (TPrim PInt8))
+        exprFixedLits = ELam ModeP TMultMany (TPrim PAddr) (ELam ModeP TMultMany (TPrim PWord64) (ELit (int8Lit (-7))))
+        tyNullAddr = TArr ModeP uFlag TMultMany typeHeadLifted hAddr TMatchability (TPrim PAddr)
+        exprNullAddr = ELam ModeP TMultMany TMatchability (ELit (LAddr BZero))
+        tyWord64Const = TArr ModeP uFlag TMultMany typeHeadLifted hWord64 TMatchability (TPrim PWord64)
+        exprWord64Const = ELam ModeP TMultMany TMatchability (ELit (word64Lit 99))
+        tyTupleRound = TArr ModeP uFlag TMultMany hInt hInt (TPrim PInt) (TPrim PInt)
+        exprTupleRound =
+            ELam ModeP TMultMany (TPrim PInt) $
+                ECaseUTuple
+                    (EUTuple tupleRs tupleTs [EVar n0, EMatch Matchable])
+                    (TPrim PInt)
+                    (ELam ModeP TMultMany (TPrim PInt) (ELam ModeP TMultMany TMatchability (EVar n1)))
+        tySumRound = TArr ModeP uFlag TMultMany hSum hInt (TUnboxedSum sumRs sumTs) (TPrim PInt)
+        exprSumRound =
+            ELam ModeP TMultMany (TUnboxedSum sumRs sumTs) $
+                ECaseUSum
+                    (EVar n0)
+                    (TPrim PInt)
+                    [ ELam ModeP TMultMany (TPrim PInt) (EVar n0)
+                    , ELam ModeP TMultMany TMatchability (ELit (intLit 0))
+                    ]
+        tyMkSum = TArr ModeP uFlag TMultMany hInt hSum (TPrim PInt) (TUnboxedSum sumRs sumTs)
+        exprMkSum = ELam ModeP TMultMany (TPrim PInt) (EUSum sumRs sumTs n0 (EVar n0))
+        tyPassState = TAll ModeP uFlag kType (TArr ModeP uFlag TMultMany hState hState (TStatePrim (TVar n0)) (TStatePrim (TVar n0)))
+        exprPassState = ETLam ModeP kType (ELam ModeP TMultMany (TStatePrim (TVar n0)) (ECast (EVar n0) (CoStatePrim (CoRefl (TVar n1)))))
+        tyRepPolyEndo =
+            TAll ModeP uFlag (kVal TRuntimeRep)
+                $ TAll ModeP uFlag (kTypeRep (TVar n0))
+                $ tArrLifted
+                    ModeP
+                    uFlag
+                    TMultMany
+                    (TArr ModeP uFlag TMultMany (TTypeHead SortType (TVar n1)) (TTypeHead SortType (TVar n1)) (TVar n0) (TVar n0))
+                    (TArr ModeP uFlag TMultMany (TTypeHead SortType (TVar n1)) (TTypeHead SortType (TVar n1)) (TVar n0) (TVar n0))
+        exprRepPolyEndo =
+            ETLam ModeP (kVal TRuntimeRep)
+                $ ETLam ModeP (kTypeRep (TVar n0))
+                $ ELam ModeP TMultMany (TArr ModeP uFlag TMultMany (TTypeHead SortType (TVar n1)) (TTypeHead SortType (TVar n1)) (TVar n0) (TVar n0)) (EVar n0)
+        tyTupleCong =
+            TArr ModeP uFlag TMultMany hTuple hTuple (TUnboxedTuple tupleRs tupleTs) (TUnboxedTuple tupleRs tupleTs)
+        exprTupleCong =
+            ELam ModeP TMultMany (TUnboxedTuple tupleRs tupleTs) $
+                ECastR (EVar n0) (RCoUTuple tupleRs [RCoRefl (TPrim PInt), RCoRefl TMatchability])
+        tySumCong =
+            TArr ModeP uFlag TMultMany hSum hSum (TUnboxedSum sumRs sumTs) (TUnboxedSum sumRs sumTs)
+        exprSumCong =
+            ELam ModeP TMultMany (TUnboxedSum sumRs sumTs) $
+                ECastR (EVar n0) (RCoUSum sumRs [RCoRefl (TPrim PInt), RCoRefl TMatchability])
+    v25Mod0 <-
+        mkMod
+            "V25OptionA2"
+            []
+            []
+            []
+            [ mkBind "V25OptionA2" "negInt" OhsVerified (Just tyPrim1) (Just exprPrim1)
+            , mkBind "V25OptionA2" "addInt8" OhsVerified (Just tyPrim2) (Just exprPrim2)
+            , mkBind "V25OptionA2" "fixedLits" OhsVerified (Just tyFixedLits) (Just exprFixedLits)
+            , mkBind "V25OptionA2" "nullAddrVal" OhsVerified (Just tyNullAddr) (Just exprNullAddr)
+            , mkBind "V25OptionA2" "word64Val" OhsVerified (Just tyWord64Const) (Just exprWord64Const)
+            , mkBind "V25OptionA2" "tupleRound" OhsVerified (Just tyTupleRound) (Just exprTupleRound)
+            , mkBind "V25OptionA2" "sumRound" OhsVerified (Just tySumRound) (Just exprSumRound)
+            , mkBind "V25OptionA2" "mkSum0" OhsVerified (Just tyMkSum) (Just exprMkSum)
+            , mkBind "V25OptionA2" "passState" OhsVerified (Just tyPassState) (Just exprPassState)
+            , mkBind "V25OptionA2" "repPolyEndo" OhsVerified (Just tyRepPolyEndo) (Just exprRepPolyEndo)
+            , mkBind "V25OptionA2" "tupleCong" OhsVerified (Just tyTupleCong) (Just exprTupleCong)
+            , mkBind "V25OptionA2" "sumCong" OhsVerified (Just tySumCong) (Just exprSumCong)
+            ]
+    let v25Mod = v25Mod0{ohsTargetWidth = Just Int64Bits}
+    v25Bytes <- expectRight (encodeOhs v25Mod) "encode v25Mod"
+    v25Stats <- expectRight (inspectOhsBytes v25Bytes) "inspect v25Mod bytes"
+    expect (stVersion v25Stats == ohsVersion && stVersion v25Stats == 25) "inspect must report v25"
+    let staleV24 = LBS.take 4 v25Bytes <> LBS.pack [0, 0, 0, 24] <> LBS.drop 8 v25Bytes
+    expectLeftWith "unsupported .ohs version 24" (decodeOhs staleV24) "reject stale v24 header"
+    let wrongWidth32 = LBS.take 8 v25Bytes <> LBS.singleton 32 <> LBS.drop 9 v25Bytes
+    expectLeftWith "PrimOp1 width disagrees" (decodeOhs wrongWidth32) "reject mismatched target width on PrimOp1"
+    v25Rt <- expectRight (decodeOhs v25Bytes) "decode v25Mod"
+    expect (v25Rt == v25Mod) "v25Mod wire round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True True False [] v25Rt) "v25Mod kernel check"
+    v25Dhs <- expectRight (renderOhsToDhs Nothing v25Rt) "v25 renderOhsToDhs"
+    v25Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v25Dhs))) "v25 parseSurfaceFileBytes"
+    v25FromDhs <- expectRight (surfaceFileToOhs "V25OptionA2" "" v25Parsed) "v25 surfaceFileToOhs"
+    _ <- expectRight (checkLinkedOhs True True False [] v25FromDhs) "v25 lossless .ohs <-> .dhs kernel check"
+    putStrLn "PASS TestOhsLink: v25 Option A2 (Kind/TTypeHead, 172 primops, unboxed tuples/sums, State#, stale v24 rejection, .ohs <-> .dhs)"
 
 main :: IO ()
 main = do
@@ -3836,6 +3972,7 @@ main = do
     testPromotedGadtV22
     testSizedPhase2V23
     testKCoKindV24
+    testOptionA2V25
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath

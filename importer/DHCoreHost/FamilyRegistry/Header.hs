@@ -21,16 +21,19 @@ import Control.Monad (unless)
 import DHCore.Dep.Family.RegistryToken (RegistryToken (RegistryToken))
 import DHCore.Dep.Syntax (
     Expr (EMatch),
-    Kind (KFun, KTy, KType),
+    Kind (KFun),
     MatchFlag (Matchable, Unmatchable),
     TermMode (ModeP),
-    Ty (TApp, TArr, TCon, TFam, TMultMany, TTm, TVar),
+    Ty (TApp, TCon, TFam, TMultMany, TTm, TVar),
+    kType,
+    kVal,
     shiftKind,
+    tArrLifted,
  )
-import qualified DHCoreHost.FamilyRegistry as R
+import DHCoreHost.FamilyRegistry qualified as R
 import DHCoreHost.FamilyRegistry.Code (registryCode)
 import DHCoreHost.Traverse (kindRefs)
-import qualified Data.IntSet as IntSet
+import Data.IntSet qualified as IntSet
 import Data.Nat.Dependent (Nat (Succ, Zero))
 
 -- | Nominal keys for the wired-in metadata read from the canonical environment.
@@ -134,7 +137,7 @@ lowerResultType p resolve = go
             ResolvedFamily d -> TFam d args'
     go (R.Fun flag matchability multiplicity dom cod) = do
         m <- ordinaryArrow p flag matchability multiplicity
-        TArr ModeP m TMultMany <$> go dom <*> go cod
+        tArrLifted ModeP m TMultMany <$> go dom <*> go cod
     go _ = Left "unsupported registered family result type"
 
 -- | Verify that each configured primitive occupies its declared wired role.
@@ -215,15 +218,15 @@ insertArrowBinder depth (kind : rest) =
 -- | Lower a domain in which classifiers are already bound variables.
 domainKind :: HeaderPrimitives -> R.RegistryType -> Either String Kind
 domainKind p expr = case expr of
-    R.Lifted -> pure KType
-    R.Constraint -> pure KType
+    R.Lifted -> pure kType
+    R.Constraint -> pure kType
     R.Fun flag matchability multiplicity domain result
         | isTypeRetKind result ->
             KFun
                 <$> ordinaryArrow p flag matchability multiplicity
                 <*> domainKind p domain
                 <*> (shiftKind Zero <$> domainKind p result)
-    _ -> KTy <$> domainOperand p expr
+    _ -> kVal <$> domainOperand p expr
 
 -- | Return true when a registry kind arrow ends in @Type@ or @Constraint@.
 isTypeRetKind :: R.RegistryType -> Bool
@@ -239,7 +242,7 @@ domainOperand _ (R.Bound position)
 domainOperand p (R.App f x) = TApp <$> domainOperand p f <*> domainOperand p x
 domainOperand p (R.Fun flag matchability multiplicity domain result) = do
     m <- ordinaryArrow p flag matchability multiplicity
-    TArr ModeP m TMultMany <$> domainOperand p domain <*> domainOperand p result
+    tArrLifted ModeP m TMultMany <$> domainOperand p domain <*> domainOperand p result
 domainOperand _ _ = Left "unsupported ordinary domain operand"
 
 -- | Convert a validated nonnegative binder position to the kernel index.

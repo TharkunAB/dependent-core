@@ -54,8 +54,9 @@ module DHCoreHost.OHS (
 import Control.Monad (foldM, replicateM, unless, when)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (ExSlotTag (..), FamilyMode (..), FamilyPat (..), GadtSlotPat (..), ParamPat (..))
-import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
+import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..))
 import DHCore.Dep.Prim.Internal (Binary (..), Bits32 (..), Bits64 (..), CodePoint (..))
+import DHCore.Dep.Prim.Ops (ArithOp (..), BitOp (..), BitWidth (..), CmpOp (..), PrimOp1 (..), PrimOp2 (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..))
 import DHCore.Dep.Syntax (
     CloseCoSlot (..),
@@ -65,16 +66,20 @@ import DHCore.Dep.Syntax (
     Expr (..),
     IntWidth (..),
     KCo (..),
+    KTyClass (..),
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     RetVis (..),
+    ScalarRep (..),
     SizeOrdEv (..),
     SizeOrdRel (..),
     SizeSort (..),
     SizeSubEv (..),
     SlotTag (..),
+    SortTyCon (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
@@ -222,6 +227,13 @@ Version history:
 - v24: adds explicit endpoint kinds to 'NTCoArr' and 'FSEq', adds the
   explicit matchability flag to 'NTDelayed' and 'NCCTDelay', and adds
   'NKCoKind' for irreducible kind coercions ('KCoKind').
+- v25: adopts stratified representation-indexed kinds ('NKTySort' and
+  'NKTyVal', retiring 'NKType' and 'NKUnboxed'), adds explicit domain and
+  codomain classifier heads to 'NTArr', adds representation/levity/unboxed
+  aggregate types, coercions, and expressions ('NTSort'..'NTUnboxedSum',
+  'NCoTypeHead'..'NCoUSumElemNth', 'NRCoUTuple'..'NRCoUSumElem',
+  'NEPrimOp1'..'NECaseUSum'), and extends 'FPrimTy' and 'FPrimLit' to all 16
+  pure machine primitive types.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -275,7 +287,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 24
+ohsVersion = 25
 
 -- | GHC-free unit identifier used in unit-qualified declaration keys.
 type UnitId = String
@@ -491,15 +503,117 @@ fromFIntWidth :: FIntWidth -> IntWidth
 fromFIntWidth FInt32Bits = Int32Bits
 fromFIntWidth FInt64Bits = Int64Bits
 
-data FPrimTy = FPInt | FPChar | FPWord | FPFloat | FPDouble | FPByteArray | FPUnit
+data FPrimTy
+    = FPInt
+    | FPChar
+    | FPWord
+    | FPFloat
+    | FPDouble
+    | FPByteArray
+    | FPUnit
+    | FPAddr
+    | FPInt8
+    | FPInt16
+    | FPInt32
+    | FPInt64
+    | FPWord8
+    | FPWord16
+    | FPWord32
+    | FPWord64
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FPrimTy
 
-data FUnliftedRep = FIntRep | FWordRep | FFloatRep | FDoubleRep | FBoxedUnliftedRep | FZeroBitRep | FLiftedSoloRep
+data FSortTyCon = FSortType | FSortConstraint
     deriving (Eq, Ord, Generic)
 
-instance Data.Binary.Binary FUnliftedRep
+instance Data.Binary.Binary FSortTyCon
+
+data FLevityVal = FLevLifted | FLevUnlifted
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FLevityVal
+
+data FScalarRep
+    = FSIntRep
+    | FSWordRep
+    | FSInt8Rep
+    | FSInt16Rep
+    | FSInt32Rep
+    | FSInt64Rep
+    | FSWord8Rep
+    | FSWord16Rep
+    | FSWord32Rep
+    | FSWord64Rep
+    | FSAddrRep
+    | FSFloatRep
+    | FSDoubleRep
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FScalarRep
+
+data FBitWidth = FW8 | FW16 | FW32 | FW64
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FBitWidth
+
+data FArithOp = FArithAdd | FArithSub | FArithMul
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FArithOp
+
+data FBitOp = FBitAnd | FBitOr | FBitXor
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FBitOp
+
+data FCmpOp = FCmpEq | FCmpNe | FCmpLt | FCmpLe | FCmpGt | FCmpGe
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FCmpOp
+
+data FPrimOp1
+    = FOpIntNeg
+    | FOpWordNot
+    | FOpInt2Word
+    | FOpWord2Int
+    | FOpOrd
+    | FOpIntSNeg !FBitWidth
+    | FOpIntToIntS !FBitWidth
+    | FOpIntSToInt !FBitWidth
+    | FOpIntSToWordS !FBitWidth
+    | FOpWordSNot !FBitWidth
+    | FOpWordToWordS !FBitWidth
+    | FOpWordSToWord !FBitWidth
+    | FOpWordSToIntS !FBitWidth
+    | FOpFloatToWord32
+    | FOpWord32ToFloat
+    | FOpDoubleToWord64
+    | FOpWord64ToDouble
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FPrimOp1
+
+data FPrimOp2
+    = FOpIntArith !FArithOp
+    | FOpIntCmp !FCmpOp
+    | FOpWordArith !FArithOp
+    | FOpWordBit !FBitOp
+    | FOpWordCmp !FCmpOp
+    | FOpIntSArith !FBitWidth !FArithOp
+    | FOpIntSCmp !FBitWidth !FCmpOp
+    | FOpWordSArith !FBitWidth !FArithOp
+    | FOpWordSBit !FBitWidth !FBitOp
+    | FOpWordSCmp !FBitWidth !FCmpOp
+    | FOpCharCmp !FCmpOp
+    | FOpAddrPlus
+    | FOpAddrMinus
+    | FOpAddrCmp !FCmpOp
+    | FOpFloatCmp !FCmpOp
+    | FOpDoubleCmp !FCmpOp
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FPrimOp2
 
 data FBinary = FBZero | FB1 !FBinary | FB2 !FBinary
     deriving (Eq, Ord, Generic)
@@ -519,6 +633,15 @@ data FPrimLit
     | FLDouble !FBinary
     | FLBigNat !FBinary
     | FLUnit
+    | FLAddr !FBinary
+    | FLInt8 !FSigned
+    | FLInt16 !FSigned
+    | FLInt32 !FSigned
+    | FLInt64 !FSigned
+    | FLWord8 !FBinary
+    | FLWord16 !FBinary
+    | FLWord32 !FBinary
+    | FLWord64 !FBinary
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FPrimLit
@@ -708,9 +831,8 @@ instance Data.Binary.Binary FBinding
 
 data FlatNode
     = -- Kind
-      NKType
-    | NKUnboxed !FUnliftedRep
-    | NKTy !NodeId
+      NKTySort !NodeId
+    | NKTyVal !NodeId !NodeId
     | NKFun !NodeId !NodeId !NodeId
     | NKCoFun !NodeId !NodeId !NodeId
     | -- Ty
@@ -732,7 +854,19 @@ data FlatNode
     | NTSizeSub !NodeId !NodeId
     | NTDelayed !FSizeSort !NodeId !NodeId !NodeId
     | NTSizeArr !NodeId !NodeId
-    | NTArr !FTermMode !NodeId !NodeId !NodeId !NodeId
+    | NTSort
+    | NTTypeHead !FSortTyCon !NodeId
+    | NTLevity
+    | NTLevVal !FLevityVal
+    | NTRuntimeRep
+    | NTRepBoxed !NodeId
+    | NTRepScalar !FScalarRep
+    | NTRepTuple ![NodeId]
+    | NTRepSum ![NodeId]
+    | NTStatePrim !NodeId
+    | NTUnboxedTuple ![NodeId] ![NodeId]
+    | NTUnboxedSum ![NodeId] ![NodeId]
+    | NTArr !FTermMode !NodeId !NodeId !NodeId !NodeId !NodeId !NodeId
     | NTAll !FTermMode !NodeId !NodeId !NodeId
     | NTExists !FExistsFlag !NodeId !NodeId
     | NTPi !FTermMode !FRetVis !NodeId !NodeId !NodeId
@@ -821,6 +955,22 @@ data FlatNode
     | NCoCoLam !NodeId !NodeId !NodeId
     | NCoFix !NodeId !NodeId
     | NCoLet !NodeId !NodeId !NodeId !NodeId
+    | NCoTypeHead !FSortTyCon !NodeId
+    | NCoTypeHeadRep !NodeId
+    | NCoRepBoxed !NodeId
+    | NCoRepBoxedLev !NodeId
+    | NCoRepTuple ![NodeId]
+    | NCoRepTupleNth !Word32 !NodeId
+    | NCoRepSum ![NodeId]
+    | NCoRepSumNth !Word32 !NodeId
+    | NCoStatePrim !NodeId
+    | NCoStatePrimDom !NodeId
+    | NCoUTuple ![NodeId] ![NodeId]
+    | NCoUTupleRepNth !Word32 !NodeId
+    | NCoUTupleElemNth !Word32 !NodeId
+    | NCoUSum ![NodeId] ![NodeId]
+    | NCoUSumRepNth !Word32 !NodeId
+    | NCoUSumElemNth !Word32 !NodeId
     | NCoAbsurd !NodeId !NodeId !NodeId
     | -- RCo
       NRCoVar !Word32
@@ -855,6 +1005,10 @@ data FlatNode
     | NRCoField !Word32 !Word32 ![NodeId] ![NodeId] ![NodeId] !NodeId
     | NRCoSizeArr !NodeId !NodeId
     | NRCoSizeArrCod !NodeId
+    | NRCoUTuple ![NodeId] ![NodeId]
+    | NRCoUTupleElem !Word32 !NodeId
+    | NRCoUSum ![NodeId] ![NodeId]
+    | NRCoUSumElem !Word32 !NodeId
     | -- RArg
       NRANom !NodeId
     | NRARep !NodeId
@@ -955,6 +1109,12 @@ data FlatNode
     | NECaseMatch !NodeId !NodeId !NodeId !NodeId
     | NECaseR !NodeId !NodeId !NodeId !NodeId !NodeId ![NodeId]
     | NEIntAdd !FIntWidth !NodeId !NodeId
+    | NEPrimOp1 !FIntWidth !FPrimOp1 !NodeId
+    | NEPrimOp2 !FIntWidth !FPrimOp2 !NodeId !NodeId
+    | NEUTuple ![NodeId] ![NodeId] ![NodeId]
+    | NECaseUTuple !NodeId !NodeId !NodeId
+    | NEUSum ![NodeId] ![NodeId] !Word32 !NodeId
+    | NECaseUSum !NodeId !NodeId ![NodeId]
     | NECaseLit !NodeId !NodeId ![FPrimLit] ![NodeId] !NodeId
     | NELet !NodeId !NodeId !NodeId !NodeId
     | NEFix !NodeId !NodeId
@@ -982,6 +1142,15 @@ toFPrimTy PFloat = FPFloat
 toFPrimTy PDouble = FPDouble
 toFPrimTy PByteArray = FPByteArray
 toFPrimTy PUnit = FPUnit
+toFPrimTy PAddr = FPAddr
+toFPrimTy PInt8 = FPInt8
+toFPrimTy PInt16 = FPInt16
+toFPrimTy PInt32 = FPInt32
+toFPrimTy PInt64 = FPInt64
+toFPrimTy PWord8 = FPWord8
+toFPrimTy PWord16 = FPWord16
+toFPrimTy PWord32 = FPWord32
+toFPrimTy PWord64 = FPWord64
 
 fromFPrimTy :: FPrimTy -> PrimTy
 fromFPrimTy FPInt = PInt
@@ -991,24 +1160,183 @@ fromFPrimTy FPFloat = PFloat
 fromFPrimTy FPDouble = PDouble
 fromFPrimTy FPByteArray = PByteArray
 fromFPrimTy FPUnit = PUnit
+fromFPrimTy FPAddr = PAddr
+fromFPrimTy FPInt8 = PInt8
+fromFPrimTy FPInt16 = PInt16
+fromFPrimTy FPInt32 = PInt32
+fromFPrimTy FPInt64 = PInt64
+fromFPrimTy FPWord8 = PWord8
+fromFPrimTy FPWord16 = PWord16
+fromFPrimTy FPWord32 = PWord32
+fromFPrimTy FPWord64 = PWord64
 
-toFRep :: UnliftedRep -> FUnliftedRep
-toFRep IntRep = FIntRep
-toFRep WordRep = FWordRep
-toFRep FloatRep = FFloatRep
-toFRep DoubleRep = FDoubleRep
-toFRep BoxedUnliftedRep = FBoxedUnliftedRep
-toFRep ZeroBitRep = FZeroBitRep
-toFRep LiftedSoloRep = FLiftedSoloRep
+toFSortTyCon :: SortTyCon -> FSortTyCon
+toFSortTyCon SortType = FSortType
+toFSortTyCon SortConstraint = FSortConstraint
 
-fromFRep :: FUnliftedRep -> UnliftedRep
-fromFRep FIntRep = IntRep
-fromFRep FWordRep = WordRep
-fromFRep FFloatRep = FloatRep
-fromFRep FDoubleRep = DoubleRep
-fromFRep FBoxedUnliftedRep = BoxedUnliftedRep
-fromFRep FZeroBitRep = ZeroBitRep
-fromFRep FLiftedSoloRep = LiftedSoloRep
+fromFSortTyCon :: FSortTyCon -> SortTyCon
+fromFSortTyCon FSortType = SortType
+fromFSortTyCon FSortConstraint = SortConstraint
+
+toFLevityVal :: LevityVal -> FLevityVal
+toFLevityVal LevLifted = FLevLifted
+toFLevityVal LevUnlifted = FLevUnlifted
+
+fromFLevityVal :: FLevityVal -> LevityVal
+fromFLevityVal FLevLifted = LevLifted
+fromFLevityVal FLevUnlifted = LevUnlifted
+
+toFScalarRep :: ScalarRep -> FScalarRep
+toFScalarRep SIntRep = FSIntRep
+toFScalarRep SWordRep = FSWordRep
+toFScalarRep SInt8Rep = FSInt8Rep
+toFScalarRep SInt16Rep = FSInt16Rep
+toFScalarRep SInt32Rep = FSInt32Rep
+toFScalarRep SInt64Rep = FSInt64Rep
+toFScalarRep SWord8Rep = FSWord8Rep
+toFScalarRep SWord16Rep = FSWord16Rep
+toFScalarRep SWord32Rep = FSWord32Rep
+toFScalarRep SWord64Rep = FSWord64Rep
+toFScalarRep SAddrRep = FSAddrRep
+toFScalarRep SFloatRep = FSFloatRep
+toFScalarRep SDoubleRep = FSDoubleRep
+
+fromFScalarRep :: FScalarRep -> ScalarRep
+fromFScalarRep FSIntRep = SIntRep
+fromFScalarRep FSWordRep = SWordRep
+fromFScalarRep FSInt8Rep = SInt8Rep
+fromFScalarRep FSInt16Rep = SInt16Rep
+fromFScalarRep FSInt32Rep = SInt32Rep
+fromFScalarRep FSInt64Rep = SInt64Rep
+fromFScalarRep FSWord8Rep = SWord8Rep
+fromFScalarRep FSWord16Rep = SWord16Rep
+fromFScalarRep FSWord32Rep = SWord32Rep
+fromFScalarRep FSWord64Rep = SWord64Rep
+fromFScalarRep FSAddrRep = SAddrRep
+fromFScalarRep FSFloatRep = SFloatRep
+fromFScalarRep FSDoubleRep = SDoubleRep
+
+toFBitWidth :: BitWidth -> FBitWidth
+toFBitWidth W8 = FW8
+toFBitWidth W16 = FW16
+toFBitWidth W32 = FW32
+toFBitWidth W64 = FW64
+
+fromFBitWidth :: FBitWidth -> BitWidth
+fromFBitWidth FW8 = W8
+fromFBitWidth FW16 = W16
+fromFBitWidth FW32 = W32
+fromFBitWidth FW64 = W64
+
+toFArithOp :: ArithOp -> FArithOp
+toFArithOp ArithAdd = FArithAdd
+toFArithOp ArithSub = FArithSub
+toFArithOp ArithMul = FArithMul
+
+fromFArithOp :: FArithOp -> ArithOp
+fromFArithOp FArithAdd = ArithAdd
+fromFArithOp FArithSub = ArithSub
+fromFArithOp FArithMul = ArithMul
+
+toFBitOp :: BitOp -> FBitOp
+toFBitOp BitAnd = FBitAnd
+toFBitOp BitOr = FBitOr
+toFBitOp BitXor = FBitXor
+
+fromFBitOp :: FBitOp -> BitOp
+fromFBitOp FBitAnd = BitAnd
+fromFBitOp FBitOr = BitOr
+fromFBitOp FBitXor = BitXor
+
+toFCmpOp :: CmpOp -> FCmpOp
+toFCmpOp CmpEq = FCmpEq
+toFCmpOp CmpNe = FCmpNe
+toFCmpOp CmpLt = FCmpLt
+toFCmpOp CmpLe = FCmpLe
+toFCmpOp CmpGt = FCmpGt
+toFCmpOp CmpGe = FCmpGe
+
+fromFCmpOp :: FCmpOp -> CmpOp
+fromFCmpOp FCmpEq = CmpEq
+fromFCmpOp FCmpNe = CmpNe
+fromFCmpOp FCmpLt = CmpLt
+fromFCmpOp FCmpLe = CmpLe
+fromFCmpOp FCmpGt = CmpGt
+fromFCmpOp FCmpGe = CmpGe
+
+toFPrimOp1 :: PrimOp1 -> FPrimOp1
+toFPrimOp1 OpIntNeg = FOpIntNeg
+toFPrimOp1 OpWordNot = FOpWordNot
+toFPrimOp1 OpInt2Word = FOpInt2Word
+toFPrimOp1 OpWord2Int = FOpWord2Int
+toFPrimOp1 OpOrd = FOpOrd
+toFPrimOp1 (OpIntSNeg w) = FOpIntSNeg (toFBitWidth w)
+toFPrimOp1 (OpIntToIntS w) = FOpIntToIntS (toFBitWidth w)
+toFPrimOp1 (OpIntSToInt w) = FOpIntSToInt (toFBitWidth w)
+toFPrimOp1 (OpIntSToWordS w) = FOpIntSToWordS (toFBitWidth w)
+toFPrimOp1 (OpWordSNot w) = FOpWordSNot (toFBitWidth w)
+toFPrimOp1 (OpWordToWordS w) = FOpWordToWordS (toFBitWidth w)
+toFPrimOp1 (OpWordSToWord w) = FOpWordSToWord (toFBitWidth w)
+toFPrimOp1 (OpWordSToIntS w) = FOpWordSToIntS (toFBitWidth w)
+toFPrimOp1 OpFloatToWord32 = FOpFloatToWord32
+toFPrimOp1 OpWord32ToFloat = FOpWord32ToFloat
+toFPrimOp1 OpDoubleToWord64 = FOpDoubleToWord64
+toFPrimOp1 OpWord64ToDouble = FOpWord64ToDouble
+
+fromFPrimOp1 :: FPrimOp1 -> PrimOp1
+fromFPrimOp1 FOpIntNeg = OpIntNeg
+fromFPrimOp1 FOpWordNot = OpWordNot
+fromFPrimOp1 FOpInt2Word = OpInt2Word
+fromFPrimOp1 FOpWord2Int = OpWord2Int
+fromFPrimOp1 FOpOrd = OpOrd
+fromFPrimOp1 (FOpIntSNeg w) = OpIntSNeg (fromFBitWidth w)
+fromFPrimOp1 (FOpIntToIntS w) = OpIntToIntS (fromFBitWidth w)
+fromFPrimOp1 (FOpIntSToInt w) = OpIntSToInt (fromFBitWidth w)
+fromFPrimOp1 (FOpIntSToWordS w) = OpIntSToWordS (fromFBitWidth w)
+fromFPrimOp1 (FOpWordSNot w) = OpWordSNot (fromFBitWidth w)
+fromFPrimOp1 (FOpWordToWordS w) = OpWordToWordS (fromFBitWidth w)
+fromFPrimOp1 (FOpWordSToWord w) = OpWordSToWord (fromFBitWidth w)
+fromFPrimOp1 (FOpWordSToIntS w) = OpWordSToIntS (fromFBitWidth w)
+fromFPrimOp1 FOpFloatToWord32 = OpFloatToWord32
+fromFPrimOp1 FOpWord32ToFloat = OpWord32ToFloat
+fromFPrimOp1 FOpDoubleToWord64 = OpDoubleToWord64
+fromFPrimOp1 FOpWord64ToDouble = OpWord64ToDouble
+
+toFPrimOp2 :: PrimOp2 -> FPrimOp2
+toFPrimOp2 (OpIntArith o) = FOpIntArith (toFArithOp o)
+toFPrimOp2 (OpIntCmp o) = FOpIntCmp (toFCmpOp o)
+toFPrimOp2 (OpWordArith o) = FOpWordArith (toFArithOp o)
+toFPrimOp2 (OpWordBit o) = FOpWordBit (toFBitOp o)
+toFPrimOp2 (OpWordCmp o) = FOpWordCmp (toFCmpOp o)
+toFPrimOp2 (OpIntSArith w o) = FOpIntSArith (toFBitWidth w) (toFArithOp o)
+toFPrimOp2 (OpIntSCmp w o) = FOpIntSCmp (toFBitWidth w) (toFCmpOp o)
+toFPrimOp2 (OpWordSArith w o) = FOpWordSArith (toFBitWidth w) (toFArithOp o)
+toFPrimOp2 (OpWordSBit w o) = FOpWordSBit (toFBitWidth w) (toFBitOp o)
+toFPrimOp2 (OpWordSCmp w o) = FOpWordSCmp (toFBitWidth w) (toFCmpOp o)
+toFPrimOp2 (OpCharCmp o) = FOpCharCmp (toFCmpOp o)
+toFPrimOp2 OpAddrPlus = FOpAddrPlus
+toFPrimOp2 OpAddrMinus = FOpAddrMinus
+toFPrimOp2 (OpAddrCmp o) = FOpAddrCmp (toFCmpOp o)
+toFPrimOp2 (OpFloatCmp o) = FOpFloatCmp (toFCmpOp o)
+toFPrimOp2 (OpDoubleCmp o) = FOpDoubleCmp (toFCmpOp o)
+
+fromFPrimOp2 :: FPrimOp2 -> PrimOp2
+fromFPrimOp2 (FOpIntArith o) = OpIntArith (fromFArithOp o)
+fromFPrimOp2 (FOpIntCmp o) = OpIntCmp (fromFCmpOp o)
+fromFPrimOp2 (FOpWordArith o) = OpWordArith (fromFArithOp o)
+fromFPrimOp2 (FOpWordBit o) = OpWordBit (fromFBitOp o)
+fromFPrimOp2 (FOpWordCmp o) = OpWordCmp (fromFCmpOp o)
+fromFPrimOp2 (FOpIntSArith w o) = OpIntSArith (fromFBitWidth w) (fromFArithOp o)
+fromFPrimOp2 (FOpIntSCmp w o) = OpIntSCmp (fromFBitWidth w) (fromFCmpOp o)
+fromFPrimOp2 (FOpWordSArith w o) = OpWordSArith (fromFBitWidth w) (fromFArithOp o)
+fromFPrimOp2 (FOpWordSBit w o) = OpWordSBit (fromFBitWidth w) (fromFBitOp o)
+fromFPrimOp2 (FOpWordSCmp w o) = OpWordSCmp (fromFBitWidth w) (fromFCmpOp o)
+fromFPrimOp2 (FOpCharCmp o) = OpCharCmp (fromFCmpOp o)
+fromFPrimOp2 FOpAddrPlus = OpAddrPlus
+fromFPrimOp2 FOpAddrMinus = OpAddrMinus
+fromFPrimOp2 (FOpAddrCmp o) = OpAddrCmp (fromFCmpOp o)
+fromFPrimOp2 (FOpFloatCmp o) = OpFloatCmp (fromFCmpOp o)
+fromFPrimOp2 (FOpDoubleCmp o) = OpDoubleCmp (fromFCmpOp o)
 
 toFBinary :: DHCore.Dep.Prim.Internal.Binary -> FBinary
 toFBinary BZero = FBZero
@@ -1036,6 +1364,15 @@ toFPrimLit (LFloat (Bits32 b)) = FLFloat (toFBinary b)
 toFPrimLit (LDouble (Bits64 b)) = FLDouble (toFBinary b)
 toFPrimLit (LBigNat b) = FLBigNat (toFBinary b)
 toFPrimLit LUnit = FLUnit
+toFPrimLit (LAddr b) = FLAddr (toFBinary b)
+toFPrimLit (LInt8 s) = FLInt8 (toFSigned s)
+toFPrimLit (LInt16 s) = FLInt16 (toFSigned s)
+toFPrimLit (LInt32 s) = FLInt32 (toFSigned s)
+toFPrimLit (LInt64 s) = FLInt64 (toFSigned s)
+toFPrimLit (LWord8 b) = FLWord8 (toFBinary b)
+toFPrimLit (LWord16 b) = FLWord16 (toFBinary b)
+toFPrimLit (LWord32 b) = FLWord32 (toFBinary b)
+toFPrimLit (LWord64 b) = FLWord64 (toFBinary b)
 
 fromFPrimLit :: FPrimLit -> PrimLit
 fromFPrimLit (FLInt s) = LInt (fromFSigned s)
@@ -1045,6 +1382,15 @@ fromFPrimLit (FLFloat b) = LFloat (Bits32 (fromFBinary b))
 fromFPrimLit (FLDouble b) = LDouble (Bits64 (fromFBinary b))
 fromFPrimLit (FLBigNat b) = LBigNat (fromFBinary b)
 fromFPrimLit FLUnit = LUnit
+fromFPrimLit (FLAddr b) = LAddr (fromFBinary b)
+fromFPrimLit (FLInt8 s) = LInt8 (fromFSigned s)
+fromFPrimLit (FLInt16 s) = LInt16 (fromFSigned s)
+fromFPrimLit (FLInt32 s) = LInt32 (fromFSigned s)
+fromFPrimLit (FLInt64 s) = LInt64 (fromFSigned s)
+fromFPrimLit (FLWord8 b) = LWord8 (fromFBinary b)
+fromFPrimLit (FLWord16 b) = LWord16 (fromFBinary b)
+fromFPrimLit (FLWord32 b) = LWord32 (fromFBinary b)
+fromFPrimLit (FLWord64 b) = LWord64 (fromFBinary b)
 
 toFRetVis :: RetVis -> FRetVis
 toFRetVis Required = FRequired
@@ -1193,9 +1539,11 @@ internNode node = IM $ \st ->
              in (nid, st')
 
 internKind :: Kind -> IM NodeId
-internKind KType = internNode NKType
-internKind (KUnboxed r) = internNode (NKUnboxed (toFRep r))
-internKind (KTy t) = internTy t >>= internNode . NKTy
+internKind (KTy KClassSort t) = internTy t >>= internNode . NKTySort
+internKind (KTy (KClassVal h) t) = do
+    h' <- internTy h
+    t' <- internTy t
+    internNode (NKTyVal h' t')
 internKind (KFun m k1 k2) = do
     m' <- internTy m
     k1' <- internKind k1
@@ -1249,12 +1597,32 @@ internTy ty = case ty of
         p' <- internTy p
         b' <- internTy b
         internNode (NTSizeArr p' b')
-    TArr tm m mp a b -> do
+    TSort -> internNode NTSort
+    TTypeHead s r -> internTy r >>= internNode . NTTypeHead (toFSortTyCon s)
+    TLevity -> internNode NTLevity
+    TLevVal lv -> internNode (NTLevVal (toFLevityVal lv))
+    TRuntimeRep -> internNode NTRuntimeRep
+    TRepBoxed l -> internTy l >>= internNode . NTRepBoxed
+    TRepScalar s -> internNode (NTRepScalar (toFScalarRep s))
+    TRepTuple rs -> mapM internTy rs >>= internNode . NTRepTuple
+    TRepSum rs -> mapM internTy rs >>= internNode . NTRepSum
+    TStatePrim s -> internTy s >>= internNode . NTStatePrim
+    TUnboxedTuple rs ts -> do
+        rs' <- mapM internTy rs
+        ts' <- mapM internTy ts
+        internNode (NTUnboxedTuple rs' ts')
+    TUnboxedSum rs ts -> do
+        rs' <- mapM internTy rs
+        ts' <- mapM internTy ts
+        internNode (NTUnboxedSum rs' ts')
+    TArr tm m mp h1 h2 a b -> do
         m' <- internTy m
         mp' <- internTy mp
+        h1' <- internTy h1
+        h2' <- internTy h2
         a' <- internTy a
         b' <- internTy b
-        internNode (NTArr (toFTermMode tm) m' mp' a' b')
+        internNode (NTArr (toFTermMode tm) m' mp' h1' h2' a' b')
     TAll tm m k b -> do
         m' <- internTy m
         k' <- internKind k
@@ -1527,6 +1895,28 @@ internCo co = case co of
         ce' <- internCo ce
         cb' <- internCo cb
         internNode (NCoLet mp' ca' ce' cb')
+    CoTypeHead s c -> internCo c >>= internNode . NCoTypeHead (toFSortTyCon s)
+    CoTypeHeadRep c -> internCo c >>= internNode . NCoTypeHeadRep
+    CoRepBoxed c -> internCo c >>= internNode . NCoRepBoxed
+    CoRepBoxedLev c -> internCo c >>= internNode . NCoRepBoxedLev
+    CoRepTuple cs -> mapM internCo cs >>= internNode . NCoRepTuple
+    CoRepTupleNth n c -> internCo c >>= internNode . NCoRepTupleNth (encodeNat n)
+    CoRepSum cs -> mapM internCo cs >>= internNode . NCoRepSum
+    CoRepSumNth n c -> internCo c >>= internNode . NCoRepSumNth (encodeNat n)
+    CoStatePrim c -> internCo c >>= internNode . NCoStatePrim
+    CoStatePrimDom c -> internCo c >>= internNode . NCoStatePrimDom
+    CoUTuple rcs ecs -> do
+        rcs' <- mapM internCo rcs
+        ecs' <- mapM internCo ecs
+        internNode (NCoUTuple rcs' ecs')
+    CoUTupleRepNth n c -> internCo c >>= internNode . NCoUTupleRepNth (encodeNat n)
+    CoUTupleElemNth n c -> internCo c >>= internNode . NCoUTupleElemNth (encodeNat n)
+    CoUSum rcs ecs -> do
+        rcs' <- mapM internCo rcs
+        ecs' <- mapM internCo ecs
+        internNode (NCoUSum rcs' ecs')
+    CoUSumRepNth n c -> internCo c >>= internNode . NCoUSumRepNth (encodeNat n)
+    CoUSumElemNth n c -> internCo c >>= internNode . NCoUSumElemNth (encodeNat n)
     CoAbsurd dr c1 c2 -> do
         dr' <- internCo dr
         c1' <- internCo c1
@@ -1634,6 +2024,16 @@ internRCo rco = case rco of
         internNode (NRCoSizeArr c' r')
     RCoSizeArrCod r -> internRCo r >>= internNode . NRCoSizeArrCod
     RCoSoloField r -> internRCo r >>= internNode . NRCoSoloField
+    RCoUTuple rs rcs -> do
+        rs' <- mapM internTy rs
+        rcs' <- mapM internRCo rcs
+        internNode (NRCoUTuple rs' rcs')
+    RCoUTupleElem n r -> internRCo r >>= internNode . NRCoUTupleElem (encodeNat n)
+    RCoUSum rs rcs -> do
+        rs' <- mapM internTy rs
+        rcs' <- mapM internRCo rcs
+        internNode (NRCoUSum rs' rcs')
+    RCoUSumElem n r -> internRCo r >>= internNode . NRCoUSumElem (encodeNat n)
 
 internRArg :: RArg -> IM NodeId
 internRArg (RANom c) = internCo c >>= internNode . NRANom
@@ -1989,6 +2389,33 @@ internExpr expr = case expr of
         a' <- internExpr a
         b' <- internExpr b
         internNode (NEIntAdd (toFIntWidth w) a' b')
+    EPrimOp1 w op e -> do
+        e' <- internExpr e
+        internNode (NEPrimOp1 (toFIntWidth w) (toFPrimOp1 op) e')
+    EPrimOp2 w op a b -> do
+        a' <- internExpr a
+        b' <- internExpr b
+        internNode (NEPrimOp2 (toFIntWidth w) (toFPrimOp2 op) a' b')
+    EUTuple rs ts es -> do
+        rs' <- mapM internTy rs
+        ts' <- mapM internTy ts
+        es' <- mapM internExpr es
+        internNode (NEUTuple rs' ts' es')
+    ECaseUTuple s r arm -> do
+        s' <- internExpr s
+        r' <- internTy r
+        arm' <- internExpr arm
+        internNode (NECaseUTuple s' r' arm')
+    EUSum rs ts i e -> do
+        rs' <- mapM internTy rs
+        ts' <- mapM internTy ts
+        e' <- internExpr e
+        internNode (NEUSum rs' ts' (encodeNat i) e')
+    ECaseUSum s r arms -> do
+        s' <- internExpr s
+        r' <- internTy r
+        arms' <- mapM internExpr arms
+        internNode (NECaseUSum s' r' arms')
     ECaseLit s r keys arms def -> do
         s' <- internExpr s
         r' <- internTy r
@@ -2137,9 +2564,8 @@ decodeTableFast total flatNodes = do
             decCloseCoSlot FCCSlotFresh = Right CCSlotFresh
             decCloseCoSlot (FCCSlotClose t) = CCSlotClose <$> getCCT t
         val <- case node of
-            NKType -> Right (DK KType)
-            NKUnboxed r -> Right (DK (KUnboxed (fromFRep r)))
-            NKTy t -> DK . KTy <$> getT t
+            NKTySort t -> DK . KTy KClassSort <$> getT t
+            NKTyVal h t -> (\h' t' -> DK (KTy (KClassVal h') t')) <$> getT h <*> getT t
             NKFun m k1 k2 -> (\m' k1' k2' -> DK (KFun m' k1' k2')) <$> getT m <*> getK k1 <*> getK k2
             NKCoFun t1 t2 k -> (\t1' t2' k' -> DK (KCoFun t1' t2' k')) <$> getT t1 <*> getT t2 <*> getK k
             NTVar n -> Right (DT (TVar (decodeNat n)))
@@ -2160,7 +2586,26 @@ decodeTableFast total flatNodes = do
             NTSizeSub a b -> (\a' b' -> DT (TSizeSub a' b')) <$> getT a <*> getT b
             NTDelayed s mf i fn -> (\mf' i' fn' -> DT (TDelayed (fromFSizeSort s) mf' i' fn')) <$> getT mf <*> getT i <*> getT fn
             NTSizeArr p b -> (\p' b' -> DT (TSizeArr p' b')) <$> getT p <*> getT b
-            NTArr tm m mp a b -> (\m' mp' a' b' -> DT (TArr (fromFTermMode tm) m' mp' a' b')) <$> getT m <*> getT mp <*> getT a <*> getT b
+            NTSort -> Right (DT TSort)
+            NTTypeHead s r -> DT . TTypeHead (fromFSortTyCon s) <$> getT r
+            NTLevity -> Right (DT TLevity)
+            NTLevVal lv -> Right (DT (TLevVal (fromFLevityVal lv)))
+            NTRuntimeRep -> Right (DT TRuntimeRep)
+            NTRepBoxed l -> DT . TRepBoxed <$> getT l
+            NTRepScalar s -> Right (DT (TRepScalar (fromFScalarRep s)))
+            NTRepTuple rs -> DT . TRepTuple <$> mapM getT rs
+            NTRepSum rs -> DT . TRepSum <$> mapM getT rs
+            NTStatePrim s -> DT . TStatePrim <$> getT s
+            NTUnboxedTuple rs ts -> (\rs' ts' -> DT (TUnboxedTuple rs' ts')) <$> mapM getT rs <*> mapM getT ts
+            NTUnboxedSum rs ts -> (\rs' ts' -> DT (TUnboxedSum rs' ts')) <$> mapM getT rs <*> mapM getT ts
+            NTArr tm m mp h1 h2 a b ->
+                (\m' mp' h1' h2' a' b' -> DT (TArr (fromFTermMode tm) m' mp' h1' h2' a' b'))
+                    <$> getT m
+                    <*> getT mp
+                    <*> getT h1
+                    <*> getT h2
+                    <*> getT a
+                    <*> getT b
             NTAll tm m k b -> (\m' k' b' -> DT (TAll (fromFTermMode tm) m' k' b')) <$> getT m <*> getK k <*> getT b
             NTExists f k b -> (\k' b' -> DT (TExists (fromFExistsFlag f) k' b')) <$> getK k <*> getT b
             NTPi tm vis mp a b -> (\mp' a' b' -> DT (TPi (fromFTermMode tm) (fromFRetVis vis) mp' a' b')) <$> getT mp <*> getT a <*> getT b
@@ -2262,6 +2707,22 @@ decodeTableFast total flatNodes = do
             NCoCoLam e1 e2 cb -> (\e1' e2' cb' -> DC (CoCoLam e1' e2' cb')) <$> getC e1 <*> getC e2 <*> getC cb
             NCoFix ca cb -> (\ca' cb' -> DC (CoFix ca' cb')) <$> getC ca <*> getC cb
             NCoLet mp ca ce cb -> (\mp' ca' ce' cb' -> DC (CoLet mp' ca' ce' cb')) <$> getT mp <*> getC ca <*> getC ce <*> getC cb
+            NCoTypeHead s c -> DC . CoTypeHead (fromFSortTyCon s) <$> getC c
+            NCoTypeHeadRep c -> DC . CoTypeHeadRep <$> getC c
+            NCoRepBoxed c -> DC . CoRepBoxed <$> getC c
+            NCoRepBoxedLev c -> DC . CoRepBoxedLev <$> getC c
+            NCoRepTuple cs -> DC . CoRepTuple <$> mapM getC cs
+            NCoRepTupleNth n c -> DC . CoRepTupleNth (decodeNat n) <$> getC c
+            NCoRepSum cs -> DC . CoRepSum <$> mapM getC cs
+            NCoRepSumNth n c -> DC . CoRepSumNth (decodeNat n) <$> getC c
+            NCoStatePrim c -> DC . CoStatePrim <$> getC c
+            NCoStatePrimDom c -> DC . CoStatePrimDom <$> getC c
+            NCoUTuple rcs ecs -> (\rcs' ecs' -> DC (CoUTuple rcs' ecs')) <$> mapM getC rcs <*> mapM getC ecs
+            NCoUTupleRepNth n c -> DC . CoUTupleRepNth (decodeNat n) <$> getC c
+            NCoUTupleElemNth n c -> DC . CoUTupleElemNth (decodeNat n) <$> getC c
+            NCoUSum rcs ecs -> (\rcs' ecs' -> DC (CoUSum rcs' ecs')) <$> mapM getC rcs <*> mapM getC ecs
+            NCoUSumRepNth n c -> DC . CoUSumRepNth (decodeNat n) <$> getC c
+            NCoUSumElemNth n c -> DC . CoUSumElemNth (decodeNat n) <$> getC c
             NCoAbsurd dr c1 c2 -> (\dr' c1' c2' -> DC (CoAbsurd dr' c1' c2')) <$> getC dr <*> getC c1 <*> getC c2
             NRCoVar n -> Right (DR (RCoVar (decodeNat n)))
             NRCoRefl t -> DR . RCoRefl <$> getT t
@@ -2301,6 +2762,10 @@ decodeTableFast total flatNodes = do
             NRCoSizeArr c r -> (\c' r' -> DR (RCoSizeArr c' r')) <$> getC c <*> getR r
             NRCoSizeArrCod r -> DR . RCoSizeArrCod <$> getR r
             NRCoSoloField r -> DR . RCoSoloField <$> getR r
+            NRCoUTuple rs rcs -> (\rs' rcs' -> DR (RCoUTuple rs' rcs')) <$> mapM getT rs <*> mapM getR rcs
+            NRCoUTupleElem n r -> DR . RCoUTupleElem (decodeNat n) <$> getR r
+            NRCoUSum rs rcs -> (\rs' rcs' -> DR (RCoUSum rs' rcs')) <$> mapM getT rs <*> mapM getR rcs
+            NRCoUSumElem n r -> DR . RCoUSumElem (decodeNat n) <$> getR r
             NRANom c -> DA . RANom <$> getC c
             NRARep r -> DA . RARep <$> getR r
             NRAPhant t1 t2 -> (\t1' t2' -> DA (RAPhant t1' t2')) <$> getT t1 <*> getT t2
@@ -2431,6 +2896,12 @@ decodeTableFast total flatNodes = do
             NESolo field -> DE . ESolo <$> getE field
             NECaseSolo producer arm -> (\p a -> DE (ECaseSolo p a)) <$> getE producer <*> getE arm
             NEIntAdd w a b -> (\a' b' -> DE (EIntAdd (fromFIntWidth w) a' b')) <$> getE a <*> getE b
+            NEPrimOp1 w op e -> DE . EPrimOp1 (fromFIntWidth w) (fromFPrimOp1 op) <$> getE e
+            NEPrimOp2 w op a b -> (\a' b' -> DE (EPrimOp2 (fromFIntWidth w) (fromFPrimOp2 op) a' b')) <$> getE a <*> getE b
+            NEUTuple rs ts es -> (\rs' ts' es' -> DE (EUTuple rs' ts' es')) <$> mapM getT rs <*> mapM getT ts <*> mapM getE es
+            NECaseUTuple s r arm -> (\s' r' arm' -> DE (ECaseUTuple s' r' arm')) <$> getE s <*> getT r <*> getE arm
+            NEUSum rs ts i e -> (\rs' ts' e' -> DE (EUSum rs' ts' (decodeNat i) e')) <$> mapM getT rs <*> mapM getT ts <*> getE e
+            NECaseUSum s r arms -> (\s' r' arms' -> DE (ECaseUSum s' r' arms')) <$> getE s <*> getT r <*> mapM getE arms
             NECaseLit s r keys arms def ->
                 (\s' r' arms' def' -> DE (ECaseLit s' r' (map fromFPrimLit keys) arms' def'))
                     <$> getE s
@@ -2989,12 +3460,29 @@ validateTargetNodes width = mapM_ check
     wordBound = 2 ^ bits - 1
     check (NEIntAdd w _ _)
         | Just (fromFIntWidth w) /= width = Left "IntAdd width disagrees with .ohs target"
+    check (NEPrimOp1 w _ _)
+        | Just (fromFIntWidth w) /= width = Left "PrimOp1 width disagrees with .ohs target"
+    check (NEPrimOp2 w _ _ _)
+        | Just (fromFIntWidth w) /= width = Left "PrimOp2 width disagrees with .ohs target"
     check (NELit lit) = checkLit lit
     check (NECaseLit _ _ keys _ _) = mapM_ checkLit keys
     check _ = Right ()
     checkLit (FLInt (FNonnegative n)) = inRange "Int#" intBound n
     checkLit (FLInt (FNegative n)) = inRange "Int#" intBound n
     checkLit (FLWord n) = inRange "Word#" wordBound n
+    checkLit (FLAddr n) = inRange "Addr#" wordBound n
+    checkLit (FLInt8 (FNonnegative n)) = inRange "Int8#" 127 n
+    checkLit (FLInt8 (FNegative n)) = inRange "Int8#" 127 n
+    checkLit (FLInt16 (FNonnegative n)) = inRange "Int16#" 32767 n
+    checkLit (FLInt16 (FNegative n)) = inRange "Int16#" 32767 n
+    checkLit (FLInt32 (FNonnegative n)) = inRange "Int32#" 2147483647 n
+    checkLit (FLInt32 (FNegative n)) = inRange "Int32#" 2147483647 n
+    checkLit (FLInt64 (FNonnegative n)) = inRange "Int64#" 9223372036854775807 n
+    checkLit (FLInt64 (FNegative n)) = inRange "Int64#" 9223372036854775807 n
+    checkLit (FLWord8 n) = inRange "Word8#" 255 n
+    checkLit (FLWord16 n) = inRange "Word16#" 65535 n
+    checkLit (FLWord32 n) = inRange "Word32#" 4294967295 n
+    checkLit (FLWord64 n) = inRange "Word64#" 18446744073709551615 n
     checkLit _ = Right ()
     inRange label bound n
         | fitsBijective bound n = Right ()

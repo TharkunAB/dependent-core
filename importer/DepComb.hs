@@ -40,7 +40,7 @@ import DHCore.Dep.Comb (
     compileMhs,
     decidePureRTerm,
  )
-import qualified DHCore.Dep.Comb.Syntax as KComb
+import DHCore.Dep.Comb.Syntax qualified as KComb
 import DHCore.Dep.Env (
     CheckedDefs (..),
     CheckedExt (..),
@@ -52,12 +52,12 @@ import DHCore.Dep.Env (
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..), evalRTerm)
 import DHCore.Dep.Force (derivSize, runtimeTypeSize, wfSigSize)
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Syntax (Expr, Ty)
-import DHCore.Dep.Typing (HasType)
+import DHCore.Dep.Typing (HasType, SomeRuntimeType (..))
 import DHCoreHost.BLC (
     BLCEvalResult (..),
     BLCStats (..),
@@ -132,7 +132,7 @@ import DHCoreHost.OHS (
     readOhsFile,
  )
 import DHCoreHost.TierBatch (checkOpaqueTierBatch, formatTierBatch)
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.Kind (Type)
 import Data.List (stripPrefix)
 import Data.Nat.Dependent (Nat (..))
@@ -443,8 +443,8 @@ walkVerifiedEntries targetName sig cr scope (ce : rest) = case ceStatus ce of
             VerifiedScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
                 (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
                     case extendCheckedIn sig cr g wg t term of
-                        Just (CheckedExt wg' rt de)
-                            | runtimeTypeSize rt > 0 && derivSize de > 0 ->
+                        Just (CheckedExt wg' rt@(SomeRuntimeType rt0) de)
+                            | runtimeTypeSize rt0 > 0 && derivSize de > 0 ->
                                 if ceName ce == targetName
                                     then finishVerifiedEntry targetName sig g defs (I.forgetE term) (I.forgetTy t) de
                                     else
@@ -459,8 +459,8 @@ walkVerifiedEntries targetName sig cr scope (ce : rest) = case ceStatus ce of
             VerifiedScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
                 (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
                     case extendTransparentIn sig cr g wg t term of
-                        Just (TransparentExt (Is g2) eqCtx wg2 rt de) ->
-                            if runtimeTypeSize rt > 0 && derivSize de > 0
+                        Just (TransparentExt (Is g2) eqCtx wg2 rt@(SomeRuntimeType rt0) de) ->
+                            if runtimeTypeSize rt0 > 0 && derivSize de > 0
                                 then
                                     if ceName ce == targetName
                                         then finishVerifiedEntry targetName sig g defs (I.forgetE term) (I.forgetTy t) de

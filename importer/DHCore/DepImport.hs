@@ -43,8 +43,10 @@ import DHCore.Dep.Family.Pattern (ExSlotTag (..), FamilyMode (..), FamilyPat (..
 import DHCore.Dep.Family.RegistryToken (linkedParameters)
 import DHCore.Dep.Fresh (freshFlagE, freshFlagEs, freshFlagK, freshFlagTy)
 import DHCore.Dep.Indexed qualified as I
-import DHCore.Dep.Prim (PrimLit (LUnit), PrimTy (..), UnliftedRep (..))
+import DHCore.Dep.Prim (Binary (BZero), PrimLit (..), PrimTy (..))
 import DHCore.Dep.Prim.IntResult (boxIntResult, unboxIntResult)
+import DHCore.Dep.Prim.Ops (PrimOp1 (..), PrimOp2 (..), toPrimLit, toPrimTy)
+import DHCore.Dep.Prim.RuntimeRep (LevityTerm (..), LevityVal (..), RuntimeRepTerm (..), ScalarRep (..), SortTyCon (..))
 import DHCore.Dep.Prim.SoloResult (delaySoloResult, forceSoloResult, soloResultThunkTy)
 import DHCore.Dep.Prim.UnitResult (consumeUnitResult, unitSoloCase)
 import DHCore.Dep.PrimCase (validKeys)
@@ -53,18 +55,20 @@ import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (caseFieldMult, composeRole, envTysFrom, galtRTy, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
 import DHCore.Dep.Step (pushEsOrdR, pushKosOrdR, pushXsOrdR)
-import DHCore.Dep.Syntax (Arg (..), CloseCoSlot (..), CloseCoTarget (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), addNat, adjustAllBody, adjustFunBody, appendTys, castKindVar, dummyArgs, instCo, instKind, instRCo, instTm, instTy, matchableTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRArgs, shiftRCo, shiftReplN, shiftTy, shiftTys, sizeSortKind, substE, substEs, substParams, substParamsD, substParamsKindD, substParamsList, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Arg (..), CloseCoSlot (..), CloseCoTarget (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), IntWidth (..), KCo (..), KTyClass (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SizeOrdEv (..), SizeOrdRel (..), SizeSort (..), SizeSubEv (..), SlotTag (..), SubMultCo (..), TermMode (..), Ty (..), addNat, adjustAllBody, adjustFunBody, appendTys, castKindVar, dummyArgs, instCo, instKind, instRCo, instTm, instTy, kConstraintRep, kPrim, kType, kTypeRep, kVal, matchableTy, primRepTy, reflect, revTys, shiftArgs, shiftCo, shiftE, shiftEs, shiftKCo, shiftKind, shiftRArg, shiftRArgs, shiftRCo, shiftReplN, shiftTy, shiftTys, sizeSortKind, substE, substEs, substParams, substParamsD, substParamsKindD, substParamsList, substTy, tArrLifted, tConApp, tConSpine, termRepl, typeHeadLifted, typeRepl, unmatchableTy, unreflect)
 import DHCore.Dep.Syntax qualified as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import DHCore.Dep.Typing qualified as D
 import DHCore.DepImport.Family qualified as Fam
+import DHCore.DepImport.PrimOps (recognizeExtPrimId, recognizeExtPrimTyCon, recognizePrimOp1, recognizePrimOp2)
+import DHCore.DepImport.RuntimeRep (RecognizedKind (..), UnboxedConInfo (..), UnboxedTyInfo (..), checkConcreteRep, checkConcreteTypeRep, recognizeKindRep, recognizeLevity, recognizeRuntimeRep, recognizeUnboxedDataCon, recognizeUnboxedTy, splitTypeOrConstraintKind)
 import DHCore.DepStep (stepExpr)
 import DHCoreHost.FamilyRegistry qualified as Reg
 import DHCoreHost.FamilyRegistry.GhcCapture (portableName, portableRegistry)
 import DHCoreHost.FamilyRegistry.Header (ResolvedHead (..), defaultHeaderPrimitives, registeredParameters, validateRegisteredRegistry)
 import DHCoreHost.FamilyRegistry.Link (linkRegisteredRegistryWith)
 import DHCoreHost.OHS (DeclKey (..), GlobalKey (..), ModuleName, encodeNamedKind)
-import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
+import DHCoreHost.Prim (addrLit, bigNatLit, charLit, doubleBits, floatBits, int16Lit, int32Lit, int64Lit, int8Lit, intLit, word16Lit, word32Lit, word64Lit, word8Lit, wordLit)
 import DHCoreHost.Traverse (kindRefs, toNat, tyRefs)
 import Data.ByteString qualified as BS
 import Data.Char (chr)
@@ -82,9 +86,9 @@ import GHC.Builtin.CoercionRules (builtInCoAxiomRules, fromNaturalNumName, valid
 import GHC.Builtin.KnownKeys (boxIdKey, multMulTyConKey, unboxIdKey, unpackCStringAppendIdKey, unpackCStringIdKey)
 import GHC.Builtin.PrimOps (PrimOp (DataToTagLargeOp, DataToTagSmallOp, IntAddOp, IntEqOp, IntNeOp, TagToEnumOp))
 import GHC.Builtin.PrimOps.Ids (primOpId)
-import GHC.Builtin.WiredIn.Prim (addrPrimTy, byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTy, intPrimTyCon, tYPETyCon, wordPrimTyCon)
+import GHC.Builtin.WiredIn.Prim (addrPrimTy, cONSTRAINTTyCon, intPrimTy, intPrimTyCon, realWorldTyCon, statePrimTyCon, tYPETyCon, wordPrimTyCon)
 import GHC.Builtin.WiredIn.Size qualified as Size
-import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, charTy, doubleRepDataConTy, eqDataCon, eqTyCon, falseDataCon, floatRepDataConTy, intDataCon, intRepDataConTy, intTy, liftedDataConTy, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, stringTy, trueDataCon, tupleDataCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unitTy, unliftedRepTy, unmatchableDataCon, unmatchableDataConTy, wordDataCon, wordRepDataConTy, wordTy)
+import GHC.Builtin.WiredIn.Types (boolTy, boxedRepDataConTyCon, charPrimLitTyCon, charTy, eqDataCon, eqTyCon, falseDataCon, intDataCon, intTy, levityTy, levityTyCon, liftedDataConTy, liftedDataConTyCon, liftedRepTy, liftedTypeKind, manyDataCon, manyDataConTy, matchabilityTy, matchabilityTyCon, matchableDataCon, multiplicityTyCon, oneDataCon, promotedConsDataCon, promotedNilDataCon, runtimeRepTy, runtimeRepTyCon, stringTy, sumRepDataConTyCon, trueDataCon, tupleDataCon, tupleRepDataConTyCon, tupleTyCon, unboxedUnitDataCon, unboxedUnitTy, unboxedUnitTyCon, unitTy, unliftedDataConTyCon, unmatchableDataCon, unmatchableDataConTy, vecRepDataConTyCon, wordDataCon, wordTy)
 import GHC.Core qualified as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarRole, coVarTypes, coercionKind, coercionLKind, coercionRKind, coercionRole, existsCoRule, liftCoSubstWith, matchableAppProjectionRule, mkReflCo, mkSymCo, mkTyConAppCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
@@ -106,7 +110,7 @@ import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import GHC.Core.TyCo.Rep qualified as R
 import GHC.Core.TyCo.Subst qualified as TySubst
-import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, isUnboxedSumTyCon, isUnboxedTupleTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkAppTy, mkCastTy, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, applyTypeToArgs, exprType, mkCastMCo)
 import GHC.Data.FastString (FastString, fsLit)
@@ -969,16 +973,31 @@ shiftVarBy k c x =
     let xi = natToInt x
      in if xi < c then nat xi else nat (xi + k)
 
+-- | Shift a kind classifier by @k@ binders at cutoff @c@.
+shiftByKTyClass :: Int -> Int -> KTyClass -> KTyClass
+shiftByKTyClass _ _ KClassSort = KClassSort
+shiftByKTyClass k c (KClassVal h) = KClassVal (shiftByTy k c h)
+
 -- | Shift a kind by @k@ binders at cutoff @c@.
 shiftByKind :: Int -> Int -> Kind -> Kind
-shiftByKind _ _ KType = KType
-shiftByKind _ _ (KUnboxed rep) = KUnboxed rep
-shiftByKind k c (KTy a) = KTy (shiftByTy k c a)
+shiftByKind k c (KTy cls a) = KTy (shiftByKTyClass k c cls) (shiftByTy k c a)
 shiftByKind k c (KFun m k1 k2) = KFun (shiftByTy k c m) (shiftByKind k c k1) (shiftByKind k (c + 1) k2)
 shiftByKind k c (KCoFun t1 t2 k2) = KCoFun (shiftByTy k c t1) (shiftByTy k c t2) (shiftByKind k (c + 1) k2)
 
 -- | Shift a type by @k@ binders at cutoff @c@.
 shiftByTy :: Int -> Int -> Ty -> Ty
+shiftByTy _ _ TSort = TSort
+shiftByTy k c (TTypeHead s r) = TTypeHead s (shiftByTy k c r)
+shiftByTy _ _ TLevity = TLevity
+shiftByTy _ _ (TLevVal lv) = TLevVal lv
+shiftByTy _ _ TRuntimeRep = TRuntimeRep
+shiftByTy k c (TRepBoxed lv) = TRepBoxed (shiftByTy k c lv)
+shiftByTy _ _ (TRepScalar sr) = TRepScalar sr
+shiftByTy k c (TRepTuple rs) = TRepTuple (map (shiftByTy k c) rs)
+shiftByTy k c (TRepSum rs) = TRepSum (map (shiftByTy k c) rs)
+shiftByTy k c (TStatePrim s) = TStatePrim (shiftByTy k c s)
+shiftByTy k c (TUnboxedTuple rs ts) = TUnboxedTuple (map (shiftByTy k c) rs) (map (shiftByTy k c) ts)
+shiftByTy k c (TUnboxedSum rs ts) = TUnboxedSum (map (shiftByTy k c) rs) (map (shiftByTy k c) ts)
 shiftByTy _ _ TMatchability = TMatchability
 shiftByTy _ _ TMultiplicity = TMultiplicity
 shiftByTy _ _ TMultOne = TMultOne
@@ -997,7 +1016,7 @@ shiftByTy k c (TSizeSub a b) = TSizeSub (shiftByTy k c a) (shiftByTy k c b)
 shiftByTy k c (TDelayed s mf i fn) = TDelayed s (shiftByTy k c mf) (shiftByTy k c i) (shiftByTy k c fn)
 shiftByTy k c (TSizeArr p b) = TSizeArr (shiftByTy k c p) (shiftByTy k c b)
 shiftByTy k c (TVar x) = TVar (shiftVarBy k c x)
-shiftByTy k c (TArr tm mf mp a b) = TArr tm (shiftByTy k c mf) (shiftByTy k c mp) (shiftByTy k c a) (shiftByTy k c b)
+shiftByTy k c (TArr tm mf mp h1 h2 a b) = TArr tm (shiftByTy k c mf) (shiftByTy k c mp) (shiftByTy k c h1) (shiftByTy k c h2) (shiftByTy k c a) (shiftByTy k c b)
 shiftByTy k c (TAll tm mf ka b) = TAll tm (shiftByTy k c mf) (shiftByKind k c ka) (shiftByTy k (c + 1) b)
 shiftByTy k c (TExists flag ka b) = TExists flag (shiftByKind k c ka) (shiftByTy k (c + 1) b)
 shiftByTy k c (TPi tm vis mp a b) = TPi tm vis (shiftByTy k c mp) (shiftByTy k c a) (shiftByTy k (c + 1) b)
@@ -1092,6 +1111,22 @@ shiftByCo k c (CoTLam tm kco cb) = CoTLam tm (shiftByKCo k c kco) (shiftByCo k (
 shiftByCo k c (CoCoLam e1 e2 cb) = CoCoLam (shiftByCo k c e1) (shiftByCo k c e2) (shiftByCo k (c + 1) cb)
 shiftByCo k c (CoFix ca cb) = CoFix (shiftByCo k c ca) (shiftByCo k (c + 1) cb)
 shiftByCo k c (CoLet mp ca ce cb) = CoLet (shiftByTy k c mp) (shiftByCo k c ca) (shiftByCo k c ce) (shiftByCo k (c + 1) cb)
+shiftByCo k c (CoTypeHead s co) = CoTypeHead s (shiftByCo k c co)
+shiftByCo k c (CoTypeHeadRep co) = CoTypeHeadRep (shiftByCo k c co)
+shiftByCo k c (CoRepBoxed co) = CoRepBoxed (shiftByCo k c co)
+shiftByCo k c (CoRepBoxedLev co) = CoRepBoxedLev (shiftByCo k c co)
+shiftByCo k c (CoRepTuple cs) = CoRepTuple (map (shiftByCo k c) cs)
+shiftByCo k c (CoRepTupleNth n co) = CoRepTupleNth n (shiftByCo k c co)
+shiftByCo k c (CoRepSum cs) = CoRepSum (map (shiftByCo k c) cs)
+shiftByCo k c (CoRepSumNth n co) = CoRepSumNth n (shiftByCo k c co)
+shiftByCo k c (CoStatePrim co) = CoStatePrim (shiftByCo k c co)
+shiftByCo k c (CoStatePrimDom co) = CoStatePrimDom (shiftByCo k c co)
+shiftByCo k c (CoUTuple crs cts) = CoUTuple (map (shiftByCo k c) crs) (map (shiftByCo k c) cts)
+shiftByCo k c (CoUTupleRepNth n co) = CoUTupleRepNth n (shiftByCo k c co)
+shiftByCo k c (CoUTupleElemNth n co) = CoUTupleElemNth n (shiftByCo k c co)
+shiftByCo k c (CoUSum crs cts) = CoUSum (map (shiftByCo k c) crs) (map (shiftByCo k c) cts)
+shiftByCo k c (CoUSumRepNth n co) = CoUSumRepNth n (shiftByCo k c co)
+shiftByCo k c (CoUSumElemNth n co) = CoUSumElemNth n (shiftByCo k c co)
 shiftByCo k c (CoAbsurd dr c1 c2) = CoAbsurd (shiftByCo k c dr) (shiftByCo k c c1) (shiftByCo k c c2)
 
 -- | Shift a representational coercion by @k@ binders at cutoff @c@.
@@ -1128,6 +1163,10 @@ shiftByRCo k c (RCoRCoInst r co) = RCoRCoInst (shiftByRCo k c r) (shiftByRCo k c
 shiftByRCo k c (RCoField j n xs kos es r) = RCoField j n (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es) (shiftByRCo k c r)
 shiftByRCo k c (RCoSizeArr co r) = RCoSizeArr (shiftByCo k c co) (shiftByRCo k c r)
 shiftByRCo k c (RCoSizeArrCod r) = RCoSizeArrCod (shiftByRCo k c r)
+shiftByRCo k c (RCoUTuple rs rcs) = RCoUTuple (map (shiftByTy k c) rs) (map (shiftByRCo k c) rcs)
+shiftByRCo k c (RCoUTupleElem n r) = RCoUTupleElem n (shiftByRCo k c r)
+shiftByRCo k c (RCoUSum rs rcs) = RCoUSum (map (shiftByTy k c) rs) (map (shiftByRCo k c) rcs)
+shiftByRCo k c (RCoUSumElem n r) = RCoUSumElem n (shiftByRCo k c r)
 shiftByRCo k c (RCoSoloField r) = RCoSoloField (shiftByRCo k c r)
 
 -- | Shift a representational argument by @k@ binders at cutoff @c@.
@@ -1249,6 +1288,12 @@ shiftByE k c (ECloseCo tgt body) = ECloseCo (shiftByCloseCoTarget k c tgt) (shif
 shiftByE k c (ECon d i ts ord xs kos es) = ECon d i (map (shiftByTy k c) ts) ord (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es)
 shiftByE k c (ECaseMatch e r m u) = ECaseMatch (shiftByE k c e) (shiftByTy k c r) (shiftByE k c m) (shiftByE k c u)
 shiftByE k c (EIntAdd w a b) = EIntAdd w (shiftByE k c a) (shiftByE k c b)
+shiftByE k c (EPrimOp1 w op a) = EPrimOp1 w op (shiftByE k c a)
+shiftByE k c (EPrimOp2 w op a b) = EPrimOp2 w op (shiftByE k c a) (shiftByE k c b)
+shiftByE k c (EUTuple rs ts es) = EUTuple (map (shiftByTy k c) rs) (map (shiftByTy k c) ts) (map (shiftByE k c) es)
+shiftByE k c (ECaseUTuple e r arm) = ECaseUTuple (shiftByE k c e) (shiftByTy k c r) (shiftByE k c arm)
+shiftByE k c (EUSum rs ts i e) = EUSum (map (shiftByTy k c) rs) (map (shiftByTy k c) ts) i (shiftByE k c e)
+shiftByE k c (ECaseUSum e r arms) = ECaseUSum (shiftByE k c e) (shiftByTy k c r) (map (shiftByE k c) arms)
 shiftByE k c (ESolo e) = ESolo (shiftByE k c e)
 shiftByE k c (ECaseSolo p arm) = ECaseSolo (shiftByE k c p) (shiftByE k c arm)
 shiftByE k c (ECaseLit e r keys alts def) = ECaseLit (shiftByE k c e) (shiftByTy k c r) keys (map (shiftByE k (c + 1)) alts) (shiftByE k (c + 1) def)
@@ -2015,7 +2060,7 @@ buildExtProofGroup key ids pairs captures = do
     curMod <- M (\s -> Right (stModuleName s, s))
     let extMod = nameModOf curMod key
         tag = "ext-proof:" ++ extMod ++ ":" ++ intercalate "+" (sort (map getOccString ids))
-    d <- allocSynthDecl tag (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (mkFieldSlots sgParamTys)])
+    d <- allocSynthDecl tag (MkDecl [kVal (sdTy td) | td <- typeDeps] [MkCon (mkFieldSlots sgParamTys)])
     let env = reverse [BUpSlot m name ty | (_, (m, name, ty)) <- captures]
     wrapped <- withSharedGroupWrapper env d typeDeps sgParamTys ids pairs
     let closed = foldr (\(_, (_, _, ty)) body -> ELam ModeP TMultMany ty body) wrapped captures
@@ -2686,7 +2731,7 @@ ensureProxyDecl = do
     case stProxyDecl st of
         Just d -> pure d
         Nothing -> do
-            d <- reuseOrAllocDecl DKProxy (MkDecl [KType, KTy (TVar Zero)] [])
+            d <- reuseOrAllocDecl DKProxy (MkDecl [kType, kVal (TVar Zero)] [])
             M (\s -> Right (d, s{stProxyDecl = Just d}))
 
 -- | Peel leading type and lifted term lambdas from a shared unfolding alongside its kernel type.
@@ -2697,7 +2742,7 @@ peelApplied = go []
     isPrim _ = False
     go acc (TAll tmTy _ kTy bTy) (ETLam tmE kE body)
         | tmTy == tmE && kTy == kE = go (AppTyArg kTy : acc) bTy body
-    go acc (TArr tmTy _ mpTy aTy bTy) (ELam tmE mpE aE body)
+    go acc (TArr tmTy _ mpTy _ _ aTy bTy) (ELam tmE mpE aE body)
         | tmTy == tmE && mpTy == mpE && aTy == aE && not (isPrim aTy) = go (AppTmArg aTy : acc) (shiftTy Zero bTy) body
     go acc (TPi tmTy _ mpTy aTy bTy) (ELamR tmE _ mpE aE body)
         | tmTy == tmE && mpTy == mpE && aTy == aE && not (isPrim aTy) = go (AppTmArg aTy : acc) bTy body
@@ -2747,7 +2792,7 @@ pushAppliedEqs env2a env2b = do
                                          in if length cSteps < m
                                                 then pure st
                                                 else
-                                                    let argKinds = [case a of AppTyArg k -> k; AppTmArg t -> KTy t | a <- argSpecs]
+                                                    let argKinds = [case a of AppTyArg k -> k; AppTmArg t -> kVal t | a <- argSpecs]
                                                         cBody =
                                                             chainTrans
                                                                 ( [ CoSym (CoStep (EApp wrap fAtBody) lhsCall)
@@ -3127,12 +3172,12 @@ replaceGroupMembersCo sig env ty0
                 case find (\(valIdx, _, _, _) -> valIdx + depth == natToInt x) eqMembers of
                     Just (_, coAt, _, projAt) -> Just (coAt depth, reflect (projAt depth))
                     Nothing -> Just (CoRefl t, t)
-            TArr tm m mp a b -> do
-                guard (allFreshTy depth m)
+            TArr tm m mp h1 h2 a b -> do
+                guard (allFreshTy depth m && allFreshTy depth h1 && allFreshTy depth h2)
                 (cmp, mp') <- go depth mp
                 (ca, a') <- go depth a
                 (cb, b') <- go depth b
-                pure (CoArr tm m cmp ca cb, TArr tm m mp' a' b')
+                pure (CoArr tm m cmp ca cb, TArr tm m mp' h1 h2 a' b')
             TAll tm m k b -> do
                 guard (allFreshTy depth m && allFreshK depth k)
                 (cb, b') <- go (depth + 1) b
@@ -3550,10 +3595,10 @@ checkedCodomainApplication
                 _ -> Nothing
             -- The type and retained argument binders put h at 0 and r at 1.
             -- The coercion-arrow payload adds one more binder.
-            let functionType = TArr tm (shiftTy Zero flag) (shiftTy Zero mult) (shiftTy Zero domain) (TVar Zero)
+            let functionType = tArrLifted tm (shiftTy Zero flag) (shiftTy Zero mult) (shiftTy Zero domain) (TVar Zero)
                 applied = TTm (EApp (EVar Zero) (shiftEN 2 x))
-                marker = TCoArr (KTy (TVar (Succ Zero))) (KTy (TVar (Succ Zero))) applied applied (TVar (Succ (Succ Zero)))
-                witness = TAll ModeP unmatchableTy KType (TPi ModeP Specified TMultMany functionType marker)
+                marker = TCoArr (kVal (TVar (Succ Zero))) (kVal (TVar (Succ Zero))) applied applied (TVar (Succ (Succ Zero)))
+                witness = TAll ModeP unmatchableTy kType (TPi ModeP Specified TMultMany functionType marker)
                 result = CoInst (CoRefl witness) resultCo
                 fArg = CoGRefl (reflect f) arrowCo
                 appCo = CoCoArrL (RCoSub (CoInstR result fArg))
@@ -3793,7 +3838,7 @@ inlineExternalGroup root pairs = do
         Nothing -> mapM (trExpr [BGroup d members] . snd) pairs
         Just owner -> zipWithM (sharedMethod owner [BGroup d members]) tys pairs
     let record = TCon (nat d)
-        methods = map (TArr ModeP unmatchableTy TMultMany record) tys
+        methods = map (tArrLifted ModeP unmatchableTy TMultMany record) tys
         tags = map (const TagTm) tys
     m <- allocSynthDecl ("ext-methods:" ++ extMod ++ ":" ++ occKey) (MkDecl [] [MkCon (map (SField TMultMany) methods)])
     let methodTable = ECon (nat m) 0 [] tags [] [] (map (ELam ModeP TMultMany record) rhss)
@@ -3885,6 +3930,7 @@ isTypeRetGhcKind :: R.Type -> Bool
 isTypeRetGhcKind k
     | Just k' <- coreView k = isTypeRetGhcKind k'
     | isLiftedTypeKind k = True
+    | Right _ <- splitTypeOrConstraintKind k = True
     | R.FunTy R.FTF_T_T _ _ _ k2 <- k = isTypeRetGhcKind k2
     | R.FunTy R.FTF_C_T _ _ cty k2 <- k
     , Just (l, r) <- eqSides cty
@@ -4337,7 +4383,7 @@ applyCallArgsKernelTy env fTy acc (arg : rest) = case fTy of
     TPi _ _ _ _ body -> do
         e' <- tyExpr env arg
         applyCallArgsKernelTy env body (EApp acc e') rest
-    TArr _ _ _ _ body -> do
+    TArr _ _ _ _ _ _ body -> do
         e' <- tyExpr env arg
         applyCallArgsKernelTy env body (EApp acc e') rest
     _ -> failM "unexpected kernel type in upstream slot call"
@@ -4409,9 +4455,8 @@ inferSigRoles sig = go (map initDecl sig)
     bumpTy _ _ _ D.RPhant rs = rs
     bumpTy rt d t req rs = snd (bumpApp rt d t req rs)
 
-    bumpKind _ _ (KUnboxed _) rs = rs
-    bumpKind _ _ KType rs = rs
-    bumpKind rt d (KTy a) rs = bumpTy rt d a D.RNom rs
+    bumpKind rt d (KTy KClassSort a) rs = bumpTy rt d a D.RNom rs
+    bumpKind rt d (KTy (KClassVal h) a) rs = bumpTy rt d a D.RNom (bumpTy rt d h D.RNom rs)
     bumpKind rt d (KFun m k1 k2) rs = bumpTy rt d m D.RNom (bumpKind rt (d + 1) k2 (bumpKind rt d k1 rs))
     bumpKind rt d (KCoFun t1 t2 k2) rs = bumpTy rt d t1 D.RNom (bumpTy rt d t2 D.RNom (bumpKind rt (d + 1) k2 rs))
 
@@ -4419,7 +4464,19 @@ inferSigRoles sig = go (map initDecl sig)
 
     bumpApp rt d t req rs = case t of
         TVar x -> (Nothing, bumpVar d (natToInt x) req rs)
-        TArr _ m mp a b -> (Nothing, bumpTy rt d mp D.RNom (bumpTy rt d m D.RNom (bumpTy rt d b req (bumpTy rt d a req rs))))
+        TSort -> (Nothing, rs)
+        TTypeHead _ r -> (Nothing, bumpTy rt d r D.RNom rs)
+        TLevity -> (Nothing, rs)
+        TLevVal _ -> (Nothing, rs)
+        TRuntimeRep -> (Nothing, rs)
+        TRepBoxed lv -> (Nothing, bumpTy rt d lv D.RNom rs)
+        TRepScalar _ -> (Nothing, rs)
+        TRepTuple us -> (Nothing, bumpTys rt d us D.RNom rs)
+        TRepSum us -> (Nothing, bumpTys rt d us D.RNom rs)
+        TStatePrim s -> (Nothing, bumpTy rt d s D.RNom rs)
+        TUnboxedTuple us vs -> (Nothing, bumpTys rt d vs req (bumpTys rt d us D.RNom rs))
+        TUnboxedSum us vs -> (Nothing, bumpTys rt d vs req (bumpTys rt d us D.RNom rs))
+        TArr _ m mp h1 h2 a b -> (Nothing, bumpTy rt d h2 D.RNom (bumpTy rt d h1 D.RNom (bumpTy rt d mp D.RNom (bumpTy rt d m D.RNom (bumpTy rt d b req (bumpTy rt d a req rs))))))
         TAll _ m k b -> (Nothing, bumpTy rt d m D.RNom (bumpTy rt (d + 1) b req (bumpKind rt d k rs)))
         TExists _ k b -> (Nothing, bumpTy rt (d + 1) b req (bumpKind rt d k rs))
         TPi _ _ mp a b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom rs)))
@@ -4526,6 +4583,10 @@ inferSigRoles sig = go (map initDecl sig)
         RCoField _ _ xs kos es r -> bumpRCo rt d r (bumpExprs rt d es (bumpRArgs rt d kos (bumpTys rt d xs D.RNom rs)))
         RCoSizeArr _ r -> bumpRCo rt d r rs
         RCoSizeArrCod r -> bumpRCo rt d r rs
+        RCoUTuple us rcs -> foldl (\acc r -> bumpRCo rt d r acc) (bumpTys rt d us D.RNom rs) rcs
+        RCoUTupleElem _ r -> bumpRCo rt d r rs
+        RCoUSum us rcs -> foldl (\acc r -> bumpRCo rt d r acc) (bumpTys rt d us D.RNom rs) rcs
+        RCoUSumElem _ r -> bumpRCo rt d r rs
 
     bumpExpr rt d expr rs = case expr of
         EMatch _ -> rs
@@ -4569,6 +4630,12 @@ inferSigRoles sig = go (map initDecl sig)
         ECon _ _ ts _ xs _ es -> bumpExprs rt d es (bumpTys rt d xs D.RNom (bumpTys rt d ts D.RNom rs))
         ECaseMatch e r m u -> bumpExpr rt d u (bumpExpr rt d m (bumpTy rt d r D.RNom (bumpExpr rt d e rs)))
         EIntAdd _ a b -> bumpExpr rt d b (bumpExpr rt d a rs)
+        EPrimOp1 _ _ a -> bumpExpr rt d a rs
+        EPrimOp2 _ _ a b -> bumpExpr rt d b (bumpExpr rt d a rs)
+        EUTuple us vs es -> bumpExprs rt d es (bumpTys rt d vs D.RNom (bumpTys rt d us D.RNom rs))
+        ECaseUTuple e r arm -> bumpExpr rt d arm (bumpTy rt d r D.RNom (bumpExpr rt d e rs))
+        EUSum us vs _ e -> bumpExpr rt d e (bumpTys rt d vs D.RNom (bumpTys rt d us D.RNom rs))
+        ECaseUSum e r arms -> bumpExprs rt d arms (bumpTy rt d r D.RNom (bumpExpr rt d e rs))
         ESolo e -> bumpExpr rt d e rs
         ECaseSolo p arm -> bumpExpr rt d arm (bumpExpr rt d p rs)
         ECaseLit e r _ alts def -> bumpExpr rt (d + 1) def (bumpExprs rt (d + 1) alts (bumpTy rt d r D.RNom (bumpExpr rt d e rs)))
@@ -5065,7 +5132,7 @@ trDeclSlotKinds slots = do
                                                 ]
                                     remapTy (length baseEnv) j slotMap tyInBase
                     pure ((m, occ), t)
-            pure (KTy ty : ksRev, declSlotBnd slot : envAcc, Map.insert k j keyPos, j + 1)
+            pure (kVal ty : ksRev, declSlotBnd slot : envAcc, Map.insert k j keyPos, j + 1)
     (ksRev, slotEnv, _, _) <- foldM step ([], [], Map.empty, 0) slots
     pure (reverse ksRev, slotEnv)
 
@@ -5149,7 +5216,7 @@ tyConInfoMasked tc mask = do
                 when conflict $
                     failM ("duplicate head conflicts with registered family: " ++ modNm ++ "." ++ occ)
             _ -> pure ()
-        slots <- if isBoxedEqTyCon tc' then pure [] else computeDeclSlots tc' mask'
+        slots <- if isBoxedEqTyCon tc' || tc' == realWorldTyCon then pure [] else computeDeclSlots tc' mask'
         i <- M $ \s ->
             let i = stNext s
              in Right
@@ -5564,10 +5631,10 @@ trScopedSum env family args = withSeen (tyConName family) $ do
         Nothing -> failM "retained sum payload changed its algebraic head"
     trTy env actual
 
--- | Check that a datatype, newtype, type-class dictionary, or boxed equality is in the subset.
+-- | Check that a datatype, newtype, type-class dictionary, RealWorld, or boxed equality is in the subset.
 supportedTyCon :: TyCon -> M ()
 supportedTyCon tc =
-    unless (isAlgTyCon tc) $ failM ("not an algebraic datatype: " ++ pp tc)
+    unless (isAlgTyCon tc || tc == realWorldTyCon) $ failM ("not an algebraic datatype: " ++ pp tc)
 
 -- | Check that a type constructor is an algebraic datatype or boxed equality (not a newtype).
 supportedAlgTyCon :: TyCon -> M ()
@@ -5575,20 +5642,80 @@ supportedAlgTyCon tc = do
     supportedTyCon tc
     when (isNewTyCon tc) $ failM ("newtype where an algebraic datatype is required: " ++ pp tc)
 
--- | Translate a kind in scope @env@: 'Type', a @Type@-returning kind arrow ('KFun'), or any type @a@ of kind 'Type' ('KTy').
+-- | Translate a recognized GHC 'LevityTerm' into a kernel 'Ty' of kind @KVal TLevity@.
+trLevityTerm :: [Bnd] -> LevityTerm Var -> M Ty
+trLevityTerm _ (LTCon lv) = pure (TLevVal lv)
+trLevityTerm env (LTVar v) = case indexOf v env of
+    Just i -> pure (TVar (nat i))
+    Nothing -> failM ("free Levity variable in a type: " ++ pp v)
+
+-- | Translate a recognized GHC 'RuntimeRepTerm' into a kernel 'Ty' of kind @KVal TRuntimeRep@.
+trRepTerm :: [Bnd] -> RuntimeRepTerm Var -> M Ty
+trRepTerm env (RTBoxed lv) = TRepBoxed <$> trLevityTerm env lv
+trRepTerm _ (RTScalar sr) = pure (TRepScalar sr)
+trRepTerm env (RTTuple rs) = TRepTuple <$> mapM (trRepTerm env) rs
+trRepTerm env (RTSum rs) = TRepSum <$> mapM (trRepTerm env) rs
+trRepTerm env (RTVar v) = case indexOf v env of
+    Just i -> pure (TVar (nat i))
+    Nothing -> failM ("free RuntimeRep variable in a type: " ++ pp v)
+
+-- | Compute the kernel @TTypeHead@ classifier of a translated endpoint type.
+kernelTypeHead :: [Bnd] -> R.Type -> Ty -> M Ty
+kernelTypeHead env ghcTy kernelTy = case kernelTy of
+    TPrim p -> pure (TTypeHead SortType (primRepTy p))
+    TSolo _ -> pure (TTypeHead SortType (TRepTuple [TRepBoxed (TLevVal LevLifted)]))
+    TStatePrim _ -> pure (TTypeHead SortType (TRepTuple []))
+    TUnboxedTuple rs _ -> pure (TTypeHead SortType (TRepTuple rs))
+    TUnboxedSum rs _ -> pure (TTypeHead SortType (TRepSum rs))
+    TSizeLt{} -> pure (TTypeHead SortConstraint (TRepTuple []))
+    TSizeLe{} -> pure (TTypeHead SortConstraint (TRepTuple []))
+    TSizeSub{} -> pure (TTypeHead SortConstraint (TRepTuple []))
+    TArr{} -> pure typeHeadLifted
+    TAll{} -> pure typeHeadLifted
+    TExists{} -> pure typeHeadLifted
+    TPi{} -> pure typeHeadLifted
+    TCoArr{} -> pure typeHeadLifted
+    TCoArrR{} -> pure typeHeadLifted
+    TSizeArr{} -> pure typeHeadLifted
+    TDelayed{} -> pure typeHeadLifted
+    TCon{} -> pure typeHeadLifted
+    TFam{} -> pure typeHeadLifted
+    TLevity -> pure typeHeadLifted
+    TRuntimeRep -> pure typeHeadLifted
+    TMatchability -> pure typeHeadLifted
+    TMultiplicity -> pure typeHeadLifted
+    TSize -> pure typeHeadLifted
+    TExtSize -> pure typeHeadLifted
+    TApp{} | IsConSpine _ _ <- tConSpine kernelTy -> pure typeHeadLifted
+    _ -> do
+        k <- trKind env (typeKind ghcTy)
+        case k of
+            KTy KClassSort h -> pure h
+            _ -> failM ("type does not have a TYPE or CONSTRAINT kind: " ++ pp ghcTy)
+
+-- | Translate a non-retained lambda domain type, enforcing GHC's @ConcreteRep@ invariant.
+trConcreteBinderTy :: [Bnd] -> R.Type -> M Ty
+trConcreteBinderTy env t = case checkConcreteRep t of
+    Left err -> failM err
+    Right _ -> trTy env t
+
+-- | Translate a kind in scope @env@: @TYPE r@, @CONSTRAINT r@, a @Type@-returning kind arrow ('KFun'), or any value type ('KTy').
 trKind :: [Bnd] -> R.Type -> M Kind
 trKind env k = inTypeContext (trKind' env k)
 
 trKind' :: [Bnd] -> R.Type -> M Kind
 trKind' env k
     | Just k' <- coreView k = trKind' env k'
-    | isLiftedTypeKind k = pure KType
-    | k `eqType` liftedSoloKind = pure (KUnboxed LiftedSoloRep)
-    | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r unliftedRepTy = pure (KUnboxed BoxedUnliftedRep)
-    | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r intRepDataConTy = pure (KUnboxed IntRep)
-    | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r wordRepDataConTy = pure (KUnboxed WordRep)
-    | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r floatRepDataConTy = pure (KUnboxed FloatRep)
-    | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r doubleRepDataConTy = pure (KUnboxed DoubleRep)
+    | isLiftedTypeKind k = pure kType
+    | Right rk <- recognizeKindRep k = case rk of
+        RKRep SortType r -> kTypeRep <$> trRepTerm env r
+        RKRep SortConstraint r -> kConstraintRep <$> trRepTerm env r
+        RKRuntimeRep -> pure (kVal TRuntimeRep)
+        RKLevity -> pure (kVal TLevity)
+    | isTYPEorCONSTRAINT k = case splitTypeOrConstraintKind k of
+        Left err -> failM err
+        Right (SortType, r) -> kTypeRep <$> trRepTerm env r
+        Right (SortConstraint, r) -> kConstraintRep <$> trRepTerm env r
     | isTypeRetGhcKind k = case k of
         R.FunTy R.FTF_T_T m _ k1 k2 -> KFun <$> trMatchFlag env m <*> trKind' env k1 <*> trKind' (BAnon : env) k2
         R.FunTy R.FTF_C_T _ _ cty k2
@@ -5605,10 +5732,13 @@ trKind' env k
                 KCoFun <$> trTy env l <*> trTy env r <*> trKind' (BVar v : env) k2
         R.DepFunTy Var.DepFunVisible b k2 -> do
             checkRetType Var.DepFunVisible b k2
-            KFun unmatchableTy <$> (KTy <$> trTy env (idType b)) <*> trKind' (BVar b : env) k2
+            KFun unmatchableTy <$> (kVal <$> trTy env (idType b)) <*> trKind' (BVar b : env) k2
         R.DepFunTy{} -> failM ("invisible retained binder in a function kind: " ++ pp k)
         _ -> failM ("unsupported kind: " ++ pp k)
-    | otherwise = KTy <$> trTy env k
+    | otherwise = do
+        t <- trTy env k
+        h <- kernelTypeHead env k t
+        pure (KTy (KClassVal h) t)
 
 -- | Identify the two wired-in data constructors by identity.
 matchLiteral :: DataCon -> Maybe MatchFlag
@@ -5622,6 +5752,10 @@ matchBuiltinTy :: TyCon -> Maybe Ty
 matchBuiltinTy tc
     | tc == matchabilityTyCon = Just TMatchability
     | tc == multiplicityTyCon = Just TMultiplicity
+    | tc == runtimeRepTyCon = Just TRuntimeRep
+    | tc == levityTyCon = Just TLevity
+    | tc == liftedDataConTyCon = Just (TLevVal LevLifted)
+    | tc == unliftedDataConTyCon = Just (TLevVal LevUnlifted)
     | tc == Size.sizeTyCon = Just TSize
     | tc == Size.extSizeTyCon = Just TExtSize
     | tc == Size.size0TyCon = Just TSize0
@@ -5736,7 +5870,15 @@ trTy' env t = case t of
     R.TyVarTy v -> var v
     R.TermVarTy x -> termVar x
     R.FunTy af m mult a r
-        | isKernelArrFlag af a -> TArr (trTermMode (Var.funTyTermMode af)) <$> trMatchFlag env m <*> trMultTy env mult <*> trLiftedTy env a <*> trTy env r
+        | isKernelArrFlag af a -> do
+            let tm = trTermMode (Var.funTyTermMode af)
+            flag <- trMatchFlag env m
+            mp <- trMultTy env mult
+            a' <- trTy env a
+            r' <- trTy env r
+            h1 <- kernelTypeHead env a a'
+            h2 <- kernelTypeHead env r r'
+            pure (TArr tm flag mp h1 h2 a' r')
         | (af == R.FTF_C_T || af == R.FTF_C_C)
         , Size.isSizePredTy a -> do
             flag <- trMatchFlag env m
@@ -5784,6 +5926,25 @@ trTy' env t = case t of
         k <- trKind env (tyVarKind v)
         TAll (trTermMode (Var.forAllTermMode fl)) flag k <$> trTy (BVar v : env) body
     R.TyConApp tc [] | Just p <- primitiveType tc -> pure (TPrim p)
+    R.TyConApp tc _
+        | tc == tYPETyCon || tc == cONSTRAINTTyCon ->
+            case splitTypeOrConstraintKind t of
+                Left err -> failM err
+                Right (s, r) -> TTypeHead s <$> trRepTerm env r
+        | tc == boxedRepDataConTyCon || tc == tupleRepDataConTyCon || tc == sumRepDataConTyCon || tc == vecRepDataConTyCon ->
+            case recognizeRuntimeRep t of
+                Left err -> failM err
+                Right r -> trRepTerm env r
+        | typeKind t `eqType` runtimeRepTy
+        , Right r <- recognizeRuntimeRep t ->
+            trRepTerm env r
+        | tc == statePrimTyCon || isUnboxedTupleTyCon tc || isUnboxedSumTyCon tc ->
+            case recognizeUnboxedTy t of
+                Left err -> failM err
+                Right (Just (UTState s)) -> TStatePrim <$> trLiftedTy env s
+                Right (Just (UTTuple _ rs ts)) -> TUnboxedTuple <$> mapM (trRepTerm env) rs <*> mapM (trTy env) ts
+                Right (Just (UTSum _ rs ts)) -> TUnboxedSum <$> mapM (trRepTerm env) rs <*> mapM (trTy env) ts
+                Right Nothing -> failM ("unsupported unboxed type: " ++ pp t)
     R.TyConApp tc args
         | Fam.scopedSumHead tc, length args == length (tyConTyVars tc) -> trScopedSum env tc args
     R.TyConApp tc args -> do
@@ -6151,8 +6312,8 @@ lambdaHeadAt env tc kind binders lf = go env env kind binders
                         else TySubst.substTy (TySubst.zipTvSubst [w] [R.TyVarTy v]) res0
             dom <- trKind envE (tyVarKind v)
             case dom of
-                KTy _ | not (v `elemVarSet` tyCoVarsOfType res) -> indexBinder tm m envE envT v (tyVarKind v) res vs
-                KUnboxed _ -> failM ("type lambda binder of an unlifted kind: " ++ pp tc)
+                KTy (KClassVal _) _ | not (v `elemVarSet` tyCoVarsOfType res) -> indexBinder tm m envE envT v (tyVarKind v) res vs
+                KTy KClassSort h | h /= typeHeadLifted -> failM ("type lambda binder of an unlifted kind: " ++ pp tc)
                 _ -> do
                     flag <- unmatchable envE m
                     domT <- trKind envT (tyVarKind v)
@@ -6164,12 +6325,12 @@ lambdaHeadAt env tc kind binders lf = go env env kind binders
         flag <- unmatchable envE m
         dom <- trKind envE domTy
         a <- case dom of
-            KTy a -> pure a
+            KTy (KClassVal _) a -> pure a
             _ -> failM ("type lambda binder of a non-index kind: " ++ pp tc)
         aT <- trLiftedTy envT domTy
         mult <- trMultTy envT manyDataConTy
         (e, t) <- go (BVar v : envE) envT res vs
-        pure (ELam tm TMultMany a e, TArr tm flag mult aT t)
+        pure (ELam tm TMultMany a e, tArrLifted tm flag mult aT t)
     unmatchable env' m = do
         flag <- trMatchFlag env' m
         unless (flag == unmatchableTy) $ failM ("matchable type lambda arrow: " ++ pp tc)
@@ -6457,7 +6618,7 @@ tyExpr' env t = case t of
         | isTyVar v = do
             k <- trKind env (tyVarKind v)
             case k of
-                KTy _ -> varRef env v
+                KTy (KClassVal _) _ -> varRef env v
                 _ -> failM ("a non-term type variable in a call: " ++ pp v)
         | otherwise = tyIdRef env v
 
@@ -6757,9 +6918,11 @@ trDeclMaskedWithMap mDeclIdx tc mask declSlots = go tc mask declSlots
                     Nothing -> MkFamilyDecl (slotKs ++ valKs) mode rules
                     Just resTy -> MkIdxFamilyDecl (slotKs ++ valKs) resTy mode rules
             pure (decl', Just branchMap)
+        | tc == realWorldTyCon =
+            pure (MkDecl [] [], Nothing)
         | isBoxedEqTyCon tc = case mask of
             [Nothing, Nothing, Nothing] ->
-                pure (MkDecl [KType, KTy (TVar 0), KTy (TVar 1)] [MkCon [SEq (KTy (TVar 2)) (KTy (TVar 2)) (MkEqn (TVar 1) (TVar 0))]], Nothing)
+                pure (MkDecl [kType, kVal (TVar 0), kVal (TVar 1)] [MkCon [SEq (kVal (TVar 2)) (kVal (TVar 2)) (MkEqn (TVar 1) (TVar 0))]], Nothing)
             [Just kGhc, Nothing, Nothing] -> do
                 k <- trKind [] kGhc
                 let kSlot = shiftKind 0 (shiftKind 0 k)
@@ -7230,11 +7393,36 @@ splitNomEqPredCo env co = do
 
 -- | Project a nominal coercion between index types from a 'KCo' between 'KTy' kinds.
 mkCoKindDom :: KCo -> Co
-mkCoKindDom (KCoRefl (KTy t)) = CoRefl t
+mkCoKindDom (KCoRefl (KTy _ t)) = CoRefl t
 mkCoKindDom (KCoTy c) = c
 mkCoKindDom (KCoSym k) = CoSym (mkCoKindDom k)
 mkCoKindDom (KCoTrans k1 k2) = CoTrans (mkCoKindDom k1) (mkCoKindDom k2)
 mkCoKindDom k = CoKindDom k
+
+-- | Translate a nominal coercion over a promoted list of @RuntimeRep@ arguments.
+trRepListCo :: [Bnd] -> R.Coercion -> M [Co]
+trRepListCo env c = case c of
+    R.Refl ty -> do
+        rs <- either failM (mapM (trRepTerm env)) (recognizeRepListFromTy ty)
+        pure (map CoRefl rs)
+    R.GRefl R.Nominal ty R.MRefl -> do
+        rs <- either failM (mapM (trRepTerm env)) (recognizeRepListFromTy ty)
+        pure (map CoRefl rs)
+    R.TyConAppCo R.Nominal tc [ck]
+        | tc == promotedNilDataCon && isStrictReflNomCo ck -> pure []
+    R.TyConAppCo R.Nominal tc [ck, cHd, cTl]
+        | tc == promotedConsDataCon && isStrictReflNomCo ck ->
+            (:) <$> trCo env cHd <*> trRepListCo env cTl
+    _ -> failM ("unsupported RuntimeRep list coercion: " ++ pp c)
+  where
+    recognizeRepListFromTy ty0 = case coreView ty0 of
+        Just ty' -> recognizeRepListFromTy ty'
+        Nothing -> case ty0 of
+            R.TyConApp tc [k] | tc == promotedNilDataCon && k `eqType` runtimeRepTy -> Right []
+            R.TyConApp tc [k, hd, tl]
+                | tc == promotedConsDataCon && k `eqType` runtimeRepTy ->
+                    (:) <$> recognizeRuntimeRep hd <*> recognizeRepListFromTy tl
+            other -> Left ("unsupported RuntimeRep list: " ++ pp other)
 
 -- | Translate a 'R.MCoercionN' kind coercion given the source GHC kind.
 trMKindCo :: [Bnd] -> R.Type -> R.MCoercionN -> M KCo
@@ -7333,7 +7521,8 @@ trKindCo' env co = do
             kl <- trKind env l
             kr <- trKind env r
             case (kl, kr) of
-                (KTy{}, KTy{}) -> KCoTy <$> trCo env co
+                (KTy KClassSort _, KTy KClassSort _) -> KCoTy <$> trCo env co
+                (KTy (KClassVal _) _, KTy (KClassVal _) _) -> KCoTy <$> trCo env co
                 _ -> failM ("unsupported kind coercion: " ++ pp co)
 
 -- | Translate 'R.KindCo' forms, emitting irreducible 'KCoKind' for nominal heterogeneous coercions.
@@ -7444,9 +7633,14 @@ trCo' env co = case co of
             cpi <- trMultCo env mult
             nArg <- trCo env cArg
             nRes <- trCo env cRes
-            pure $ case (cpi, nArg, nRes) of
-                (CoRefl mp, CoRefl a, CoRefl b) -> CoRefl (TArr tm flag mp a b)
-                _ -> CoArr tm flag cpi nArg nRes
+            case (cpi, nArg, nRes) of
+                (CoRefl mp, CoRefl a, CoRefl b) -> do
+                    let Pair lArg _ = coercionKind cArg
+                        Pair lRes _ = coercionKind cRes
+                    h1 <- kernelTypeHead env lArg a
+                    h2 <- kernelTypeHead env lRes b
+                    pure (CoRefl (TArr tm flag mp h1 h2 a b))
+                _ -> pure (CoArr tm flag cpi nArg nRes)
         | (af1 == R.FTF_C_T || af1 == R.FTF_C_C)
         , (af2 == R.FTF_C_T || af2 == R.FTF_C_C)
         , Size.isSizePredTy (let Pair l _ = coercionKind cArg in l) -> do
@@ -7485,6 +7679,22 @@ trCo' env co = case co of
             2 -> CoDelayedFn <$> trRCo env c
             _ -> failM ("unsupported Delayed projection index: " ++ pp co)
         | Just cNom <- unSubNomCo c -> case splitTyConApp_maybe (coreFullView (let Pair l _ = coercionKind cNom in l)) of
+            Just (tc, _) | (tc == tYPETyCon || tc == cONSTRAINTTyCon) && k == 0 -> CoTypeHeadRep <$> trCo env cNom
+            Just (tc, _) | tc == boxedRepDataConTyCon && k == 0 -> CoRepBoxedLev <$> trCo env cNom
+            Just (tc, _) | tc == statePrimTyCon && k == 0 -> CoStatePrimDom <$> trCo env cNom
+            Just (tc, _)
+                | isUnboxedTupleTyCon tc
+                , isNothing (liftedSoloField (let Pair l _ = coercionKind cNom in l)) ->
+                    let n = tyConArity tc `div` 2
+                     in if k < n
+                            then CoUTupleRepNth (nat k) <$> trCo env cNom
+                            else CoUTupleElemNth (nat (k - n)) <$> trCo env cNom
+            Just (tc, _)
+                | isUnboxedSumTyCon tc ->
+                    let n = tyConArity tc `div` 2
+                     in if k < n
+                            then CoUSumRepNth (nat k) <$> trCo env cNom
+                            else CoUSumElemNth (nat (k - n)) <$> trCo env cNom
             Just (tc, _) | tc == Size.sizeUpTyCon && k == 0 -> CoSizeUpDom <$> trCo env cNom
             Just (tc, _) | tc == Size.finTyCon && k == 0 -> CoSizeFinDom <$> trCo env cNom
             Just (tc, _) | (tc == Size.sizeLtTyCon || tc == Size.sizeLeTyCon) && k == 1 -> CoSizeOrdL <$> trCo env cNom
@@ -7725,6 +7935,33 @@ trCo' env co = case co of
                     CRight -> CoAppR <$> trCo env c
             _ -> failM ("application projection without two rigid heads: " ++ pp co)
     R.TyConAppCo R.Nominal tc [] | Just t0 <- matchBuiltinTy tc -> pure (CoRefl t0)
+    R.TyConAppCo R.Nominal tc [] | Just p <- primitiveType tc -> pure (CoRefl (TPrim p))
+    R.TyConAppCo R.Nominal tc [cRep]
+        | tc == tYPETyCon -> CoTypeHead SortType <$> trCo env cRep
+        | tc == cONSTRAINTTyCon -> CoTypeHead SortConstraint <$> trCo env cRep
+        | tc == boxedRepDataConTyCon -> CoRepBoxed <$> trCo env cRep
+        | tc == tupleRepDataConTyCon -> CoRepTuple <$> trRepListCo env cRep
+        | tc == sumRepDataConTyCon -> CoRepSum <$> trRepListCo env cRep
+        | tc == statePrimTyCon -> CoStatePrim <$> trCo env cRep
+    R.TyConAppCo R.Nominal tc cos
+        | tc == unboxedUnitTyCon && null cos -> pure (CoRefl (TPrim PUnit))
+        | tc == tupleTyCon Unboxed 1
+        , [cRep, cField] <- cos
+        , isStrictReflNomCo cRep
+        , Pair r _ <- coercionKind cRep
+        , r `eqType` liftedRepTy
+        , isStrictReflNomCo cField ->
+            CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
+        | isUnboxedTupleTyCon tc -> do
+            let n = tyConArity tc `div` 2
+            unless (length cos == 2 * n) $ failM ("unsaturated unboxed tuple coercion: " ++ pp co)
+            let (repCos, elemCos) = splitAt n cos
+            CoUTuple <$> mapM (trCo env) repCos <*> mapM (trCo env) elemCos
+        | isUnboxedSumTyCon tc -> do
+            let n = tyConArity tc `div` 2
+            unless (n >= 2 && length cos == 2 * n) $ failM ("unsaturated unboxed sum coercion: " ++ pp co)
+            let (repCos, elemCos) = splitAt n cos
+            CoUSum <$> mapM (trCo env) repCos <*> mapM (trCo env) elemCos
     R.TyConAppCo R.Nominal tc [c1, c2] | tc `hasKey` multMulTyConKey -> CoMultMul <$> trMultCo env c1 <*> trMultCo env c2
     R.TyConAppCo R.Nominal tc [c1] | tc == Size.sizeUpTyCon -> CoSizeUp <$> trCo env c1
     R.TyConAppCo R.Nominal tc [c1, c2] | tc == Size.sizeMaxTyCon -> CoSizeMax <$> trCo env c1 <*> trCo env c2
@@ -7953,8 +8190,8 @@ trPromotedParamCong env dc co paramCo = do
         failM "promoted constructor fields depend on the changing parameter"
     domain <-
         trKind env paramKind >>= \case
-            KTy ty -> pure ty
-            _ -> failM "promoted constructor parameter is not a value"
+            KTy (KClassVal h) ty | h == typeHeadLifted -> pure ty
+            _ -> failM "promoted constructor parameter is not a lifted value"
     left <- tyExpr env leftTy
     right <- tyExpr env rightTy
     l <- trTy env leftParam
@@ -8072,7 +8309,7 @@ trPromotedCallCong env tc dc co cos = do
                                 failM ("non-nominal argument in promoted constructor coercion: " ++ pp co)
                             absKind <-
                                 trKind curEnv bKind >>= \case
-                                    KUnboxed _ -> failM ("unboxed changing argument in promoted constructor coercion: " ++ pp co)
+                                    KTy KClassSort h | h /= typeHeadLifted -> failM ("unboxed changing argument in promoted constructor coercion: " ++ pp co)
                                     k -> pure k
                             let v = uniqAway inScope (Var.setVarType b bKind)
                             pure
@@ -8097,7 +8334,7 @@ trPromotedCallCong env tc dc co cos = do
             proofs <- mapM (trCo env) absCos
             leftTys <- mapM (trTy env) absLs
             rightTys <- mapM (trTy env) absRs
-            case traverse (\case KTy dom -> Just dom; _ -> Nothing) absKinds of
+            case traverse (\case KTy (KClassVal h) dom | h == typeHeadLifted -> Just dom; _ -> Nothing) absKinds of
                 Just doms -> do
                     eBody <- tyExpr lamEnv symApp
                     let wrapper = foldr (ELamR ModeP Specified TMultMany) eBody doms
@@ -8290,7 +8527,7 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
             kd <- tryM (callKind e)
             proxyD <- ensureProxyDecl
             pure $ case kd of
-                Right (KTy res) -> Just (foldr (CoAll ModeP unmatchableTy) (CoCon (nat proxyD) [CoRefl res, c]) binders)
+                Right (KTy (KClassVal h) res) | h == typeHeadLifted -> Just (foldr (CoAll ModeP unmatchableTy) (CoCon (nat proxyD) [CoRefl res, c]) binders)
                 _ -> Nothing
     mShared <- M $ \st ->
         Right
@@ -8370,19 +8607,19 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
             lhsA <- reflect <$> applyCallArgs mEnv (idType f) (projectGroup gAtM tys j) args
             rhsA <- reflect <$> applyCallArgs mEnv (idType f) (EApp (EVar (nat (n - 1 - j))) gAtM) args
             cA0 <- maybe (failM "shared group method selection failed") pure (joinCall sig lhsA rhsA)
-            wA <- wrapCalc mEnv (map KTy mCurriedTys) cA0
+            wA <- wrapCalc mEnv (map kVal mCurriedTys) cA0
             let cA = case wA of
                     Just w -> CoNth (nat 1) (foldl (\acc t -> CoInst acc (CoRefl t)) w (map reflect methods))
-                    Nothing -> foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll ModeP unmatchableTy . KTy) cA0 mCurriedTys) (map reflect methods)
+                    Nothing -> foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll ModeP unmatchableTy . kVal) cA0 mCurriedTys) (map reflect methods)
                 scoped = BGroup d members : env
             leftB <- reflect <$> applyCallArgs scoped (idType f) (EApp (methods !! j) (EVar Zero)) args
             rightB <- trTy scoped r
             case joinCall sig leftB rightB of
                 Just cB0 -> do
-                    wB <- wrapCalc scoped [KTy groupTy] cB0
+                    wB <- wrapCalc scoped [kVal groupTy] cB0
                     let cB = case wB of
                             Just w -> CoNth (nat 1) (CoInst w (CoRefl (reflect closedG)))
-                            Nothing -> CoInst (CoAll ModeP unmatchableTy (KTy groupTy) cB0) (CoRefl (reflect closedG))
+                            Nothing -> CoInst (CoAll ModeP unmatchableTy (kVal groupTy) cB0) (CoRefl (reflect closedG))
                     pure (Just (CoTrans cA cB))
                 Nothing | apart -> pure Nothing
                 Nothing -> failM "no open reduction for shared group method"
@@ -8412,7 +8649,7 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                     (front, entry, inner) <- case body of
                         ELet _ methodTy methodTable@(ECon md mi ts tags xs kos bodies) fields -> do
                             j <- maybe (failM "method missing from its table") pure (elemIndex f (map fst members))
-                            let tys = map (TArr ModeP unmatchableTy TMultMany t . snd) members
+                            let tys = map (tArrLifted ModeP unmatchableTy TMultMany t . snd) members
                                 select tab = projectGroup tab tys j
                                 symbolic = EFix t (ELet TMultMany methodTy (EVar (Succ Zero)) fields)
                                 start = ECase (shiftTy Zero q) symbolic (shiftTy Zero field) (map (shiftE Zero) alts)
@@ -8428,13 +8665,13 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                             inputField <- reflect <$> applyCallArgs argsEnv (idType f) (EApp (select values) selfArg) args
                             targetField <- reflect <$> applyCallArgs argsEnv (idType f) (EApp (params !! j) selfArg) args
                             selected <- maybe (failM "method table projection did not reduce") pure (joinCall sig inputField targetField)
-                            wSmall <- wrapCalc (BAnon : env) [KTy methodTy] small
-                            wSel <- wrapCalc argsEnv (map KTy tys) selected
+                            wSmall <- wrapCalc (BAnon : env) [kVal methodTy] small
+                            wSel <- wrapCalc argsEnv (map kVal tys) selected
                             let nthOf = CoNth (nat 1)
                                 instSmall = case wSmall of
                                     Just w -> nthOf (CoInst w (CoRefl (reflect methodTable)))
-                                    Nothing -> CoInst (CoAll ModeP unmatchableTy (KTy methodTy) small) (CoRefl (reflect methodTable))
-                                abstractFields = fromMaybe (foldr (CoAll ModeP unmatchableTy . KTy) selected tys) wSel
+                                    Nothing -> CoInst (CoAll ModeP unmatchableTy (kVal methodTy) small) (CoRefl (reflect methodTable))
+                                abstractFields = fromMaybe (foldr (CoAll ModeP unmatchableTy . kVal) selected tys) wSel
                                 instantiated = foldl (\acc t -> CoInst acc (CoRefl t)) abstractFields (map reflect bodies)
                                 instanceFields = maybe instantiated (const (nthOf instantiated)) wSel
                             pure (instSmall, Just instanceFields, EApp (bodies !! j) (EVar Zero))
@@ -8445,10 +8682,10 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                     case joinCall sig left right of
                         Just c -> do
                             let calculation = maybe c (\p -> CoTrans p c) entry
-                            wCalc <- wrapCalc scoped [KTy t] calculation
+                            wCalc <- wrapCalc scoped [kVal t] calculation
                             pure . Just . CoTrans front $ case wCalc of
                                 Just w -> CoNth (nat 1) (CoInst w (CoRefl (reflect table)))
-                                Nothing -> CoInst (CoAll ModeP unmatchableTy (KTy t) calculation) (CoRefl (reflect table))
+                                Nothing -> CoInst (CoAll ModeP unmatchableTy (kVal t) calculation) (CoRefl (reflect table))
                         Nothing | apart -> pure Nothing
                         Nothing -> failM "no open reduction for method"
                 _ -> failM "not a fixed-point projection"
@@ -9597,7 +9834,7 @@ trFamilyRule mResTy tc declSlots slotKs mask branch = do
         go (TTm (EMatch flag)) = pure (PMatch flag)
         go TMultOne = pure PMultOne
         go TMultMany = pure PMultMany
-        go (TArr tm mf mp a b) = PArr tm <$> go mf <*> go mp <*> go a <*> go b
+        go (TArr tm mf mp h1 h2 a b) | h1 == typeHeadLifted && h2 == typeHeadLifted = PArr tm <$> go mf <*> go mp <*> go a <*> go b
         go (TFam f args) = PFam f <$> mapM go args
         go (TPro d j ts fs) = PPromoted d j <$> mapM go ts <*> mapM go fs
         go t = case tConSpine t of
@@ -9822,8 +10059,8 @@ bridgeCastTyWith decls = go
         (base2, ss2) = stripFunCastTys t2
     go (TMultMul p1 q1) (TMultMul p2 q2) =
         CoMultMul <$> go p1 p2 <*> go q1 q2
-    go (TArr ModeP m1 mp1 a1 b1) (TArr ModeP m2 mp2 a2 b2)
-        | m1 == m2 = CoArr ModeP m1 <$> go mp1 mp2 <*> go a1 a2 <*> go b1 b2
+    go (TArr ModeP m1 mp1 h1a h1b a1 b1) (TArr ModeP m2 mp2 h2a h2b a2 b2)
+        | m1 == m2 && h1a == h2a && h1b == h2b = CoArr ModeP m1 <$> go mp1 mp2 <*> go a1 a2 <*> go b1 b2
     go (TPi ModeP vl mp1 a1 b1) (TPi ModeP vr mp2 a2 b2)
         | isJust (sameRetVis vl vr) =
             if mp1 == mp2 && a1 == a2
@@ -9954,7 +10191,8 @@ bridgeCastKindWith decls = go
   where
     go k1 k2
         | k1 == k2 = Just (KCoRefl k1)
-    go (KTy a1) (KTy a2) = KCoTy <$> bridgeCastTyWith decls a1 a2
+    go (KTy KClassSort a1) (KTy KClassSort a2) = KCoTy <$> bridgeCastTyWith decls a1 a2
+    go (KTy (KClassVal _) a1) (KTy (KClassVal _) a2) = KCoTy <$> bridgeCastTyWith decls a1 a2
     go (KFun m1 a1 b1) (KFun m2 a2 b2) = do
         cm <- bridgeCastTyWith decls m1 m2
         ka <- go a1 a2
@@ -10336,8 +10574,8 @@ trDirectedCast env e co = case co of
 bridgeSubMultTy :: Ty -> Ty -> Maybe SubMultCo
 bridgeSubMultTy t1 t2
     | t1 == t2 = Just (SMCoRefl t1)
-bridgeSubMultTy (TArr tm1 mf1 mp1 a1 b1) (TArr tm2 mf2 mp2 a2 b2)
-    | tm1 == tm2 && mf1 == mf2 =
+bridgeSubMultTy (TArr tm1 mf1 mp1 h1a h1b a1 b1) (TArr tm2 mf2 mp2 h2a h2b a2 b2)
+    | tm1 == tm2 && mf1 == mf2 && h1a == typeHeadLifted && h1b == typeHeadLifted && h2a == typeHeadLifted && h2b == typeHeadLifted =
         if mp1 == mp2
             then SMCoArr tm1 mf1 mp1 <$> bridgeSubMultTy a2 a1 <*> bridgeSubMultTy b1 b2
             else case mp1 of
@@ -10428,9 +10666,14 @@ trRCo' env co = case co of
             cpi <- trMultCo env mult
             rArg <- trRCo env cArg
             rRes <- trRCo env cRes
-            pure $ case (cpi, rArg, rRes) of
-                (CoRefl mp, RCoRefl a, RCoRefl b) -> RCoRefl (TArr tm flag mp a b)
-                _ -> RCoArr tm flag cpi rArg rRes
+            case (cpi, rArg, rRes) of
+                (CoRefl mp, RCoRefl a, RCoRefl b) -> do
+                    let Pair lArg _ = coercionKind cArg
+                        Pair lRes _ = coercionKind cRes
+                    h1 <- kernelTypeHead env lArg a
+                    h2 <- kernelTypeHead env lRes b
+                    pure (RCoRefl (TArr tm flag mp h1 h2 a b))
+                _ -> pure (RCoArr tm flag cpi rArg rRes)
         | (af1 == R.FTF_C_T || af1 == R.FTF_C_C)
         , (af2 == R.FTF_C_T || af2 == R.FTF_C_C)
         , Size.isSizePredTy (let Pair l _ = coercionKind cArg in l) -> do
@@ -10490,6 +10733,31 @@ trRCo' env co = case co of
                 let raw = RCoPiD tm (trRetVis vl) (trRetVis vr) (CoRefl mp) domain r
                 pure (maybe raw (RCoTrans raw . RCoSub) bridge)
     R.TyConAppCo R.Representational tc [] | Just t0 <- matchBuiltinTy tc -> pure (RCoRefl t0)
+    R.TyConAppCo R.Representational tc [] | Just p <- primitiveType tc -> pure (RCoRefl (TPrim p))
+    R.TyConAppCo R.Representational tc cos
+        | tc == tYPETyCon
+            || tc == cONSTRAINTTyCon
+            || tc == boxedRepDataConTyCon
+            || tc == tupleRepDataConTyCon
+            || tc == sumRepDataConTyCon
+            || tc == statePrimTyCon ->
+            RCoSub <$> trCo env (R.TyConAppCo R.Nominal tc cos)
+        | tc == unboxedUnitTyCon && null cos -> pure (RCoRefl (TPrim PUnit))
+        | isUnboxedTupleTyCon tc
+        , isNothing (liftedSoloField (let Pair l _ = coercionKind co in l)) -> do
+            let n = tyConArity tc `div` 2
+            unless (length cos == 2 * n) $ failM ("unsaturated representational unboxed tuple coercion: " ++ pp co)
+            let (repCos, elemCos) = splitAt n cos
+            unless (all isStrictReflNomCo repCos) $ failM ("non-reflexive representation coercion in representational unboxed tuple: " ++ pp co)
+            rs <- mapM (trTy env . (\(Pair l _) -> l) . coercionKind) repCos
+            RCoUTuple rs <$> mapM (trRCo env) elemCos
+        | isUnboxedSumTyCon tc -> do
+            let n = tyConArity tc `div` 2
+            unless (n >= 2 && length cos == 2 * n) $ failM ("unsaturated representational unboxed sum coercion: " ++ pp co)
+            let (repCos, elemCos) = splitAt n cos
+            unless (all isStrictReflNomCo repCos) $ failM ("non-reflexive representation coercion in representational unboxed sum: " ++ pp co)
+            rs <- mapM (trTy env . (\(Pair l _) -> l) . coercionKind) repCos
+            RCoUSum rs <$> mapM (trRCo env) elemCos
     R.TyConAppCo R.Representational tc [c1, c2] | tc `hasKey` multMulTyConKey -> RCoSub <$> (CoMultMul <$> trMultCo env c1 <*> trMultCo env c2)
     R.TyConAppCo R.Representational tc cos | Size.isSizePrimTyCon tc -> RCoSub <$> trCo env (R.TyConAppCo R.Nominal tc cos)
     R.TyConAppCo R.Representational tc cos | isJust (lambdaFamily tc) -> RCoSub <$> trCo env (R.TyConAppCo R.Nominal tc cos)
@@ -10572,6 +10840,20 @@ trRCo' env co = case co of
         , Just _ <- liftedSoloField l
         , Just _ <- liftedSoloField r ->
             RCoSoloField <$> trRCo env c
+    R.SelCo (R.SelTyCon k R.Representational) c
+        | Pair l _ <- coercionKind c
+        , Just (tc, _) <- splitTyConApp_maybe (coreFullView l)
+        , isUnboxedTupleTyCon tc
+        , isNothing (liftedSoloField l)
+        , let n = tyConArity tc `div` 2
+        , k >= n && k < 2 * n ->
+            RCoUTupleElem (nat (k - n)) <$> trRCo env c
+        | Pair l _ <- coercionKind c
+        , Just (tc, _) <- splitTyConApp_maybe (coreFullView l)
+        , isUnboxedSumTyCon tc
+        , let n = tyConArity tc `div` 2
+        , k >= n && k < 2 * n ->
+            RCoUSumElem (nat (k - n)) <$> trRCo env c
     R.SelCo (R.SelFun R.SelArg) c -> RCoFunDom <$> trRCo env c
     R.SelCo (R.SelFun R.SelRes) c
         | isSizeArrTy (let Pair l _ = coercionKind c in l) -> RCoSizeArrCod <$> trRCo env c
@@ -10606,10 +10888,14 @@ trRInstCo env co c argCo = case coercionKind c of
                             (True, _, _) -> do
                                 rty' <- trTy env rty
                                 pure (RCoTrans (RCoInst r s1') (RCoSub (CoInst (CoRefl rty') arg)))
-                            (False, KTy _, KTy _) -> do
+                            (False, KTy (KClassVal _) _, KTy (KClassVal _) _) -> do
                                 lty' <- trTy env lty
                                 let castS2 = CoGRefl s2' (CoSym (CoKindDom (KCoAllDom r)))
                                 pure (RCoTrans (RCoSub (CoInst (CoRefl lty') (CoTrans arg castS2))) (RCoInstK r s2'))
+                            (False, KTy KClassSort _, KTy KClassSort _) -> do
+                                lty' <- trTy env lty
+                                let castS2 = CoGReflFun s2' (KCoSym (KCoAllDom r))
+                                pure (RCoTrans (RCoSub (CoInst (CoRefl lty') (CoTrans arg castS2))) (RCoInstArr r s2'))
                             (False, KFun{}, KFun{}) -> do
                                 lty' <- trTy env lty
                                 let castS2 = CoGReflFun s2' (KCoSym (KCoAllDom r))
@@ -10729,7 +11015,7 @@ tyDiffTouches ids = go
     touches t = not (IntSet.null (IntSet.intersection (tyRefs t) ids))
     touchesKind k = not (IntSet.null (IntSet.intersection (kindRefs k) ids))
     goKind k1 k2 | k1 == k2 = False
-    goKind (KTy a) (KTy b) = go a b
+    goKind (KTy _ a) (KTy _ b) = go a b
     goKind (KFun m1 a1 b1) (KFun m2 a2 b2) | m1 == m2 = goKind a1 a2 || goKind b1 b2
     goKind (KCoFun a1 b1 c1) (KCoFun a2 b2 c2) = go a1 a2 || go b1 b2 || goKind c1 c2
     goKind k1 k2 = touchesKind k1 || touchesKind k2
@@ -10739,8 +11025,8 @@ tyDiffTouches ids = go
     go (TPro d1 c1 ps1 fs1) (TPro d2 c2 ps2 fs2)
         | d1 == d2 && c1 == c2 && length ps1 == length ps2 && length fs1 == length fs2 =
             or (zipWith go ps1 ps2) || or (zipWith go fs1 fs2)
-    go (TArr m1 mu1 p1 a1 b1) (TArr m2 mu2 p2 a2 b2)
-        | m1 == m2 && mu1 == mu2 && p1 == p2 = go a1 a2 || go b1 b2
+    go (TArr m1 mu1 p1 h1a h1b a1 b1) (TArr m2 mu2 p2 h2a h2b a2 b2)
+        | m1 == m2 && mu1 == mu2 && p1 == p2 = go h1a h2a || go h1b h2b || go a1 a2 || go b1 b2
     go (TPi m1 r1 p1 a1 b1) (TPi m2 r2 p2 a2 b2)
         | m1 == m2 && r1 == r2 && p1 == p2 = go a1 a2 || go b1 b2
     go (TAll m1 mu1 k1 b1) (TAll m2 mu2 k2 b2)
@@ -10805,16 +11091,9 @@ importer].
 isRetained :: Id -> Core.CoreExpr -> Bool
 isRetained b body = b `elemVarSet` tyCoVarsOfType (exprType body)
 
--- | Match the exact wired-in primitive constructor.
+-- | Match the exact wired-in primitive constructor across all 16 pure primitive types.
 primitiveType :: TyCon -> Maybe PrimTy
-primitiveType tc
-    | tc == intPrimTyCon = Just PInt
-    | tc == charPrimTyCon = Just PChar
-    | tc == wordPrimTyCon = Just PWord
-    | tc == floatPrimTyCon = Just PFloat
-    | tc == doublePrimTyCon = Just PDouble
-    | tc == byteArrayPrimTyCon = Just PByteArray
-    | otherwise = Nothing
+primitiveType tc = toPrimTy <$> recognizeExtPrimTyCon tc
 
 -- | Recognize the Core encoding of an unboxed literal used as a type index.
 literalIndex :: R.Type -> Maybe (M PrimLit)
@@ -10826,6 +11105,12 @@ literalIndex (R.LitTy (R.DoublePrimTyLit bits)) = Just (pure (doubleBits bits))
 literalIndex (R.TyConApp tc [arg])
     | tc == charPrimLitTyCon, R.LitTy (R.CharTyLit c) <- coreFullView arg = Just (pure (charLit c))
 literalIndex _ = Nothing
+
+-- | Check an inclusive integer bound before constructing a fixed-width literal.
+trBoundedLit :: String -> Integer -> Integer -> Integer -> (Integer -> PrimLit) -> M PrimLit
+trBoundedLit label lo hi n mk
+    | lo <= n && n <= hi = pure (mk n)
+    | otherwise = failM (label ++ " literal outside range: " ++ show n)
 
 -- | Translate the primitive values shared by literals and case keys.
 trLiteral :: Literal -> M PrimLit
@@ -10840,9 +11125,18 @@ trLiteral (LitNumber LitNumWord n) = do
 trLiteral (LitNumber LitNumBigNat n)
     | n >= 0 = pure (bigNatLit (fromInteger n))
     | otherwise = failM "negative BigNat# literal"
+trLiteral (LitNumber LitNumInt8 n) = trBoundedLit "Int8#" (-128) 127 n int8Lit
+trLiteral (LitNumber LitNumInt16 n) = trBoundedLit "Int16#" (-32768) 32767 n int16Lit
+trLiteral (LitNumber LitNumInt32 n) = trBoundedLit "Int32#" (-2147483648) 2147483647 n int32Lit
+trLiteral (LitNumber LitNumInt64 n) = trBoundedLit "Int64#" (-9223372036854775808) 9223372036854775807 n int64Lit
+trLiteral (LitNumber LitNumWord8 n) = trBoundedLit "Word8#" 0 255 n (word8Lit . fromInteger)
+trLiteral (LitNumber LitNumWord16 n) = trBoundedLit "Word16#" 0 65535 n (word16Lit . fromInteger)
+trLiteral (LitNumber LitNumWord32 n) = trBoundedLit "Word32#" 0 4294967295 n (word32Lit . fromInteger)
+trLiteral (LitNumber LitNumWord64 n) = trBoundedLit "Word64#" 0 18446744073709551615 n (word64Lit . fromInteger)
 trLiteral (LitChar c) = pure (charLit c)
 trLiteral (LitFloating LitFloat f) = pure (floatBits (castFloatToWord32 (litFloatingToHostFloat f)))
 trLiteral (LitFloating LitDouble f) = pure (doubleBits (castDoubleToWord64 (litFloatingToHostDouble f)))
+trLiteral LitNullAddr = pure (addrLit 0)
 trLiteral l = failM ("literal: " ++ pp l)
 
 {- | Translate a strict literal case. Every alternative binds the whole case Id.
@@ -10887,11 +11181,113 @@ trCaseLit env scrut binder result alts p = do
                         PChar -> covers (toInteger (fromEnum (maxBound :: Char)) + 1)
                         PByteArray -> False
                         PUnit -> False
+                        PAddr -> False
+                        PInt8 -> covers 256
+                        PInt16 -> covers 65536
+                        PInt32 -> covers 4294967296
+                        PInt64 -> covers 18446744073709551616
+                        PWord8 -> covers 256
+                        PWord16 -> covers 65536
+                        PWord32 -> covers 4294967296
+                        PWord64 -> covers 18446744073709551616
             case rhss of
                 rhs : _ | covered -> pure rhs
                 _ -> failM "literal case has no default or proof of coverage"
     let branch = trExpr (BVar binder : env)
     ECaseLit e <$> trTy env result <*> pure keys <*> mapM branch rhss <*> branch def
+
+-- | Translate a saturated pure total unary or binary GHC primop application.
+trPrimOpApp :: [Bnd] -> Core.CoreExpr -> PrimOp -> [Core.CoreExpr] -> M Expr
+trPrimOpApp env expr op args = do
+    mWidth <- M (\st -> Right (nativeIntWidth (stLiteralBounds st), st))
+    w <- maybe (failM "primitive operation requires a known native target width") pure mWidth
+    case recognizePrimOp1 op of
+        Right op1 -> case args of
+            [a] | not (Core.isTyCoArg a) -> EPrimOp1 w op1 <$> trExpr env a
+            _ -> failM ("unary primop requires one value operand: " ++ pp expr)
+        Left err1 -> case recognizePrimOp2 op of
+            Right op2 -> case args of
+                [a, b]
+                    | not (Core.isTyCoArg a) && not (Core.isTyCoArg b) ->
+                        EPrimOp2 w op2 <$> trExpr env a <*> trExpr env b
+                _ -> failM ("binary primop requires two value operands: " ++ pp expr)
+            Left err2 -> failM ("unsupported primop (" ++ pp op ++ "): " ++ err1 ++ "; " ++ err2)
+
+-- | Translate a strict unboxed tuple elimination into 'ECaseUTuple'.
+trUTupleCase :: [Bnd] -> Int -> [RuntimeRepTerm Var] -> [R.Type] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
+trUTupleCase env n repTerms valTys scrut binder result alts = do
+    unless (exprType scrut `eqType` idType binder) $
+        failM "unboxed tuple case binder disagrees with scrutinee type"
+    when (binder `elemVarSet` tyCoVarsOfType result) $
+        failM "unboxed tuple case binder escapes result type"
+    mapM_ (either failM (const (pure ())) . checkConcreteTypeRep) valTys
+    rs <- mapM (trRepTerm env) repTerms
+    ts <- mapM (trTy env) valTys
+    scrut' <- trExpr env scrut
+    resTy' <- trTy env result
+    let reconTuple =
+            EUTuple
+                (map (shiftTyN n) rs)
+                (map (shiftTyN n) ts)
+                [EVar (nat (n - 1 - i)) | i <- [0 .. n - 1]]
+        trArm scope rhs
+            | binder `elemVarSet` exprFreeVars rhs =
+                substE Zero (termRepl reconTuple) <$> trExprAt (BVar binder : scope) result rhs
+            | otherwise =
+                trExprAt scope result rhs
+        wrapUTupleLams _ scope [] rhs = trArm scope rhs
+        wrapUTupleLams depth scope ((bnd, t) : rest) rhs =
+            ELam ModeP TMultMany (shiftTyN depth t) <$> wrapUTupleLams (depth + 1) (bnd : scope) rest rhs
+    arm <- case alts of
+        [Core.Alt (Core.DataAlt dc) bs rhs]
+            | Just (UCTupleCon n') <- recognizeUnboxedDataCon dc
+            , n' == n
+            , length bs == n ->
+                wrapUTupleLams 0 env (zip (map BVar bs) ts) rhs
+        [Core.Alt Core.DEFAULT [] rhs] ->
+            wrapUTupleLams 0 env (zip (replicate n BAnon) ts) rhs
+        _ -> failM "unsupported unboxed tuple case shape"
+    pure (ECaseUTuple scrut' resTy' arm)
+
+-- | Translate a strict unboxed sum elimination into 'ECaseUSum'.
+trUSumCase :: [Bnd] -> Int -> [RuntimeRepTerm Var] -> [R.Type] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
+trUSumCase env arity repTerms valTys scrut binder result alts = do
+    unless (exprType scrut `eqType` idType binder) $
+        failM "unboxed sum case binder disagrees with scrutinee type"
+    when (binder `elemVarSet` tyCoVarsOfType result) $
+        failM "unboxed sum case binder escapes result type"
+    mapM_ (either failM (const (pure ())) . checkConcreteTypeRep) valTys
+    rs <- mapM (trRepTerm env) repTerms
+    ts <- mapM (trTy env) valTys
+    scrut' <- trExpr env scrut
+    resTy' <- trTy env result
+    let (mDef, dataAlts) = case alts of
+            Core.Alt Core.DEFAULT [] rhs : rest -> (Just rhs, rest)
+            _ -> (Nothing, alts)
+    tagged <- forM dataAlts $ \case
+        Core.Alt (Core.DataAlt dc) [v] rhs
+            | Just (UCSumCon ar tag) <- recognizeUnboxedDataCon dc
+            , ar == arity
+            , tag >= 0 && tag < arity ->
+                pure (tag, (v, rhs))
+        _ -> failM "unsupported unboxed sum case alternative"
+    let byTag = Map.fromList tagged
+    unless (Map.size byTag == length tagged) $ failM "duplicate unboxed sum case tag"
+    let trSumArm tag scope rhs
+            | binder `elemVarSet` exprFreeVars rhs =
+                let reconSum = EUSum (map (shiftTy Zero) rs) (map (shiftTy Zero) ts) (nat tag) (EVar Zero)
+                 in substE Zero (termRepl reconSum) <$> trExprAt (BVar binder : scope) result rhs
+            | otherwise =
+                trExprAt scope result rhs
+    arms <- forM [0 .. arity - 1] $ \tag -> do
+        let armTy = ts !! tag
+        case Map.lookup tag byTag of
+            Just (v, rhs) -> ELam ModeP TMultMany armTy <$> trSumArm tag (BVar v : env) rhs
+            Nothing -> case mDef of
+                Just defRhs ->
+                    ELam ModeP TMultMany armTy <$> trSumArm tag (BAnon : env) defRhs
+                _ -> failM ("missing unboxed sum alternative for tag " ++ show tag)
+    pure (ECaseUSum scrut' resTy' arms)
 
 {- | GHC can bind a value at another invisible specificity without inserting a cast.
 Reconstruct nominal evidence for the two translated types when GHC considers them equal.
@@ -11196,7 +11592,7 @@ synthCloseCoCon fuel decls d pre post
     | otherwise = case Map.lookup (natToInt d) decls of
         Just (MkCoDecl ks cs)
             | length pre < length ks
-            , ks !! length pre == KTy TExtSize
+            , ks !! length pre == kVal TExtSize
             , length ks == length pre + 1 + length post -> do
                 let x = nat (length post)
                 plans <- mapM (synthConPlan x) cs
@@ -11240,7 +11636,8 @@ synthCloseCoTarget fuel decls ty
         if freshFlagTy Zero mf && freshFlagTy Zero fn
             then Right (CCTDelay (unshiftZeroTy mf) (unshiftZeroTy fn))
             else Left "closeCo#: Delayed family or flag mentions closed ExtSize variable"
-    | TArr tm mf mp a b <- ty =
+    | TArr tm mf mp h1 h2 a b <- ty
+    , h1 == typeHeadLifted && h2 == typeHeadLifted =
         if freshFlagTy Zero mf && freshFlagTy Zero mp && freshFlagTy Zero a
             then CCTArr tm (unshiftZeroTy mf) (unshiftZeroTy mp) (unshiftZeroTy a) <$> synthCloseCoTarget (fuel - 1) decls b
             else Left "closeCo#: function domain or flag mentions closed ExtSize variable"
@@ -11248,7 +11645,7 @@ synthCloseCoTarget fuel decls ty
         case Map.lookup (natToInt d) decls of
             Just (MkCoDecl ks _)
                 | length ks == length args ->
-                    let hits = [p | (p, (pk, arg)) <- zip [0 ..] (zip ks args), pk == KTy TExtSize, arg == TVar Zero]
+                    let hits = [p | (p, (pk, arg)) <- zip [0 ..] (zip ks args), pk == kVal TExtSize, arg == TVar Zero]
                      in case hits of
                             [p] ->
                                 let pre = take p args
@@ -11585,6 +11982,7 @@ trExpr :: [Bnd] -> Core.CoreExpr -> M Expr
 trExpr env expr = case expr of
     Core.Var v
         | isUnitToken expr -> pure (ELit LUnit)
+        | Just extLit <- recognizeExtPrimId v -> pure (ELit (toPrimLit extLit))
         | markedUnitWorker v -> failM "unsaturated marked unit worker"
         | Size.isCloseCoId v -> failM "unsaturated closeCo#"
         | v == Size.sizeSubCovId -> failM "unsaturated sizeSubCov#"
@@ -11621,7 +12019,7 @@ trExpr env expr = case expr of
             ELamR (trTermMode (Var.varTermMode b)) Dictionary <$> trMultTy env (Var.idMult b) <*> trTy env (idType b) <*> trExpr (BVar b : env) body
         | isRetained b body ->
             ELamR (trTermMode (Var.varTermMode b)) Required <$> trMultTy env (Var.idMult b) <*> trTy env (idType b) <*> trExpr (BVar b : env) body
-        | otherwise -> ELam (trTermMode (Var.varTermMode b)) <$> trMultTy env (Var.idMult b) <*> trLiftedTy env (idType b) <*> trExpr (BVar b : env) body
+        | otherwise -> ELam (trTermMode (Var.varTermMode b)) <$> trMultTy env (Var.idMult b) <*> trConcreteBinderTy env (idType b) <*> trExpr (BVar b : env) body
     -- Zero-bit size ordering and subtyping let-bindings are compile-time evidence; inline them into their evidence consumers.
     Core.Let (Core.NonRec b rhs) body
         | Var.isNonCoVarId b
@@ -11674,6 +12072,10 @@ trExpr env expr = case expr of
         , isUnitAlternative tag -> do
             selected <- M $ \s -> Right (if stInType s then Nothing else literalUnitCase (stLocalDefs s) expr, s)
             maybe (trUnitCase env scrut b resTy arm) (trExprAt env resTy) selected
+        | Right (Just (UTTuple n repTerms valTys)) <- recognizeUnboxedTy (idType b) ->
+            trUTupleCase env n repTerms valTys scrut b resTy alts
+        | Right (Just (UTSum arity repTerms valTys)) <- recognizeUnboxedTy (idType b) ->
+            trUSumCase env arity repTerms valTys scrut b resTy alts
         | any defaultWithBndrs alts -> trCaseAlias env scrut b resTy alts
         | exprType scrut `eqType` matchabilityTy -> trCaseMatch env scrut b resTy alts
         | Just (tc, []) <- splitTyConApp_maybe (idType b)
@@ -12601,7 +13003,7 @@ trNonRecLet env b rhs _ rest
                 failM ("type let kind mismatch: " ++ pp b)
             k <-
                 trKind env (tyVarKind b) >>= \case
-                    KUnboxed _ -> failM ("unboxed type let is not supported: " ++ pp b)
+                    KTy KClassSort h | h /= typeHeadLifted -> failM ("unboxed type let is not supported: " ++ pp b)
                     kind -> pure kind
             t <- trTy env ty
             ETApp <$> (ETLam ModeP k <$> rest (BVar b : env)) <*> pure t
@@ -12648,6 +13050,17 @@ trNonRecLet env join fun@(Core.Lam token rhs) body rest
                                 Nothing -> trNominalFailure join [] env result body
                             either (const runOrdinary) pure checked
                     _ -> runOrdinary
+trNonRecLet env b rhs source rest
+    | not (isLiftedTypeKind (typeKind (idType b)))
+    , Var.isNonCoVarId b && not (isJoinId b)
+    , isManyTy (Var.idMult b)
+    , not (b `elemVarSet` tyCoVarsOfType (exprType source))
+    , Just (tc, []) <- splitTyConApp_maybe (idType b)
+    , Just _ <- primitiveType tc = do
+        value <- trExpr env rhs
+        resTy <- trTy env (exprType source)
+        body <- rest (BVar b : env)
+        pure (ECaseLit value resTy [] [] body)
 trNonRecLet env b rhs source rest = do
     let binder
             | not (isJoinId b), Just _ <- caseLambda rhs = BCaseDef b rhs
@@ -12762,6 +13175,7 @@ trApp env expr = case Core.collectArgs expr of
                         Nothing -> failM "IntAddOp needs a known native target width"
                         Just w -> EIntAdd w <$> trExpr env a <*> trExpr env b
             _ -> failM "IntAddOp must have two Int# value operands and an Int# result"
+        | Just op <- isPrimOpId_maybe v -> trPrimOpApp env expr op args
     (Core.Var v, Core.Type c : f : rest)
         | Size.isCloseCoId v -> trDirectCloseCo env expr c f rest
     (Core.Var v, _)
@@ -12914,7 +13328,7 @@ trSoloCase env payload scrut binder result [Core.Alt (Core.DataAlt dc) [field] a
     , exprType scrut `eqType` idType binder
     , idType field `eqType` payload
     , exprType arm `eqType` result
-    , isLiftedTypeKind (typeKind result) || result `eqType` unboxedUnitTy
+    , isLiftedTypeKind (typeKind result) || either (const False) (const True) (checkConcreteTypeRep result)
     , not (binder `elemVarSet` exprsFreeVars [Core.Type result, Core.Type (idType field), arm]) = do
         a <- trLiftedTy env payload
         producer <- trExpr env scrut
@@ -13230,7 +13644,7 @@ applyCoreArgs env funTy acc args = do
             (Just (TCoArrR _ _ body), ECoAppR _ evidence, _) -> pure (plain, Just (instRCo body evidence))
             (Just (TAll _ _ _ body), ETApp _ t, _) -> pure (plain, Just (instTy body t))
             (Just (TPi _ _ _ _ body), EApp _ e, _) -> pure (plain, Just (instTm body e))
-            (Just (TArr _ _ _ _ body), EApp{}, _) -> pure (plain, Just body)
+            (Just (TArr _ _ _ _ _ _ body), EApp{}, _) -> pure (plain, Just body)
             (Just (TSizeArr _ body), ESizeOrdApp{}, _) -> pure (plain, Just body)
             (Just (TSizeArr _ body), ESizeSubApp{}, _) -> pure (plain, Just body)
             _ -> pure (plain, Nothing)
@@ -13395,7 +13809,7 @@ selAlt _ [] _ idx = pure (EVar (nat idx))
 selAlt dc (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) idx = ETLam ModeP kd <$> selAlt dc ss b idx
 selAlt dc (SEq{} : ss) (TCoArr _ _ t1 t2 b) idx = ECoLam t1 t2 <$> selAlt dc ss b idx
 selAlt dc (SEqR _ : ss) (TCoArrR t1 t2 b) idx = ECoLamR t1 t2 <$> selAlt dc ss b idx
-selAlt dc (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) idx = ELam ModeP mp a <$> selAlt dc ss (shiftTy 0 b) idx
+selAlt dc (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp _ _ a b) idx = ELam ModeP mp a <$> selAlt dc ss (shiftTy 0 b) idx
 selAlt dc (SField _ _ : ss) (TPi ModeP Required mp a b) idx = ELamR ModeP Required mp a <$> selAlt dc ss b idx
 selAlt dc _ _ _ = failM ("importer bug: class selector alternative does not match class: " ++ pp dc)
 
@@ -13409,7 +13823,7 @@ selBindAlt env dc (s : ss) ty target b rhs =
             (SEx _, TAll ModeP (TTm (EMatch Unmatchable)) kd t) -> ETLam ModeP kd <$> next t (target - 1) b rhs
             (SEq{}, TCoArr _ _ t1 t2 t) -> ECoLam t1 t2 <$> next t (target - 1) b rhs
             (SEqR _, TCoArrR t1 t2 t) -> ECoLamR t1 t2 <$> next t (target - 1) b rhs
-            (SField _ _, TArr ModeP (TTm (EMatch Unmatchable)) mp a t) -> ELam ModeP mp a <$> next (shiftTy 0 t) (target - 1) b rhs
+            (SField _ _, TArr ModeP (TTm (EMatch Unmatchable)) mp _ _ a t) -> ELam ModeP mp a <$> next (shiftTy 0 t) (target - 1) b rhs
             (SField _ _, TPi ModeP Required mp a t) -> ELamR ModeP Required mp a <$> next t (target - 1) b rhs
             _ -> failM ("importer bug: equality selector alternative does not match class: " ++ pp dc)
 
@@ -13420,12 +13834,34 @@ equation slot, a value at a field slot).
 -}
 workerApp :: [Bnd] -> DataCon -> [R.Type] -> [Core.CoreExpr] -> M Expr
 workerApp env dc tyArgs args
-    | dc == tupleDataCon Unboxed 1 = case (tyArgs, args) of
-        ([rep, field], [payload])
-            | rep `eqType` liftedRepTy && isLiftedTypeKind (typeKind field)
-            , not (Core.isTyCoArg payload) && exprType payload `eqType` field ->
+    | dc == unboxedUnitDataCon =
+        if null tyArgs && null args then pure (ELit LUnit) else failM "unboxed unit constructor with unexpected arguments"
+    | dc == tupleDataCon Unboxed 1
+    , [rep, field] <- tyArgs
+    , rep `eqType` liftedRepTy && isLiftedTypeKind (typeKind field) = case args of
+        [payload]
+            | not (Core.isTyCoArg payload) && exprType payload `eqType` field ->
                 ESolo <$> trExprAt env field payload
         _ -> failM "Solo# constructor requires one lifted component with its exact type"
+    | Just (UCTupleCon n) <- recognizeUnboxedDataCon dc = do
+        unless (length tyArgs == 2 * n && length args == n && all (not . Core.isTyCoArg) args) $
+            failM ("unboxed tuple constructor arity mismatch: " ++ pp dc)
+        let (repArgs, valTys) = splitAt n tyArgs
+        reps <- mapM (either failM (trRepTerm env) . recognizeRuntimeRep) repArgs
+        ts <- mapM (trTy env) valTys
+        es <- zipWithM (trExprAt env) valTys args
+        pure (EUTuple reps ts es)
+    | Just (UCSumCon arity tag) <- recognizeUnboxedDataCon dc = do
+        unless (arity >= 2 && tag >= 0 && tag < arity && length tyArgs == 2 * arity) $
+            failM ("unboxed sum constructor arity or tag mismatch: " ++ pp dc)
+        case args of
+            [payload] | not (Core.isTyCoArg payload) -> do
+                let (repArgs, valTys) = splitAt arity tyArgs
+                reps <- mapM (either failM (trRepTerm env) . recognizeRuntimeRep) repArgs
+                ts <- mapM (trTy env) valTys
+                e <- trExprAt env (valTys !! tag) payload
+                pure (EUSum reps ts (nat tag) e)
+            _ -> failM ("unboxed sum constructor requires one value payload: " ++ pp dc)
     | Just flag <- matchLiteral dc =
         if null tyArgs && null args then pure (EMatch flag) else failM ("applied Matchability constructor: " ++ pp dc)
     | dc == oneDataCon =
@@ -13953,7 +14389,7 @@ teleLams dc (SEx _ : ss) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) e = ETLam 
 teleLams dc (SEq{} : ss) (TCoArr _ _ t1 t2 b) e = ECoLam t1 t2 <$> teleLams dc ss b e
 teleLams dc (SEqR _ : ss) (TCoArrR t1 t2 b) e = ECoLamR t1 t2 <$> teleLams dc ss b e
 teleLams dc (SSizeOrd{} : ss) (TSizeArr p b) e = ESizeOrdLam p <$> teleLams dc ss (shiftTy 0 b) e
-teleLams dc (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) e = ELam ModeP mp a <$> teleLams dc ss (shiftTy 0 b) e
+teleLams dc (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp _ _ a b) e = ELam ModeP mp a <$> teleLams dc ss (shiftTy 0 b) e
 teleLams dc (SField _ _ : ss) (TPi ModeP Required mp a b) e = ELamR ModeP Required mp a <$> teleLams dc ss b e
 teleLams dc _ _ _ = failM ("importer bug: a partial application does not match its telescope: " ++ pp dc)
 
@@ -14655,7 +15091,7 @@ altLams env dc q argEnv (SPrimField p : slots) (x : xs) trArm rhs liftedRes
     | not (isTyVar x || isCoVar x) = do
         t <- trTy env (varType x)
         unless (t == TPrim p) $ failM ("wrong primitive field binder: " ++ pp x)
-        ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany TMatchability (TPrim p))
+        ELam ModeP TMultMany (TArr ModeP unmatchableTy TMultMany typeHeadLifted (TTypeHead SortType (primRepTy p)) TMatchability (TPrim p))
             <$> altLams (BPrimVar x : env) dc (shiftTy Zero q) (shiftArgs Zero argEnv) slots xs trArm rhs liftedRes
 altLams env dc q argEnv (SSizeOrd{} : slots) (x : xs) trArm rhs liftedRes
     | not (isTyVar x || isCoVar x)
@@ -14692,9 +15128,9 @@ defaultAltWith _ env _ [] _ k = k env
 defaultAltWith (x : xs) env dc (SEx _ : slots) (TAll ModeP (TTm (EMatch Unmatchable)) kd b) k = ETLam ModeP kd <$> defaultAltWith xs (x : env) dc slots b k
 defaultAltWith (x : xs) env dc (SEq{} : slots) (TCoArr _ _ t1 t2 b) k = ECoLam t1 t2 <$> defaultAltWith xs (x : env) dc slots b k
 defaultAltWith (x : xs) env dc (SEqR _ : slots) (TCoArrR t1 t2 b) k = ECoLamR t1 t2 <$> defaultAltWith xs (x : env) dc slots b k
-defaultAltWith (x : xs) env dc (SField _ _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) k = ELam ModeP mp a <$> defaultAltWith xs (x : env) dc slots (shiftTy 0 b) k
+defaultAltWith (x : xs) env dc (SField _ _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp _ _ a b) k = ELam ModeP mp a <$> defaultAltWith xs (x : env) dc slots (shiftTy 0 b) k
 defaultAltWith (x : xs) env dc (SField _ _ : slots) (TPi ModeP Required mp a b) k = ELamR ModeP Required mp a <$> defaultAltWith xs (x : env) dc slots b k
-defaultAltWith (x : xs) env dc (SPrimField _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) k = ELam ModeP mp a <$> defaultAltWith xs (x : env) dc slots (shiftTy 0 b) k
+defaultAltWith (x : xs) env dc (SPrimField _ : slots) (TArr ModeP (TTm (EMatch Unmatchable)) mp _ _ a b) k = ELam ModeP mp a <$> defaultAltWith xs (x : env) dc slots (shiftTy 0 b) k
 defaultAltWith (x : xs) env dc (SSizeOrd{} : slots) (TSizeArr p b) k = ESizeOrdLam p <$> defaultAltWith xs (x : env) dc slots (shiftTy 0 b) k
 defaultAltWith _ _ dc _ _ _ = failM ("importer bug: an alternative type does not match its constructor: " ++ pp dc)
 
@@ -14753,9 +15189,9 @@ absurdAlt apartness env0 dc slots ty = do
         case found of
             Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
             Nothing -> ECoLam t1 t2 <$> go env' eqs' ss b
-    go curEnv eqs (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) = ELam ModeP mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
+    go curEnv eqs (SField _ _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp _ _ a b) = ELam ModeP mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
     go curEnv eqs (SField _ _ : ss) (TPi ModeP Required mp a b) = ELamR ModeP Required mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss b
-    go curEnv eqs (SPrimField _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp a b) = ELam ModeP mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
+    go curEnv eqs (SPrimField _ : ss) (TArr ModeP (TTm (EMatch Unmatchable)) mp _ _ a b) = ELam ModeP mp a <$> go (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
     go curEnv eqs (SSizeOrd{} : ss) (TSizeArr p b) = ESizeOrdLam p <$> go (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
     go curEnv eqs [] r = do
         found <- findApart curEnv eqs
@@ -14841,7 +15277,7 @@ findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
                 [(t, u, CoNth (nat k) c) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us)]
         _ | rigidHeads f1 f2 -> [(f1, f2, CoAppL c), (a1, a2, CoAppR c)]
         _ -> []
-    decomp (TArr _ _ mp1 a1 b1, TArr _ _ mp2 a2 b2, c) =
+    decomp (TArr _ _ mp1 _ _ a1 b1, TArr _ _ mp2 _ _ a2 b2, c) =
         [(mp1, mp2, CoSelMult c), (a1, a2, CoDom c), (b1, b2, CoCod c)]
     decomp _ = []
     direct edges = case [f c | (a, b, c) <- edges, Just f <- [apartCo a b]] of
@@ -14897,7 +15333,7 @@ findApartCallCo mProxyD sig curEnv eqs0
                 [(t, u, CoNth (nat k) c) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us)]
         _ | rigidHeads f1 f2 -> [(f1, f2, CoAppL c), (a1, a2, CoAppR c)]
         _ -> []
-    decomp (TArr _ _ mp1 a1 b1, TArr _ _ mp2 a2 b2, c) =
+    decomp (TArr _ _ mp1 _ _ a1 b1, TArr _ _ mp2 _ _ a2 b2, c) =
         [(mp1, mp2, CoSelMult c), (a1, a2, CoDom c), (b1, b2, CoCod c)]
     decomp _ = []
     edges0 = base ++ concatMap decomp base
@@ -15026,7 +15462,7 @@ whnfCoAbstracting mProxyD sig fuel e = case splitCallArgs e of
                 (Just proxyD, (Just cSym, nfSym))
                     | hasOuterHead (reflect nfSym)
                     , Just resTy <- liftedResTy nfSym ->
-                        let wrapped = CoAll ModeP unmatchableTy (KTy domTy) (CoCon (nat proxyD) [CoRefl resTy, cSym])
+                        let wrapped = CoAll ModeP unmatchableTy (kVal domTy) (CoCon (nat proxyD) [CoRefl resTy, cSym])
                             c = CoNth (nat 1) (CoInst wrapped (CoRefl (TTm a0)))
                             nfTy = substTy Zero (typeRepl (TTm a0)) (reflect nfSym)
                          in Just (c, nfTy)
@@ -15051,7 +15487,7 @@ apartCo (TApp f1 a1) (TApp f2 a2)
         Just g -> Just (g . CoAppL)
         Nothing -> (. CoAppR) <$> apartCo a1 a2
     | otherwise = Nothing
-apartCo t1@(TArr _ _ mp1 a1 b1) t2@(TArr _ _ mp2 a2 b2)
+apartCo t1@(TArr _ _ mp1 _ _ a1 b1) t2@(TArr _ _ mp2 _ _ a2 b2)
     | Just _ <- apartDec t1 t2 = Just id
     | otherwise = case apartCo mp1 mp2 of
         Just f -> Just (f . CoSelMult)
@@ -15651,7 +16087,7 @@ buildSlotTele ::
     Maybe Ty
 buildSlotTele _ d j ord [] _ tsT accXs accKos accEs [] [] =
     let eConTy = reflect (ECon (nat d) (nat j) tsT ord (reverse accXs) (reverse accKos) (reverse accEs))
-        conKind = KTy (tConApp (nat d) tsT)
+        conKind = kVal (tConApp (nat d) tsT)
      in Just (TCoArr conKind conKind eConTy eConTy TMatchability)
 buildSlotTele depth d j ord (SEx k : ss) argEnv tsT accXs accKos accEs ks1 ks2 =
     TAll ModeP unmatchableTy (substParamsKindD Zero argEnv k)
@@ -17031,7 +17467,7 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
                 failM "open parameterized type in a local recursive group"
             curMod <- M (\s -> Right (stModuleName s, s))
             let grpKey = DKGroup curMod (sort (map getOccString vs))
-            d <- allocDeclWithKey grpKey (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (mkFieldSlots sgParamTys)])
+            d <- allocDeclWithKey grpKey (MkDecl [kVal (sdTy td) | td <- typeDeps] [MkCon (mkFieldSlots sgParamTys)])
             let groupTy = tConApp (nat d) [TTm (sdClosed td) | td <- typeDeps]
             wrapped <- withSharedGroupWrapper env d typeDeps sgParamTys vs pairs
             let closedTable = case I.elaborateE Zero Zero wrapped of
@@ -17220,7 +17656,7 @@ buildOpenGroup env vs tys' pairs = do
     unless (all (isLiftedTypeKind . typeKind . idType) vs) $ failM "unlifted field in a recursive group tuple"
     slots <- openSlots env tys'
     let keep = Set.fromList (map fst slots)
-    kinds <- forM (zip [0 ..] slots) $ \(j, (_, t)) -> KTy <$> strengthenTy env (Set.fromList (map fst (take j slots))) t
+    kinds <- forM (zip [0 ..] slots) $ \(j, (_, t)) -> kVal <$> strengthenTy env (Set.fromList (map fst (take j slots))) t
     paramTys <- mapM (strengthenTy env keep) tys'
     let args = [reflect (EVar (nat i)) | (i, _) <- slots]
     unless (map (substParams (revTys args)) paramTys == tys') $ failM "the member types of a local recursive group differ from its declaration"

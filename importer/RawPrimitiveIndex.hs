@@ -6,16 +6,16 @@ module RawPrimitiveIndex (main) where
 
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Prim (PrimTy (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), KTyClass (..), Kind (..), TermMode (..), Ty (..))
 import DHCore.DepImport (Binding (..), Imported (..), emptyExtEnv, importBindsFor)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.List (find, isPrefixOf)
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTy, charPrimTy, doublePrimTy, floatPrimTy, intPrimTy, wordPrimTy)
 import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, manyDataConTy, trueDataCon)
-import qualified GHC.Core as Core
+import GHC.Core qualified as Core
 import GHC.Core.DataCon (dataConWorkId)
-import qualified GHC.Core.TyCo.Rep as R
+import GHC.Core.TyCo.Rep qualified as R
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit)
 import GHC.Driver.Session (DynFlags (..), GhcLink (NoLink))
@@ -79,7 +79,7 @@ checkIndices platform = do
         accepts target kind lit p value = do
             (sig, ty, rhs) <- translate target kind lit
             case rhs of
-                Right term@(ETApp (ETLam ModeP (KTy (TPrim p')) _) (TTm (ELit n)))
+                Right term@(ETApp (ETLam ModeP (KTy (KClassVal _) (TPrim p')) _) (TTm (ELit n)))
                     | p' == p, value == n, Just (Checked _ actual _) <- checkClosed sig term, ty == actual -> pure ()
                 _ -> fail ("index: wrong typed literal " ++ show rhs)
         literal value expected = do

@@ -101,7 +101,7 @@ checkOpenClient env = do
     (sig, closure) <- closeBinding env "DynamicProvider.dynamicPair"
     let rows = zip (map toNat [0 ..]) sig
         nat = [b | (b, MkDecl [] [MkCon [], MkCon [SField _ (TCon predIndex)]]) <- rows, predIndex == b]
-        eq = [d | (d, decl) <- rows, decl == MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]]
+        eq = [d | (d, decl) <- rows, decl == MkDecl [kType, kVal (TVar Zero), kVal (TVar (Succ Zero))] [MkCon [SEq (kVal (TVar (Succ (Succ Zero)))) (kVal (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]]
     case (nat, eq) of
         ([b], [d]) -> checkOpenBody recognizeLogicalNatClosure sig b d closure
         _ -> fail "the relocated Nat client needs one Nat and one nominal equality declaration"
@@ -178,7 +178,7 @@ checkOpenInput sig b proof input cases instances wf@(MkLogicalWfSig _ ws _ _) na
      in case synth sig roles g witness of
             Just (Synth ty@(TApp (TApp (TApp (TCon d) a) lhs) rhs) ordinary) ->
                 case (eqTy a (TCon b), lookupAt sig d, recognizeLogicalNatClosure sig roles g witness ty ordinary) of
-                    (Just Refl, Just (Found decl look), Just logical) -> case sameDecl decl (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]) of
+                    (Just Refl, Just (Found decl look), Just logical) -> case sameDecl decl (MkDecl [KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero), KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero))] [MkCon [SEq (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero)))) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]) of
                         Just Refl ->
                             let arm = ECon b Zero [] [] [] [] []
                              in case check sig roles g (ECase TMultMany witness (TCon b) [ECoLam rhs lhs arm]) (TCon b) of

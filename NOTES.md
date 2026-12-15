@@ -2423,3 +2423,21 @@ The subsystems `Logical`, `Sized`, `SystemDE`, `AlmostDevoid` and `Surface` each
 * `recoverFullMultAppTree`, `recoverMultTreeBudget`, and `preserveNeedLiftSpent*` recover `MultAppTree` across all 27 constructors and lift spent One lets out of all 12 evaluation frames.
 * `stepTypedNeed`, `stepClosedFromProgress`, `runTypedNeedAuto`, and `evalClosedMultAppTree` automate closed call-by-need evaluation from `HasType sig [] e a` alone via `checkMultAppTree`, closing over `typedNeedPreserveStar` and `needSound` on every reached `Answer`, while refuting closed demand (`closedDeepFocusAbsurd`) and closed answer redexes (`answerNoRStep`).
 * **Honest kernel boundary (`NAIStuck` / `CPBoundary`):** Production `TyLet` requires `FreshTy Zero r`, so beta-reduction of a retained `ELamR` whose `TPi` codomain depends on index zero cannot allocate a production `ELet` without changing `TyLet`. Retained `ECaseR` scrutinee floating/dereference and explicit cast/absurd redexes likewise stay outside the automatic fragment and fail closed as `NAIStuck` / `CPBoundary`.
+
+## Slice 9e: Option A2 kind unification, levity polymorphism, unboxed aggregates, and 172 GHC primops
+
+* **Option A2 `Kind` unification (`KTy KTyClass Ty | KFun Ty Kind Kind | KCoFun Ty Ty Kind`):**
+  * `KClassSort` marks a type-level classifier kind (`KTy KClassSort (TTypeHead s r)` for `TYPE r` or `CONSTRAINT r`). `KClassVal h` marks a value-indexed kind (`KTy (KClassVal h) a` for `a :: KTy KClassSort h`).
+  * `KType` is the alias `KTy KClassSort TypeHeadLifted`, `KVal a` is `KTy (KClassVal TypeHeadLifted) a`, and `KZeroBitConstraint` is `KTy KClassSort TypeHeadZeroBitConstraint`.
+  * `TTypeHead SortTyCon Ty` lives in `Ty`, so kind coercions (`KCoTy`, `KCoKind`) operate uniformly across lifted types, unlifted types, representation-polymorphic `TYPE r`, and `CONSTRAINT r` without breaking unconditional Lemma C.62 Part 2.
+  * `RuntimeType sig g h t` pairs `HasKind sig g r (KVal TRuntimeRep)` with `HasKind sig g t (KTy KClassSort (TTypeHead s r))`. `TyLam` requires `IsConcreteRep r1` on its domain representation (GHC's levity-polymorphic binder rule), and `Check.hs` checks `eqTy h1 h2` on `ECast` and `ECastR` so heterogeneous nominal assumptions cannot cast across distinct runtime representations.
+* **16 primitive types and 172 total GHC primops (`DHCore.Dep.Prim.Ops`):**
+  * `PrimTy` covers `Int#`, `Char#`, `Word#`, `Float#`, `Double#`, `ByteArray#`, `Unit#`, `Addr#`, `Int8#`, `Int16#`, `Int32#`, `Int64#`, `Word8#`, `Word16#`, `Word32#`, and `Word64#`.
+  * `PrimOp1` (`41` unary ops) and `PrimOp2` (`131` binary ops) have target-width-parameterized total evaluators (`evalPrimOp1Lit`, `evalPrimOp2Lit`), checked preservation (`Preserve`), and single-step erasure (`EraseThm`).
+  * Partial division/remainder (`quot*`, `rem*`), unchecked shifts, `chr#`, floating-point arithmetic, `addr2Int#`, SIMD `VecRep`, and type-family `RuntimeRep` stay excluded and fail closed.
+* **Unboxed tuples, unboxed sums, and `State# s`:**
+  * `TUnboxedTuple rs ts`, `TUnboxedSum rs ts`, and `TStatePrim s` carry explicit representation lists and state-token arguments; `EUTuple`/`ECaseUTuple` and `EUSum`/`ECaseUSum` evaluate operands strictly left-to-right (`Step`, `Preserve`, `EraseThm`).
+  * `DHCore.DepImport` maps `realWorldTyCon` to an empty abstract declaration (`MkDecl [] []`) so `State# RealWorld` translates directly to `TStatePrim (TCon d)` in `SequentialIO.hs`, handles live unboxed-tuple and unboxed-sum case binders via `substE`, and allows concrete unboxed results in `trSoloCase`.
+* **`.ohs` v25 and lossless `.dhs` surface syntax:**
+  * `ohsVersion = 25` adds compact wire tags for `KTyClass`, `TTypeHead`, `RuntimeRep`/`Levity` types, `TUnboxedTuple`/`TUnboxedSum`/`TStatePrim`, `EPrimOp1`/`EPrimOp2`/`EUTuple`/`ECaseUTuple`/`EUSum`/`ECaseUSum`, `CoUTuple`/`CoUSum`/`RCoUTuple`/`RCoUSum`, and the 9 new `PrimTy`/`PrimLit` forms, while rejecting v24 and older artifacts.
+  * `DHCore.Dep.Surface.*` and `DHCoreHost.SurfaceDhs` support full lossless `.ohs <-> .dhs` roundtrips across Option A2 types, primops, unboxed tuples/sums, and `State#`.

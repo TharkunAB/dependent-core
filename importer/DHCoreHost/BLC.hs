@@ -77,11 +77,11 @@ module DHCoreHost.BLC (
 
 import Control.Monad.ST (ST, runST)
 import DHCore.Dep.Check (CheckRoles, Checked (..), checkedRolesOf, wfSig)
-import qualified DHCore.Dep.Comb.BLC as KBLCProof
-import qualified DHCore.Dep.Comb.BLCSyntax as KBLC
-import qualified DHCore.Dep.Comb.IotaSyntax as KIota
-import qualified DHCore.Dep.Comb.Lambda as KLam
-import qualified DHCore.Dep.Comb.Syntax as KComb
+import DHCore.Dep.Comb.BLC qualified as KBLCProof
+import DHCore.Dep.Comb.BLCSyntax qualified as KBLC
+import DHCore.Dep.Comb.IotaSyntax qualified as KIota
+import DHCore.Dep.Comb.Lambda qualified as KLam
+import DHCore.Dep.Comb.Syntax qualified as KComb
 import DHCore.Dep.Env (
     CheckedDefs (..),
     CheckedExt (..),
@@ -109,7 +109,7 @@ import DHCore.Dep.Hilbert.Cert (certComposeBB_BCI, certIdentityBCI, certIdentity
 import DHCore.Dep.Hilbert.CertSyntax (checkHilbertCert, encodeCertBits)
 import DHCore.Dep.Hilbert.LF (lfBetaCastObj, lfBetaCastTy, lfProofIdObj, lfProofIdTy, sigHilbertLF)
 import DHCore.Dep.Hilbert.LFSyntax (checkLFObj)
-import qualified DHCore.Dep.Hilbert.SubstructuralSyntax as KSub
+import DHCore.Dep.Hilbert.SubstructuralSyntax qualified as KSub
 import DHCore.Dep.Hilbert.Syntax (HTerm (..), PTerm (..), Tier (..))
 import DHCore.Dep.Hilbert.SystemT (
     HaltsNat (..),
@@ -128,26 +128,26 @@ import DHCore.Dep.Hilbert.SystemTCompile (
     recognizeClosedSystemT,
     recognizeClosedSystemTExt,
  )
-import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed qualified as I
+import DHCore.Dep.Indexed.Context qualified as IC
 import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Logical.Positivity (checkLogicalSig)
 import DHCore.Dep.Sig (Decl (..), Is (..), Sig)
-import qualified DHCore.Dep.Superopt as KSup
+import DHCore.Dep.Superopt qualified as KSup
 import DHCore.Dep.Syntax (Expr, SlotTag (..), Ty)
-import DHCore.Dep.Typing (HasType, WfSig)
+import DHCore.Dep.Typing (HasType, SomeRuntimeType (..), WfSig)
 import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, checkedEnvSig)
 import DHCoreHost.OHS (OhsStatus (..))
 import DHCoreHost.Traverse (declRefs, remapDecl, remapExpr, remapTy, toNat)
 import Data.Bits (setBit, shiftR, testBit, (.&.))
-import qualified Data.ByteString as BS
+import Data.ByteString qualified as BS
 import Data.Char (isSpace)
 import Data.Graph (flattenSCC, stronglyConnComp)
-import qualified Data.IntMap.Strict as IntMap
-import qualified Data.IntSet as IntSet
+import Data.IntMap.Strict qualified as IntMap
+import Data.IntSet qualified as IntSet
 import Data.Kind (Type)
 import Data.List (minimumBy, sortBy, stripPrefix)
-import qualified Data.Map.Strict as Map
+import Data.Map.Strict qualified as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Ord (Down (..), comparing)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
@@ -336,6 +336,8 @@ hasUnsupportedLit = \case
     RCaseLit{} -> True
     RLit{} -> True
     RIntAdd{} -> True
+    RPrimOp1{} -> True
+    RPrimOp2{} -> True
     RAbsurd -> False
 
 -- | Lower a literal-free 'RTerm' to unoptimized Tromp BLC via the verified kernel pipeline.
@@ -954,8 +956,8 @@ walkSystemTReplay targetName sig ws cr scope (ce : rest) = case ceStatus ce of
             SysTReplayScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
                 (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
                     case extendCheckedIn sig cr g wg t term of
-                        Just (CheckedExt wg' rt de)
-                            | runtimeTypeSize rt > 0 && derivSize de > 0 ->
+                        Just (CheckedExt wg' rt@(SomeRuntimeType rt0) de)
+                            | runtimeTypeSize rt0 > 0 && derivSize de > 0 ->
                                 if ceName ce == targetName
                                     then finishSystemTReplay targetName sig ws g defs (I.forgetE term) (I.forgetTy t) de
                                     else
@@ -970,8 +972,8 @@ walkSystemTReplay targetName sig ws cr scope (ce : rest) = case ceStatus ce of
             SysTReplayScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
                 (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
                     case extendTransparentIn sig cr g wg t term of
-                        Just (TransparentExt (Is g2) eqCtx wg2 rt de) ->
-                            if runtimeTypeSize rt > 0 && derivSize de > 0
+                        Just (TransparentExt (Is g2) eqCtx wg2 rt@(SomeRuntimeType rt0) de) ->
+                            if runtimeTypeSize rt0 > 0 && derivSize de > 0
                                 then
                                     if ceName ce == targetName
                                         then finishSystemTReplay targetName sig ws g defs (I.forgetE term) (I.forgetTy t) de
@@ -1503,8 +1505,8 @@ walkSuperopt targetName sig ws cr scope (ce : rest) = case ceStatus ce of
             SuperoptScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
                 (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
                     case extendCheckedIn sig cr g wg t term of
-                        Just (CheckedExt wg' rt de)
-                            | runtimeTypeSize rt > 0 && derivSize de > 0 ->
+                        Just (CheckedExt wg' rt@(SomeRuntimeType rt0) de)
+                            | runtimeTypeSize rt0 > 0 && derivSize de > 0 ->
                                 if ceName ce == targetName
                                     then finishSuperopt sig ws g defs (I.forgetE term) (I.forgetTy t) de
                                     else
@@ -1519,8 +1521,8 @@ walkSuperopt targetName sig ws cr scope (ce : rest) = case ceStatus ce of
             SuperoptScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
                 (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
                     case extendTransparentIn sig cr g wg t term of
-                        Just (TransparentExt (Is g2) eqCtx wg2 rt de) ->
-                            if runtimeTypeSize rt > 0 && derivSize de > 0
+                        Just (TransparentExt (Is g2) eqCtx wg2 rt@(SomeRuntimeType rt0) de) ->
+                            if runtimeTypeSize rt0 > 0 && derivSize de > 0
                                 then
                                     if ceName ce == targetName
                                         then finishSuperopt sig ws g defs (I.forgetE term) (I.forgetTy t) de

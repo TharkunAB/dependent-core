@@ -9,7 +9,7 @@ import DHCore.Dep.Logical.FixDataSyntax (DataFixAlt (..))
 import DHCore.Dep.Logical.FixShape (DataFixParts (..), dataFixParts)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), RCo (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), RCo (..), TermMode (..), Ty (..), kType, tArrLifted)
 import DHCoreHost.CheckedEnv (CheckedEnv, checkLogicalInCheckedEnv, inferInCheckedEnv, initCheckedEnv)
 import DHCoreHost.OHS (OhsBinding (..), OhsDeclEntry (..), OhsModule (..), readOhsFile)
 import Data.Maybe (isNothing)
@@ -50,8 +50,8 @@ run artifact = do
 checkOpenParameter :: IO ()
 checkOpenParameter =
     let self i = TApp (TCon Zero) (TVar i)
-        decl = MkDecl [KType] [MkCon [], MkCon [SField TMultMany (self Zero)]]
-        a = TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (self Zero) TMatchability
+        decl = MkDecl [kType] [MkCon [], MkCon [SField TMultMany (self Zero)]]
+        a = tArrLifted ModeP (TTm (EMatch Unmatchable)) TMultMany (self Zero) TMatchability
         base = EMatch Matchable
         step = ELam ModeP TMultMany (self (Succ (Succ Zero))) (EApp (EVar (Succ (Succ Zero))) (EVar Zero))
         match = ECase TMultMany (EVar Zero) TMatchability [base, step]
@@ -105,7 +105,7 @@ checkAppend sig env append = do
 
 -- | Replace the recursive input while preserving the original trailing lambda.
 appendMutations :: Expr -> Either String (Ty, Expr, [(String, Expr)])
-appendMutations (EFix ty@(TArr _ _ _ a _) (ELam tm mp d (ELam tmY mpY tyY (ECase q x r [nil, ELam tm1 mp1 d1 (ELam tm2 mp2 d2 body)])))) =
+appendMutations (EFix ty@(TArr _ _ _ _ _ a _) (ELam tm mp d (ELam tmY mpY tyY (ECase q x r [nil, ELam tm1 mp1 d1 (ELam tm2 mp2 d2 body)])))) =
     case body of
         ECon dn k ts ord xts cos [payload, EApp (EApp f p) ys] ->
             let change arg param =

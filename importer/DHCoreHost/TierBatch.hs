@@ -225,7 +225,9 @@ with the actual entry obtained from the typed let replay.
 -- | Build canonical pairs in group order and check each actual predecessor.
 linkMixedGroups :: Int -> BuiltMixedBatch -> List CheckedGroup -> Either String BuiltMixedBatch
 linkMixedGroups _ batch [] = Right batch
-linkMixedGroups previousIndex (BuiltMixedBatch previous predecessor)
+linkMixedGroups
+    previousIndex
+    (BuiltMixedBatch previous predecessor)
     (CheckedGroup (PLam body) (DecodedPart tier tree bits closed lower lowers) group open : groups) =
         case groupConnection group of
             Just (owner, _) | owner == previousIndex ->
@@ -321,13 +323,13 @@ checkParameters ::
     TypedUsageOk sig g e t d ->
     Int ->
     Either String (Tuple3 Int (List Int) Expr)
-checkParameters sig g (ELam _ TMultOne a b) (TUOLam _ MOOne db bound) index =
+checkParameters sig g (ELam _ TMultOne a b) (TUOLam _ MOOne _ db bound) index =
     case checkLambdaPortOne sig (ETerm a : g) Zero b db bound of
         Nothing -> Left "a caller One parameter has no exact occurrence proof"
         Just Refl -> do
             (arity, remaining, body) <- checkParameters sig (ETerm a : g) b db (index + 1)
             Right (arity, index : remaining, body)
-checkParameters sig g (ELam _ TMultMany a b) (TUOLam _ MOMany db _) index =
+checkParameters sig g (ELam _ TMultMany a b) (TUOLam _ MOMany _ db _) index =
     checkParameters sig (ETerm a : g) b db (index + 1)
 checkParameters _ _ (ELam _ _ _ _) _ _ =
     Left "a leading lambda does not have a literal One or Many multiplicity"

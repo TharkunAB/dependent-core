@@ -63,6 +63,7 @@ import DHCore.Dep.Syntax (
     ConSpine (..),
     Expr (..),
     KCo (..),
+    KTyClass (..),
     Kind (..),
     RArg (..),
     RCo (..),
@@ -71,11 +72,13 @@ import DHCore.Dep.Syntax (
     SubMultCo (..),
     TermMode (..),
     Ty (..),
+    kType,
     shiftTy,
+    tArrLifted,
     tConSpine,
     unmatchableTy,
  )
-import DHCore.Dep.Typing (Entry (..), WfSig)
+import DHCore.Dep.Typing (Entry (..), SomeRuntimeType (..), WfSig)
 import DHCoreHost.Mutate (prettyTy)
 import DHCoreHost.OHS (OhsStatus (..))
 import DHCoreHost.Traverse (
@@ -451,9 +454,8 @@ localAssumptions ty mBody past
     goKind !d k st
         | IntMap.null (fst st) = st
         | otherwise = case k of
-            KType -> st
-            KUnboxed _ -> st
-            KTy a -> goTy d a st
+            KTy KClassSort h -> goTy d h st
+            KTy (KClassVal h) a -> goTy d a (goTy d h st)
             KFun m k1 k2 -> goKind (d + 1) k2 (goKind d k1 (goTy d m st))
             KCoFun t1 t2 k2 -> goKind (d + 1) k2 (goTy d t2 (goTy d t1 st))
 
@@ -479,7 +481,19 @@ localAssumptions ty mBody past
             TDelayed _ mf i fn -> goTy d fn (goTy d i (goTy d mf st))
             TSizeArr p b -> goTy d b (goTy d p st)
             THidden e -> goExpr d e st
-            TArr _ m mp a b -> goTy d b (goTy d a (goTy d mp (goTy d m st)))
+            TSort -> st
+            TTypeHead _ r -> goTy d r st
+            TLevity -> st
+            TLevVal _ -> st
+            TRuntimeRep -> st
+            TRepBoxed l -> goTy d l st
+            TRepScalar _ -> st
+            TRepTuple rs -> goList goTy d rs st
+            TRepSum rs -> goList goTy d rs st
+            TStatePrim s -> goTy d s st
+            TUnboxedTuple rs as -> goList goTy d as (goList goTy d rs st)
+            TUnboxedSum rs as -> goList goTy d as (goList goTy d rs st)
+            TArr _ m mp h1 h2 a b -> goTy d b (goTy d a (goTy d h2 (goTy d h1 (goTy d mp (goTy d m st)))))
             TAll _ m k b -> goTy (d + 1) b (goKind d k (goTy d m st))
             TExists _ k b -> goTy (d + 1) b (goKind d k st)
             TPi _ _ mp a b -> goTy (d + 1) b (goTy d a (goTy d mp st))
@@ -575,6 +589,22 @@ localAssumptions ty mBody past
             CoCoLam e1 e2 cb -> goCo (d + 1) cb (goCo d e2 (goCo d e1 st))
             CoFix ca cb -> goCo (d + 1) cb (goCo d ca st)
             CoLet mp ca ce cb -> goCo (d + 1) cb (goCo d ce (goCo d ca (goTy d mp st)))
+            CoTypeHead _ c1 -> goCo d c1 st
+            CoTypeHeadRep c1 -> goCo d c1 st
+            CoRepBoxed c1 -> goCo d c1 st
+            CoRepBoxedLev c1 -> goCo d c1 st
+            CoRepTuple cs -> goList goCo d cs st
+            CoRepTupleNth _ c1 -> goCo d c1 st
+            CoRepSum cs -> goList goCo d cs st
+            CoRepSumNth _ c1 -> goCo d c1 st
+            CoStatePrim c1 -> goCo d c1 st
+            CoStatePrimDom c1 -> goCo d c1 st
+            CoUTuple rcs ecs -> goList goCo d ecs (goList goCo d rcs st)
+            CoUTupleRepNth _ c1 -> goCo d c1 st
+            CoUTupleElemNth _ c1 -> goCo d c1 st
+            CoUSum rcs ecs -> goList goCo d ecs (goList goCo d rcs st)
+            CoUSumRepNth _ c1 -> goCo d c1 st
+            CoUSumElemNth _ c1 -> goCo d c1 st
             CoAbsurd dr c1 c2 -> goCo d c2 (goCo d c1 (goCo d dr st))
 
     goRCo !d rc st
@@ -613,6 +643,10 @@ localAssumptions ty mBody past
             RCoSizeArr c1 r1 -> goRCo d r1 (goCo d c1 st)
             RCoSizeArrCod r1 -> goRCo d r1 st
             RCoSoloField r1 -> goRCo d r1 st
+            RCoUTuple rs rcs -> goList goRCo d rcs (goList goTy d rs st)
+            RCoUTupleElem _ r1 -> goRCo d r1 st
+            RCoUSum rs rcs -> goList goRCo d rcs (goList goTy d rs st)
+            RCoUSumElem _ r1 -> goRCo d r1 st
 
     goRArg !d arg st
         | IntMap.null (fst st) = st
@@ -741,6 +775,12 @@ localAssumptions ty mBody past
             ESolo field -> goExpr d field st
             ECaseSolo producer arm -> goExpr d arm (goExpr d producer st)
             EIntAdd _ a b -> goExpr d b (goExpr d a st)
+            EPrimOp1 _ _ a -> goExpr d a st
+            EPrimOp2 _ _ a b -> goExpr d b (goExpr d a st)
+            EUTuple rs ts es -> goList goExpr d es (goList goTy d ts (goList goTy d rs st))
+            ECaseUTuple x r arm -> goExpr d arm (goTy d r (goExpr d x st))
+            EUSum rs ts _ x -> goExpr d x (goList goTy d ts (goList goTy d rs st))
+            ECaseUSum x r arms -> goList goExpr d arms (goTy d r (goExpr d x st))
             ECaseLit x r _ arms def -> goExpr (d + 1) def (goList goExpr (d + 1) arms (goTy d r (goExpr d x st)))
             ECase q x r alts -> goList goExpr d alts (goTy d r (goExpr d x (goTy d q st)))
             ECaseMatch x r m u -> goExpr d u (goExpr d m (goTy d r (goExpr d x st)))
@@ -779,7 +819,7 @@ validation".
 whose types do not kind-check].
 -}
 placeholderTy :: Ty
-placeholderTy = TAll ModeP unmatchableTy KType (TArr ModeP unmatchableTy TMultMany (TVar Zero) (TVar Zero))
+placeholderTy = TAll ModeP unmatchableTy kType (tArrLifted ModeP unmatchableTy TMultMany (TVar Zero) (TVar Zero))
 
 {- | The names of the entries whose types do not kind-check and that are not
 fresh by the given test. See Note [Assumed rows whose types do not
@@ -924,7 +964,7 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
                                     _ -> failExtend (name ++ ": the kernel rejects the translation")
                              in case status of
                                     OhsTransparent -> case extendTransparentIn sig cr g wg t term of
-                                        Just (TransparentExt (Is g2) _ wg2 rt de)
+                                        Just (TransparentExt (Is g2) _ wg2 (SomeRuntimeType rt) de)
                                             | runtimeTypeSize rt > 0 && derivSize de > 0 ->
                                                 let evalRes = evalInCheckedEnv env ty expr
                                                     scope' = EnvScope (Is (Succ (Succ n))) sig g2 ws cr (Just wg2)
@@ -946,7 +986,7 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
                                                  in CheckPassed env' reported evalRes
                                         _ -> onFail
                                     _ -> case extendCheckedIn sig cr g wg t term of
-                                        Just (CheckedExt wg' rt de)
+                                        Just (CheckedExt wg' (SomeRuntimeType rt) de)
                                             | runtimeTypeSize rt > 0 && derivSize de > 0 ->
                                                 let evalRes = evalInCheckedEnv env ty expr
                                                     scope' = EnvScope (Is (Succ n)) sig (IC.Extend (IC.TermVar t) g) ws cr (Just wg')

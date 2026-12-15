@@ -325,6 +325,8 @@ rtermToLambdaWithEnv sig env0 rt = fst <$> runGen (go env0 rt) 0
             pure (LApp (foldl' LApp scrut' alts') (LComb CI))
         RLit l -> lowerPrimLit l
         RIntAdd{} -> failGen "combinator lowering does not support target-width RIntAdd"
+        RPrimOp1{} -> failGen "combinator lowering does not support machine RPrimOp1"
+        RPrimOp2{} -> failGen "combinator lowering does not support machine RPrimOp2"
         RCaseLit scrut keys arms def -> do
             scrut' <- go env scrut
             keys' <- mapM lowerPrimLit keys
@@ -405,6 +407,15 @@ lowerPrimLit lit = case lit of
     Prim.LDouble (Bits64 _) -> LDouble . fromInteger <$> number
     Prim.LBigNat _ -> LBigNat <$> number
     Prim.LUnit -> failGen "combinator lowering does not support a native unit literal"
+    Prim.LAddr _ -> failGen "combinator lowering does not support an Addr# literal"
+    Prim.LInt8 _ -> LInt <$> number
+    Prim.LInt16 _ -> LInt <$> number
+    Prim.LInt32 _ -> LInt <$> number
+    Prim.LInt64 _ -> LInt <$> number
+    Prim.LWord8 _ -> LInt <$> number
+    Prim.LWord16 _ -> LInt <$> number
+    Prim.LWord32 _ -> LInt <$> number
+    Prim.LWord64 _ -> LInt <$> number
   where
     number = maybe (failGen "combinator lowering requires a numeric literal") pure (litInteger lit)
 

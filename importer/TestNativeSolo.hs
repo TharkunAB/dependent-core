@@ -8,7 +8,7 @@ import Control.Monad (unless, when)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Prim (PrimLit (LUnit), PrimTy (PUnit))
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Expr (..), MatchFlag (Matchable), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), MatchFlag (Matchable), TermMode (..), Ty (..), typeHeadLifted)
 import DHCoreHost.CheckedEnv
 import DHCoreHost.Link
 import DHCoreHost.OHS
@@ -90,7 +90,7 @@ requireSoloResult row =
     unless (isSoloResult (ceType row)) $
         fail ("wrong producer result in " ++ ceName row ++ ": " ++ show (ceType row))
   where
-    isSoloResult (TArr _ _ _ _ result) = isSoloResult result
+    isSoloResult (TArr _ _ _ _ _ _ result) = isSoloResult result
     isSoloResult (TSolo _) = True
     isSoloResult _ = False
 
@@ -162,7 +162,7 @@ testHidden provider consumer = do
     changeSlot row = row
     changeResult row | ohbName row == "produce" = row{ohbType = withoutSolo <$> ohbType row}
     changeResult row = row
-    withoutSolo (TArr k flag mult domain result) = TArr k flag mult domain (withoutSolo result)
+    withoutSolo (TArr k flag mult h1 _ domain result) = TArr k flag mult h1 typeHeadLifted domain (withoutSolo result)
     withoutSolo (TSolo field) = field
     withoutSolo t = t
 
@@ -172,7 +172,7 @@ checkMarkedWorker rows producer worker = do
     slot <- dependencySlot rows producer worker
     row <- checkedRow rows worker
     case (ceType row, ceBody row) of
-        ( TArr ModeP _ TMultMany _ (TArr ModeP _ TMultMany _ (TPrim PUnit))
+        ( TArr ModeP _ TMultMany _ _ _ (TArr ModeP _ TMultMany _ _ _ (TPrim PUnit))
             , Just (ELam ModeP TMultMany _ (ELam ModeP TMultMany _ (ECase TMultMany (EVar (Succ Zero)) (TPrim PUnit) arms)))
             )
                 | length arms == 2 && all (callsProducer (slot + 2)) arms -> pure ()
@@ -199,7 +199,7 @@ checkMarkedWrapper rows worker wrapper boolDecl = do
 replaceBody :: String -> Expr -> OhsBinding -> OhsBinding
 replaceBody name result row
     | ohbName row == name
-    , Just (TArr ModeP _ TMultMany t@(TCon _) (TArr ModeP _ TMultMany a _)) <- ohbType row
+    , Just (TArr ModeP _ TMultMany _ _ t@(TCon _) (TArr ModeP _ TMultMany _ _ a _)) <- ohbType row
     , t == a =
         row{ohbBody = Just (ELam ModeP TMultMany t (ELam ModeP TMultMany a result))}
 replaceBody _ _ row = row

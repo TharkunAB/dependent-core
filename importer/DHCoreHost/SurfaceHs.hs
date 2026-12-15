@@ -28,6 +28,7 @@ module DHCoreHost.SurfaceHs (
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
 import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), ScalarRep (..), SortTyCon (..))
 import DHCore.Dep.Surface (
     Name,
     ParsedFile (..),
@@ -75,7 +76,10 @@ freeInKind :: String -> SKind -> Bool
 freeInKind target = \case
     SKType -> False
     SKUnboxed _ -> False
+    SKTypeHead _ r -> freeInTy target r
+    SKSort h -> freeInTy target h
     SKTy ty -> freeInTy target ty
+    SKTyHead h ty -> freeInTy target h || freeInTy target ty
     SKFun _ nm k1 k2 -> freeInKind target k1 || (emitName nm /= target && freeInKind target k2)
     SKFunTy mf nm k1 k2 -> freeInTy target mf || freeInKind target k1 || (emitName nm /= target && freeInKind target k2)
     SKCoFun mnm l r k -> freeInTy target l || freeInTy target r || (fmap emitName mnm /= Just target && freeInKind target k)
@@ -98,6 +102,19 @@ freeInTy target = \case
     STArrMult mp a b -> freeInTy target mp || freeInTy target a || freeInTy target b
     STArrFlagMult mf mp a b -> freeInTy target mf || freeInTy target mp || freeInTy target a || freeInTy target b
     STArrMode _ mf mp a b -> freeInTy target mf || freeInTy target mp || freeInTy target a || freeInTy target b
+    STArrHead _ mf mp h1 h2 a b -> freeInTy target mf || freeInTy target mp || freeInTy target h1 || freeInTy target h2 || freeInTy target a || freeInTy target b
+    STSort -> False
+    STTypeHead _ r -> freeInTy target r
+    STLevity -> False
+    STLevVal _ -> False
+    STRuntimeRep -> False
+    STRepBoxed l -> freeInTy target l
+    STRepScalar _ -> False
+    STRepTuple rs -> any (freeInTy target) rs
+    STRepSum rs -> any (freeInTy target) rs
+    STStatePrim s -> freeInTy target s
+    STUnboxedTuple rs as -> any (freeInTy target) rs || any (freeInTy target) as
+    STUnboxedSum rs as -> any (freeInTy target) rs || any (freeInTy target) as
     STAll nm k b -> freeInKind target k || (emitName nm /= target && freeInTy target b)
     STAllFlag mf nm k b -> freeInTy target mf || freeInKind target k || (emitName nm /= target && freeInTy target b)
     STAllMode _ mf nm k b -> freeInTy target mf || freeInKind target k || (emitName nm /= target && freeInTy target b)
@@ -238,7 +255,10 @@ scanKind :: SKind -> UsageFlags
 scanKind = \case
     SKType -> mempty
     SKUnboxed _ -> usePrims
+    SKTypeHead _ r -> usePrims <> scanTy r
+    SKSort h -> usePrims <> scanTy h
     SKTy ty -> scanTy ty
+    SKTyHead h ty -> usePrims <> scanTy h <> scanTy ty
     SKFun _ _ k1 k2 -> scanKind k1 <> scanKind k2
     SKFunTy _ _ k1 k2 -> scanKind k1 <> scanKind k2
     SKCoFun _ l r k -> scanTy l <> scanTy r <> scanKind k
@@ -287,6 +307,19 @@ scanTy = \case
     STArrMult mp a b -> scanMult mp <> scanTy a <> scanTy b
     STArrFlagMult _ mp a b -> scanMult mp <> scanTy a <> scanTy b
     STArrMode _ _ mp a b -> scanMult mp <> scanTy a <> scanTy b
+    STArrHead _ _ mp h1 h2 a b -> usePrims <> scanMult mp <> scanTy h1 <> scanTy h2 <> scanTy a <> scanTy b
+    STSort -> usePrims
+    STTypeHead _ r -> usePrims <> scanTy r
+    STLevity -> usePrims
+    STLevVal _ -> usePrims
+    STRuntimeRep -> usePrims
+    STRepBoxed l -> usePrims <> scanTy l
+    STRepScalar _ -> usePrims
+    STRepTuple rs -> usePrims <> foldMap scanTy rs
+    STRepSum rs -> usePrims <> foldMap scanTy rs
+    STStatePrim s -> usePrims <> scanTy s
+    STUnboxedTuple rs as -> useUnboxedTuples <> foldMap scanTy rs <> foldMap scanTy as
+    STUnboxedSum rs as -> usePrims <> foldMap scanTy rs <> foldMap scanTy as
     STAll _ k b -> scanKind k <> scanTy b
     STAllFlag _ _ k b -> scanKind k <> scanTy b
     STAllMode _ _ _ k b -> scanKind k <> scanTy b
@@ -340,6 +373,12 @@ scanExpr = \case
     SESolo field -> useUnboxedTuples <> scanExpr field
     SECaseSolo producer arm -> useUnboxedTuples <> scanExpr producer <> scanExpr arm
     SEIntAdd w left right -> usePrims{ufIntWidths = [w]} <> scanExpr left <> scanExpr right
+    SEPrimOp1 w _ arg -> usePrims{ufIntWidths = [w]} <> scanExpr arg
+    SEPrimOp2 w _ left right -> usePrims{ufIntWidths = [w]} <> scanExpr left <> scanExpr right
+    SEUTuple rs as es -> useUnboxedTuples <> foldMap scanTy rs <> foldMap scanTy as <> foldMap scanExpr es
+    SECaseUTuple scrut res arm -> useUnboxedTuples <> scanExpr scrut <> scanTy res <> scanExpr arm
+    SEUSum rs as _ arg -> usePrims <> foldMap scanTy rs <> foldMap scanTy as <> scanExpr arg
+    SECaseUSum scrut res arms -> usePrims <> scanExpr scrut <> scanTy res <> foldMap scanExpr arms
     SEApp f a -> scanExpr f <> scanExpr a
     SETLam _ k b -> scanKind k <> scanExpr b
     SETLamMode _ _ k b -> scanKind k <> scanExpr b
@@ -404,6 +443,31 @@ emitRep = \case
     BoxedUnliftedRep -> "'BoxedRep 'Unlifted"
     LiftedSoloRep -> "'TupleRep '[ 'BoxedRep 'Lifted]"
     ZeroBitRep -> "'TupleRep '[]"
+    AddrRep -> "'AddrRep"
+    Int8Rep -> "'Int8Rep"
+    Int16Rep -> "'Int16Rep"
+    Int32Rep -> "'Int32Rep"
+    Int64Rep -> "'Int64Rep"
+    Word8Rep -> "'Word8Rep"
+    Word16Rep -> "'Word16Rep"
+    Word32Rep -> "'Word32Rep"
+    Word64Rep -> "'Word64Rep"
+
+emitScalarRep :: ScalarRep -> String
+emitScalarRep = \case
+    SIntRep -> "'IntRep"
+    SWordRep -> "'WordRep"
+    SInt8Rep -> "'Int8Rep"
+    SInt16Rep -> "'Int16Rep"
+    SInt32Rep -> "'Int32Rep"
+    SInt64Rep -> "'Int64Rep"
+    SWord8Rep -> "'Word8Rep"
+    SWord16Rep -> "'Word16Rep"
+    SWord32Rep -> "'Word32Rep"
+    SWord64Rep -> "'Word64Rep"
+    SAddrRep -> "'AddrRep"
+    SFloatRep -> "'FloatRep"
+    SDoubleRep -> "'DoubleRep"
 
 emitPrimTy :: PrimTy -> String
 emitPrimTy = \case
@@ -414,6 +478,15 @@ emitPrimTy = \case
     PDouble -> "Double#"
     PByteArray -> "ByteArray#"
     PUnit -> "(# #)"
+    PAddr -> "Addr#"
+    PInt8 -> "Int8#"
+    PInt16 -> "Int16#"
+    PInt32 -> "Int32#"
+    PInt64 -> "Int64#"
+    PWord8 -> "Word8#"
+    PWord16 -> "Word16#"
+    PWord32 -> "Word32#"
+    PWord64 -> "Word64#"
 
 emitPrimLit :: PrimLit -> String
 emitPrimLit = \case
@@ -425,11 +498,28 @@ emitPrimLit = \case
     LDouble (Bits64 b) -> show (castWord64ToDouble (fromIntegral (binaryToInteger b))) ++ "##"
     LBigNat b -> "error \"BigNat# literal " ++ show (binaryToInteger b) ++ "\""
     LUnit -> "(# #)"
+    LAddr b -> "error \"Addr# literal " ++ show (binaryToInteger b) ++ "\""
+    LInt8 (Nonnegative b) -> show (binaryToInteger b) ++ "#Int8"
+    LInt8 (Negative b) -> "(" ++ show (-(binaryToInteger b + 1)) ++ "#Int8)"
+    LInt16 (Nonnegative b) -> show (binaryToInteger b) ++ "#Int16"
+    LInt16 (Negative b) -> "(" ++ show (-(binaryToInteger b + 1)) ++ "#Int16)"
+    LInt32 (Nonnegative b) -> show (binaryToInteger b) ++ "#Int32"
+    LInt32 (Negative b) -> "(" ++ show (-(binaryToInteger b + 1)) ++ "#Int32)"
+    LInt64 (Nonnegative b) -> show (binaryToInteger b) ++ "#Int64"
+    LInt64 (Negative b) -> "(" ++ show (-(binaryToInteger b + 1)) ++ "#Int64)"
+    LWord8 b -> show (binaryToInteger b) ++ "#Word8"
+    LWord16 b -> show (binaryToInteger b) ++ "#Word16"
+    LWord32 b -> show (binaryToInteger b) ++ "#Word32"
+    LWord64 b -> show (binaryToInteger b) ++ "#Word64"
 
 emitKind :: HsPrintEnv -> SKind -> String
 emitKind _ SKType = "Type"
 emitKind _ (SKUnboxed rep) = "TYPE (" ++ emitRep rep ++ ")"
+emitKind env (SKTypeHead SortType r) = "TYPE " ++ emitTyAtom env r
+emitKind env (SKTypeHead SortConstraint r) = "CONSTRAINT " ++ emitTyAtom env r
+emitKind env (SKSort h) = emitTy env h
 emitKind env (SKTy ty) = emitTy env ty
+emitKind env (SKTyHead _ ty) = emitTy env ty
 emitKind env (SKFun _ nm k1 k2)
     | null (emitName nm) || emitName nm == "_" = emitKindAtom env k1 ++ " -> " ++ emitKind env k2
     | otherwise = "foreach (" ++ emitName nm ++ " :: " ++ emitKind env k1 ++ ") -> " ++ emitKind env k2
@@ -442,7 +532,10 @@ emitKindAtom :: HsPrintEnv -> SKind -> String
 emitKindAtom env k = case k of
     SKType -> "Type"
     SKUnboxed rep -> "(TYPE (" ++ emitRep rep ++ "))"
+    SKTypeHead{} -> "(" ++ emitKind env k ++ ")"
+    SKSort h -> emitTyAtom env h
     SKTy ty -> emitTyAtom env ty
+    SKTyHead _ ty -> emitTyAtom env ty
     SKFun{} -> "(" ++ emitKind env k ++ ")"
     SKFunTy{} -> "(" ++ emitKind env k ++ ")"
     SKCoFun{} -> "(" ++ emitKind env k ++ ")"
@@ -485,6 +578,22 @@ emitTy env = \case
     STArrMult mp a b -> emitTyApp env a ++ emitMultSuffix env mp ++ " -> " ++ emitTy env b
     STArrFlagMult _ mp a b -> emitTyApp env a ++ emitMultSuffix env mp ++ " -> " ++ emitTy env b
     STArrMode _ _ mp a b -> emitTyApp env a ++ emitMultSuffix env mp ++ " -> " ++ emitTy env b
+    STArrHead _ _ mp _ _ a b -> emitTyApp env a ++ emitMultSuffix env mp ++ " -> " ++ emitTy env b
+    STSort -> "Type"
+    STTypeHead SortType r -> "TYPE " ++ emitTyAtom env r
+    STTypeHead SortConstraint r -> "CONSTRAINT " ++ emitTyAtom env r
+    STLevity -> "Levity"
+    STLevVal LevLifted -> "'Lifted"
+    STLevVal LevUnlifted -> "'Unlifted"
+    STRuntimeRep -> "RuntimeRep"
+    STRepBoxed l -> "'BoxedRep " ++ emitTyAtom env l
+    STRepScalar sr -> emitScalarRep sr
+    STRepTuple rs -> "'TupleRep '[" ++ intercalate ", " (map (emitTy env) rs) ++ "]"
+    STRepSum rs -> "'SumRep '[" ++ intercalate ", " (map (emitTy env) rs) ++ "]"
+    STStatePrim s -> "State# " ++ emitTyAtom env s
+    STUnboxedTuple _ [] -> "(# #)"
+    STUnboxedTuple _ as -> "(# " ++ intercalate ", " (map (emitTy env) as) ++ " #)"
+    STUnboxedSum _ as -> "(# " ++ intercalate " | " (map (emitTy env) as) ++ " #)"
     t@(STAll _ _ _) -> emitForall env t
     t@(STAllFlag _ _ _ _) -> emitForall env t
     t@(STAllMode _ _ _ _ _) -> emitForall env t
@@ -657,7 +766,10 @@ renameFreeSKind :: String -> Name -> SKind -> SKind
 renameFreeSKind old new = \case
     SKType -> SKType
     SKUnboxed rep -> SKUnboxed rep
+    SKTypeHead s r -> SKTypeHead s (renameFreeSTy old new r)
+    SKSort h -> SKSort (renameFreeSTy old new h)
     SKTy ty -> SKTy (renameFreeSTy old new ty)
+    SKTyHead h ty -> SKTyHead (renameFreeSTy old new h) (renameFreeSTy old new ty)
     SKFun mf nm k1 k2 ->
         SKFun mf nm (renameFreeSKind old new k1) (if emitName nm == old then k2 else renameFreeSKind old new k2)
     SKFunTy mf nm k1 k2 ->
@@ -694,6 +806,19 @@ renameFreeSTy old new = \case
     STArrMult mp a b -> STArrMult (renameFreeSTy old new mp) (renameFreeSTy old new a) (renameFreeSTy old new b)
     STArrFlagMult mf mp a b -> STArrFlagMult (renameFreeSTy old new mf) (renameFreeSTy old new mp) (renameFreeSTy old new a) (renameFreeSTy old new b)
     STArrMode tm mf mp a b -> STArrMode tm (renameFreeSTy old new mf) (renameFreeSTy old new mp) (renameFreeSTy old new a) (renameFreeSTy old new b)
+    STArrHead tm mf mp h1 h2 a b -> STArrHead tm (renameFreeSTy old new mf) (renameFreeSTy old new mp) (renameFreeSTy old new h1) (renameFreeSTy old new h2) (renameFreeSTy old new a) (renameFreeSTy old new b)
+    STSort -> STSort
+    STTypeHead s r -> STTypeHead s (renameFreeSTy old new r)
+    STLevity -> STLevity
+    STLevVal lv -> STLevVal lv
+    STRuntimeRep -> STRuntimeRep
+    STRepBoxed l -> STRepBoxed (renameFreeSTy old new l)
+    STRepScalar sr -> STRepScalar sr
+    STRepTuple rs -> STRepTuple (map (renameFreeSTy old new) rs)
+    STRepSum rs -> STRepSum (map (renameFreeSTy old new) rs)
+    STStatePrim s -> STStatePrim (renameFreeSTy old new s)
+    STUnboxedTuple rs as -> STUnboxedTuple (map (renameFreeSTy old new) rs) (map (renameFreeSTy old new) as)
+    STUnboxedSum rs as -> STUnboxedSum (map (renameFreeSTy old new) rs) (map (renameFreeSTy old new) as)
     STAll nm k b ->
         STAll nm (renameFreeSKind old new k) (if emitName nm == old then b else renameFreeSTy old new b)
     STAllFlag mf nm k b ->
@@ -772,6 +897,12 @@ renameFreeSExpr old new = \case
     SESolo field -> SESolo (renameFreeSExpr old new field)
     SECaseSolo producer arm -> SECaseSolo (renameFreeSExpr old new producer) (renameFreeSExpr old new arm)
     SEIntAdd w left right -> SEIntAdd w (renameFreeSExpr old new left) (renameFreeSExpr old new right)
+    SEPrimOp1 w op arg -> SEPrimOp1 w op (renameFreeSExpr old new arg)
+    SEPrimOp2 w op left right -> SEPrimOp2 w op (renameFreeSExpr old new left) (renameFreeSExpr old new right)
+    SEUTuple rs as es -> SEUTuple (map (renameFreeSTy old new) rs) (map (renameFreeSTy old new) as) (map (renameFreeSExpr old new) es)
+    SECaseUTuple scrut res arm -> SECaseUTuple (renameFreeSExpr old new scrut) (renameFreeSTy old new res) (renameFreeSExpr old new arm)
+    SEUSum rs as tag arg -> SEUSum (map (renameFreeSTy old new) rs) (map (renameFreeSTy old new) as) tag (renameFreeSExpr old new arg)
+    SECaseUSum scrut res arms -> SECaseUSum (renameFreeSExpr old new scrut) (renameFreeSTy old new res) (map (renameFreeSExpr old new) arms)
     SEApp f a -> SEApp (renameFreeSExpr old new f) (renameFreeSExpr old new a)
     SETLam nm k b ->
         SETLam nm (renameFreeSKind old new k) (if emitName nm == old then b else renameFreeSExpr old new b)
@@ -1139,6 +1270,13 @@ emitExpr env ind = \case
                 ++ " of { dhcore_add_right# -> (+#) "
                 ++ leftBinder
                 ++ " dhcore_add_right# } })"
+    SEPrimOp1 _ op _ -> "error \"primop1 " ++ show op ++ "\""
+    SEPrimOp2 _ op _ _ -> "error \"primop2 " ++ show op ++ "\""
+    SEUTuple _ _ [] -> "(# #)"
+    SEUTuple _ _ es -> "(# " ++ intercalate ", " (map (emitExpr env ind) es) ++ " #)"
+    SECaseUTuple scrut _ _ -> "error \"caseUTuple " ++ take 32 (emitExpr env ind scrut) ++ "\""
+    SEUSum _ _ _ _ -> "error \"usum\""
+    SECaseUSum _ _ _ -> "error \"caseUSum\""
     SEApp f a -> emitExprApp env ind f ++ " " ++ emitExprAtom env a
     SETLam nm _ b -> "(\\" ++ "@" ++ emitName nm ++ " -> " ++ emitExpr env ind b ++ ")"
     SETLamMode _ nm _ b -> "(\\" ++ "@" ++ emitName nm ++ " -> " ++ emitExpr env ind b ++ ")"

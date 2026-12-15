@@ -26,6 +26,17 @@ import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Fresh (freshFlagTy)
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
 import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
+import DHCore.Dep.Prim.Ops (
+    ArithOp (..),
+    BitOp (..),
+    BitWidth (..),
+    CmpOp (..),
+    PrimOp1 (..),
+    PrimOp2 (..),
+    primOp1ResTy,
+    primOp2ResTy,
+ )
+import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), ScalarRep (..), SortTyCon (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..), caseFieldMult, galtTy)
 import DHCore.Dep.Syntax (
     Arg (..),
@@ -37,6 +48,7 @@ import DHCore.Dep.Syntax (
     Expr (..),
     IntWidth (..),
     KCo (..),
+    KTyClass (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
@@ -51,6 +63,8 @@ import DHCore.Dep.Syntax (
     TermMode (..),
     Ty (..),
     closeCoInftyTy,
+    kType,
+    primRepTy,
     reflect,
     revTys,
     shiftArgs,
@@ -60,10 +74,12 @@ import DHCore.Dep.Syntax (
     substParamsD,
     substParamsKindD,
     substTy,
+    tArrLifted,
     tConApp,
     tConSpine,
     termRepl,
     tyArgs,
+    typeHeadLifted,
     typeRepl,
     unreflect,
  )
@@ -118,6 +134,32 @@ reservedUpper =
         , "SizeSub#"
         , "Delayed"
         , "ExtDelayed"
+        , "SORT"
+        , "TYPE"
+        , "CONSTRAINT"
+        , "KSort"
+        , "KTyHead"
+        , "Levity"
+        , "Lifted"
+        , "Unlifted"
+        , "RuntimeRep"
+        , "BoxedRep"
+        , "TupleRep"
+        , "SumRep"
+        , "State#"
+        , "UTuple#"
+        , "USum#"
+        , "ArrHead"
+        , "ZeroBitRep"
+        , "AddrRep"
+        , "Int8Rep"
+        , "Int16Rep"
+        , "Int32Rep"
+        , "Int64Rep"
+        , "Word8Rep"
+        , "Word16Rep"
+        , "Word32Rep"
+        , "Word64Rep"
         ]
 
 reservedLower :: Set.Set String
@@ -298,6 +340,27 @@ coKeywords =
         , "sizeExtLeCo"
         , "sizeOrdLCo"
         , "sizeOrdRCo"
+        , "typeHead"
+        , "constraintHead"
+        , "typeHeadRep"
+        , "repBoxed"
+        , "repBoxedLev"
+        , "repTuple"
+        , "repTupleNth"
+        , "repSum"
+        , "repSumNth"
+        , "statePrim"
+        , "statePrimDom"
+        , "utupleCo"
+        , "utupleRepNth"
+        , "utupleElemNth"
+        , "usumCo"
+        , "usumRepNth"
+        , "usumElemNth"
+        , "utupleRCo"
+        , "utupleElemRCo"
+        , "usumRCo"
+        , "usumElemRCo"
         , "sizeSubCo"
         , "sizeSubLCo"
         , "sizeSubRCo"
@@ -524,7 +587,7 @@ inferExprTy env sc = \case
     ELit lit -> Just (TPrim (litPrimTy lit))
     ECon d _ ts _ _ _ _ -> Just (tConApp d ts)
     EApp f a -> case inferExprTy env sc f of
-        Just (TArr _ _ _ _ cod) -> Just cod
+        Just (TArr _ _ _ _ _ _ cod) -> Just cod
         Just (TPi _ _ _ _ cod) -> Just (substTy Zero (termRepl a) cod)
         _ -> Nothing
     ETApp f t -> case inferExprTy env sc f of
@@ -541,9 +604,15 @@ inferExprTy env sc = \case
     ECaseMatch _ resTy _ _ -> Just resTy
     ESolo field -> TSolo <$> inferExprTy env sc field
     ECaseSolo _ arm -> case inferExprTy env sc arm of
-        Just (TArr _ _ _ _ cod) -> Just cod
+        Just (TArr _ _ _ _ _ _ cod) -> Just cod
         _ -> Nothing
     EIntAdd _ _ _ -> Just (TPrim PInt)
+    EPrimOp1 _ op _ -> Just (TPrim (primOp1ResTy op))
+    EPrimOp2 _ op _ _ -> Just (TPrim (primOp2ResTy op))
+    EUTuple rs ts _ -> Just (TUnboxedTuple rs ts)
+    ECaseUTuple _ resTy _ -> Just resTy
+    EUSum rs ts _ _ -> Just (TUnboxedSum rs ts)
+    ECaseUSum _ resTy _ -> Just resTy
     ECaseLit _ resTy _ _ _ -> Just resTy
     EUnpack _ _ _ resTy _ -> Just resTy
     EUnpackCase _ _ resTy _ -> Just resTy
@@ -558,13 +627,13 @@ inferExprTy env sc = \case
     ECastR e rco -> inferRCoRhs env sc e rco
     ESubMult _ sc' -> inferSubMultCoRhs sc'
     ELam tm mp a body ->
-        fmap (TArr tm (TTm (EMatch Unmatchable)) mp a . shiftTyMinus1) (inferExprTy env (pushLocal "_" (Just a) sc) body)
+        fmap (\cod -> TArr tm (TTm (EMatch Unmatchable)) mp (surfaceHeadOf a) (surfaceHeadOf cod) a cod) (fmap shiftTyMinus1 (inferExprTy env (pushLocal "_" (Just a) sc) body))
     ELamR tm vis mp a body ->
         fmap (TPi tm vis mp a) (inferExprTy env (pushLocal "_" (Just a) sc) body)
     ETLam tm k body ->
         fmap (TAll tm (TTm (EMatch Unmatchable)) k) (inferExprTy env (pushLocal "_" Nothing sc) body)
     ECoLam l r body ->
-        fmap (TCoArr KType KType l r) (inferExprTy env (pushLocal "_" Nothing sc) body)
+        fmap (TCoArr kType kType l r) (inferExprTy env (pushLocal "_" Nothing sc) body)
     ECoLamR l r body ->
         fmap (TCoArrR l r) (inferExprTy env (pushLocal "_" Nothing sc) body)
     EUnpackPack{} -> Nothing
@@ -600,6 +669,24 @@ litPrimTy = \case
     LDouble _ -> PDouble
     LBigNat _ -> PByteArray
     LUnit -> PUnit
+    LAddr _ -> PAddr
+    LInt8 _ -> PInt8
+    LInt16 _ -> PInt16
+    LInt32 _ -> PInt32
+    LInt64 _ -> PInt64
+    LWord8 _ -> PWord8
+    LWord16 _ -> PWord16
+    LWord32 _ -> PWord32
+    LWord64 _ -> PWord64
+
+surfaceHeadOf :: Ty -> Ty
+surfaceHeadOf = \case
+    TPrim p -> TTypeHead SortType (primRepTy p)
+    TSolo _ -> TTypeHead SortType (TRepTuple [TRepBoxed (TLevVal LevLifted)])
+    TStatePrim _ -> TTypeHead SortType (TRepTuple [])
+    TUnboxedTuple rs _ -> TTypeHead SortType (TRepTuple rs)
+    TUnboxedSum rs _ -> TTypeHead SortType (TRepSum rs)
+    _ -> typeHeadLifted
 
 shiftTyMinus1 :: Ty -> Ty
 shiftTyMinus1 = substTy Zero (typeRepl TMatchability)
@@ -640,8 +727,8 @@ inferRCoRhs env sc e = \case
 inferSubMultCoLhs :: SubMultCo -> Maybe Ty
 inferSubMultCoLhs = \case
     SMCoRefl t -> Just t
-    SMCoOne tm mf _ a b -> Just (TArr tm mf TMultOne a b)
-    SMCoArr tm mf mp sc1 sc2 -> TArr tm mf mp <$> inferSubMultCoRhs sc1 <*> inferSubMultCoLhs sc2
+    SMCoOne tm mf _ a b -> Just (tArrLifted tm mf TMultOne a b)
+    SMCoArr tm mf mp sc1 sc2 -> tArrLifted tm mf mp <$> inferSubMultCoRhs sc1 <*> inferSubMultCoLhs sc2
     SMCoAll tm mf k sc -> TAll tm mf k <$> inferSubMultCoLhs sc
     SMCoPi tm vis mp a sc -> TPi tm vis mp a <$> inferSubMultCoLhs sc
     SMCoTrans sc1 _ -> inferSubMultCoLhs sc1
@@ -649,8 +736,8 @@ inferSubMultCoLhs = \case
 inferSubMultCoRhs :: SubMultCo -> Maybe Ty
 inferSubMultCoRhs = \case
     SMCoRefl t -> Just t
-    SMCoOne tm mf w a b -> Just (TArr tm mf w a b)
-    SMCoArr tm mf mp sc1 sc2 -> TArr tm mf mp <$> inferSubMultCoLhs sc1 <*> inferSubMultCoRhs sc2
+    SMCoOne tm mf w a b -> Just (tArrLifted tm mf w a b)
+    SMCoArr tm mf mp sc1 sc2 -> tArrLifted tm mf mp <$> inferSubMultCoLhs sc1 <*> inferSubMultCoRhs sc2
     SMCoAll tm mf k sc -> TAll tm mf k <$> inferSubMultCoRhs sc
     SMCoPi tm vis mp a sc -> TPi tm vis mp a <$> inferSubMultCoRhs sc
     SMCoTrans _ sc2 -> inferSubMultCoRhs sc2
@@ -683,15 +770,88 @@ varFreeInSlots target (slot : rest) = case slot of
 -- Rendering primitives, flags, kinds, types, coercions, and expressions
 --------------------------------------------------------------------------------
 
-renderRep :: UnliftedRep -> String
-renderRep = \case
-    IntRep -> "IntRep"
-    WordRep -> "WordRep"
-    FloatRep -> "FloatRep"
-    DoubleRep -> "DoubleRep"
-    BoxedUnliftedRep -> "BoxedUnliftedRep"
-    LiftedSoloRep -> "LiftedSoloRep"
-    ZeroBitRep -> "ZeroBitRep"
+renderScalarRep :: ScalarRep -> String
+renderScalarRep = \case
+    SIntRep -> "IntRep"
+    SWordRep -> "WordRep"
+    SInt8Rep -> "Int8Rep"
+    SInt16Rep -> "Int16Rep"
+    SInt32Rep -> "Int32Rep"
+    SInt64Rep -> "Int64Rep"
+    SWord8Rep -> "Word8Rep"
+    SWord16Rep -> "Word16Rep"
+    SWord32Rep -> "Word32Rep"
+    SWord64Rep -> "Word64Rep"
+    SAddrRep -> "AddrRep"
+    SFloatRep -> "FloatRep"
+    SDoubleRep -> "DoubleRep"
+
+renderBitWidth :: BitWidth -> String
+renderBitWidth = \case
+    W8 -> "8"
+    W16 -> "16"
+    W32 -> "32"
+    W64 -> "64"
+
+renderArithOp :: ArithOp -> String
+renderArithOp = \case
+    ArithAdd -> "add"
+    ArithSub -> "sub"
+    ArithMul -> "mul"
+
+renderBitOp :: BitOp -> String
+renderBitOp = \case
+    BitAnd -> "and"
+    BitOr -> "or"
+    BitXor -> "xor"
+
+renderCmpOp :: CmpOp -> String
+renderCmpOp = \case
+    CmpEq -> "eq"
+    CmpNe -> "ne"
+    CmpLt -> "lt"
+    CmpLe -> "le"
+    CmpGt -> "gt"
+    CmpGe -> "ge"
+
+renderPrimOp1 :: PrimOp1 -> String
+renderPrimOp1 = \case
+    OpIntNeg -> "intNeg"
+    OpWordNot -> "wordNot"
+    OpInt2Word -> "int2Word"
+    OpWord2Int -> "word2Int"
+    OpOrd -> "ord"
+    OpIntSNeg w -> "intSNeg " ++ renderBitWidth w
+    OpIntToIntS w -> "intToIntS " ++ renderBitWidth w
+    OpIntSToInt w -> "intSToInt " ++ renderBitWidth w
+    OpIntSToWordS w -> "intSToWordS " ++ renderBitWidth w
+    OpWordSNot w -> "wordSNot " ++ renderBitWidth w
+    OpWordToWordS w -> "wordToWordS " ++ renderBitWidth w
+    OpWordSToWord w -> "wordSToWord " ++ renderBitWidth w
+    OpWordSToIntS w -> "wordSToIntS " ++ renderBitWidth w
+    OpFloatToWord32 -> "floatToWord32"
+    OpWord32ToFloat -> "word32ToFloat"
+    OpDoubleToWord64 -> "doubleToWord64"
+    OpWord64ToDouble -> "word64ToDouble"
+
+renderPrimOp2 :: PrimOp2 -> String
+renderPrimOp2 = \case
+    OpIntArith o -> "intArith " ++ renderArithOp o
+    OpIntCmp o -> "intCmp " ++ renderCmpOp o
+    OpWordArith o -> "wordArith " ++ renderArithOp o
+    OpWordBit o -> "wordBit " ++ renderBitOp o
+    OpWordCmp o -> "wordCmp " ++ renderCmpOp o
+    OpIntSArith w o -> "intSArith " ++ renderBitWidth w ++ " " ++ renderArithOp o
+    OpIntSCmp w o -> "intSCmp " ++ renderBitWidth w ++ " " ++ renderCmpOp o
+    OpWordSArith w o -> "wordSArith " ++ renderBitWidth w ++ " " ++ renderArithOp o
+    OpWordSBit w o -> "wordSBit " ++ renderBitWidth w ++ " " ++ renderBitOp o
+    OpWordSCmp w o -> "wordSCmp " ++ renderBitWidth w ++ " " ++ renderCmpOp o
+    OpCharCmp o -> "charCmp " ++ renderCmpOp o
+    OpAddrPlus -> "addrPlus"
+    OpAddrMinus -> "addrMinus"
+    OpAddrCmp o -> "addrCmp " ++ renderCmpOp o
+    OpFloatCmp o -> "floatCmp " ++ renderCmpOp o
+    OpDoubleCmp o -> "doubleCmp " ++ renderCmpOp o
 
 renderPrimTy :: PrimTy -> String
 renderPrimTy = \case
@@ -702,6 +862,15 @@ renderPrimTy = \case
     PDouble -> "Double#"
     PByteArray -> "ByteArray#"
     PUnit -> "Unit#"
+    PAddr -> "Addr#"
+    PInt8 -> "Int8#"
+    PInt16 -> "Int16#"
+    PInt32 -> "Int32#"
+    PInt64 -> "Int64#"
+    PWord8 -> "Word8#"
+    PWord16 -> "Word16#"
+    PWord32 -> "Word32#"
+    PWord64 -> "Word64#"
 
 renderPrimLit :: PrimLit -> String
 renderPrimLit = \case
@@ -713,6 +882,19 @@ renderPrimLit = \case
     LDouble (Bits64 b) -> "lit double " ++ show (binaryToInteger b)
     LBigNat b -> "lit bignat " ++ show (binaryToInteger b)
     LUnit -> "lit unit"
+    LAddr b -> "lit addr " ++ show (binaryToInteger b)
+    LInt8 (Nonnegative b) -> "lit int8 " ++ show (binaryToInteger b)
+    LInt8 (Negative b) -> "lit neg8 " ++ show (binaryToInteger b + 1)
+    LInt16 (Nonnegative b) -> "lit int16 " ++ show (binaryToInteger b)
+    LInt16 (Negative b) -> "lit neg16 " ++ show (binaryToInteger b + 1)
+    LInt32 (Nonnegative b) -> "lit int32 " ++ show (binaryToInteger b)
+    LInt32 (Negative b) -> "lit neg32 " ++ show (binaryToInteger b + 1)
+    LInt64 (Nonnegative b) -> "lit int64 " ++ show (binaryToInteger b)
+    LInt64 (Negative b) -> "lit neg64 " ++ show (binaryToInteger b + 1)
+    LWord8 b -> "lit word8 " ++ show (binaryToInteger b)
+    LWord16 b -> "lit word16 " ++ show (binaryToInteger b)
+    LWord32 b -> "lit word32 " ++ show (binaryToInteger b)
+    LWord64 b -> "lit word64 " ++ show (binaryToInteger b)
 
 renderRetVis :: RetVis -> String
 renderRetVis = \case
@@ -786,13 +968,19 @@ isSimpleKindAtom = \case
 
 renderKind :: RenderEnv -> Scope -> Kind -> Either String String
 renderKind env sc = \case
-    KType -> Right "Type"
-    KUnboxed rep -> Right ("Unboxed " ++ renderRep rep)
-    KTy t
+    KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) -> Right "Type"
+    KTy KClassSort (TTypeHead SortType r) -> ("TYPE " ++) <$> renderTyAtom env sc r
+    KTy KClassSort (TTypeHead SortConstraint r) -> ("CONSTRAINT " ++) <$> renderTyAtom env sc r
+    KTy KClassSort h -> ("KSort " ++) <$> renderTyAtom env sc h
+    KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) t
         | isSimpleKindTy t -> renderTy env sc t
         | otherwise -> do
             ts <- renderTy env sc t
             Right ("KTy (" ++ ts ++ ")")
+    KTy (KClassVal h) t -> do
+        sh <- renderTyAtom env sc h
+        st <- renderTyAtom env sc t
+        Right ("KTyHead " ++ sh ++ " " ++ st)
     KFun mf k1 k2
         | isMatchableTy mf && not (varFreeInKind 0 k2) -> do
             s1 <- renderKindArrowLhs env sc k1
@@ -819,13 +1007,14 @@ renderKind env sc = \case
 -- | Render a kind on the left-hand side of @->@ so 'isKindParenPrefix' stays true.
 renderKindArrowLhs :: RenderEnv -> Scope -> Kind -> Either String String
 renderKindArrowLhs env sc = \case
-    KType -> Right "Type"
-    KUnboxed rep -> Right ("Unboxed " ++ renderRep rep)
-    KTy t
+    KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) -> Right "Type"
+    k@(KTy KClassSort _) -> (\s -> "(" ++ s ++ ")") <$> renderKind env sc k
+    KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) t
         | isSimpleKindTy t -> renderTy env sc t
         | otherwise -> do
             ts <- renderTy env sc t
             Right ("KTy (" ++ ts ++ ")")
+    k@(KTy (KClassVal _) _) -> (\s -> "(" ++ s ++ ")") <$> renderKind env sc k
     KFun mf k1 k2
         | isMatchableTy mf -> do
             let nm = freshLocal "k" sc
@@ -844,11 +1033,12 @@ renderKindArrowLhs env sc = \case
 
 renderKindAtom :: RenderEnv -> Scope -> Kind -> Either String String
 renderKindAtom env sc k = case k of
-    KType -> Right "Type"
-    KUnboxed rep -> Right ("Unboxed " ++ renderRep rep)
-    KTy t -> do
+    KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) -> Right "Type"
+    KTy KClassSort _ -> (\s -> "(" ++ s ++ ")") <$> renderKind env sc k
+    KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) t -> do
         ts <- renderTyAtom env sc t
         Right ("KTy " ++ ts)
+    KTy (KClassVal _) _ -> (\s -> "(" ++ s ++ ")") <$> renderKind env sc k
     KFun{} -> do
         ks <- renderKind env sc k
         Right ("(" ++ ks ++ ")")
@@ -874,32 +1064,62 @@ renderTy env sc = \case
         fs <- renderTyApp env sc f
         as <- renderTyAtom env sc a
         Right (fs ++ " " ++ as)
-    TArr tm mf mp a b -> do
-        sa <- renderTyApp env sc a
-        sb <- renderTy env sc b
-        let mTag = case tm of
-                ModeP -> ""
-                ModeL -> " %L"
-        if isManyTy mp
-            then
-                if isUnmatchableTy mf
-                    then Right (sa ++ mTag ++ " -> " ++ sb)
-                    else
-                        if isMatchableTy mf
-                            then Right (sa ++ mTag ++ " ->M " ++ sb)
-                            else do
-                                smf <- renderTyAtom env sc mf
-                                Right (sa ++ mTag ++ " ->@ " ++ smf ++ " " ++ sb)
-            else do
-                ms <- renderMultSuffix env sc mp
-                if isUnmatchableTy mf
-                    then Right (sa ++ ms ++ mTag ++ " -> " ++ sb)
-                    else
-                        if isMatchableTy mf
-                            then Right (sa ++ ms ++ mTag ++ " ->M " ++ sb)
-                            else do
-                                smf <- renderTyAtom env sc mf
-                                Right (sa ++ ms ++ mTag ++ " ->@ " ++ smf ++ " " ++ sb)
+    TArr tm mf mp h1 h2 a b
+        | h1 == surfaceHeadOf a && h2 == surfaceHeadOf b -> do
+            sa <- renderTyApp env sc a
+            sb <- renderTy env sc b
+            let mTag = case tm of
+                    ModeP -> ""
+                    ModeL -> " %L"
+            if isManyTy mp
+                then
+                    if isUnmatchableTy mf
+                        then Right (sa ++ mTag ++ " -> " ++ sb)
+                        else
+                            if isMatchableTy mf
+                                then Right (sa ++ mTag ++ " ->M " ++ sb)
+                                else do
+                                    smf <- renderTyAtom env sc mf
+                                    Right (sa ++ mTag ++ " ->@ " ++ smf ++ " " ++ sb)
+                else do
+                    ms <- renderMultSuffix env sc mp
+                    if isUnmatchableTy mf
+                        then Right (sa ++ ms ++ mTag ++ " -> " ++ sb)
+                        else
+                            if isMatchableTy mf
+                                then Right (sa ++ ms ++ mTag ++ " ->M " ++ sb)
+                                else do
+                                    smf <- renderTyAtom env sc mf
+                                    Right (sa ++ ms ++ mTag ++ " ->@ " ++ smf ++ " " ++ sb)
+        | otherwise -> do
+            let tmStr = renderModeTag tm
+            smf <- renderTyAtom env sc mf
+            smp <- renderTyAtom env sc mp
+            sh1 <- renderTyAtom env sc h1
+            sh2 <- renderTyAtom env sc h2
+            sa <- renderTyAtom env sc a
+            sb <- renderTyAtom env sc b
+            Right ("ArrHead " ++ tmStr ++ unwords [smf, smp, sh1, sh2, sa, sb])
+    TSort -> Right "SORT"
+    TTypeHead SortType r -> ("TYPE " ++) <$> renderTyAtom env sc r
+    TTypeHead SortConstraint r -> ("CONSTRAINT " ++) <$> renderTyAtom env sc r
+    TLevity -> Right "Levity"
+    TLevVal LevLifted -> Right "Lifted"
+    TLevVal LevUnlifted -> Right "Unlifted"
+    TRuntimeRep -> Right "RuntimeRep"
+    TRepBoxed l -> ("BoxedRep " ++) <$> renderTyAtom env sc l
+    TRepScalar sr -> Right (renderScalarRep sr)
+    TRepTuple rs -> (\ss -> "TupleRep " ++ renderBraceList ss) <$> traverse (renderTy env sc) rs
+    TRepSum rs -> (\ss -> "SumRep " ++ renderBraceList ss) <$> traverse (renderTy env sc) rs
+    TStatePrim s -> ("State# " ++) <$> renderTyAtom env sc s
+    TUnboxedTuple rs as -> do
+        srs <- traverse (renderTy env sc) rs
+        sas <- traverse (renderTy env sc) as
+        Right ("UTuple# " ++ renderBraceList srs ++ " " ++ renderBraceList sas)
+    TUnboxedSum rs as -> do
+        srs <- traverse (renderTy env sc) rs
+        sas <- traverse (renderTy env sc) as
+        Right ("USum# " ++ renderBraceList srs ++ " " ++ renderBraceList sas)
     TAll tm mf k b -> do
         let nm = freshLocal "a" sc
             tmStr = renderModeTag tm
@@ -926,7 +1146,8 @@ renderTy env sc = \case
         sr <- renderTy env sc r
         sb <- renderTy env (pushLocal nm Nothing sc) b
         case (k1, k2) of
-            (KType, KType) -> Right ("(" ++ nm ++ " :: " ++ sl ++ " ~ " ++ sr ++ ") => " ++ sb)
+            (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))), KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) ->
+                Right ("(" ++ nm ++ " :: " ++ sl ++ " ~ " ++ sr ++ ") => " ++ sb)
             _ -> do
                 sk1 <- renderKindAtom env sc k1
                 sk2 <- renderKindAtom env sc k2
@@ -1022,6 +1243,12 @@ renderTyApp env sc t = case t of
     TExtSize -> Right "ExtSize"
     TSize0 -> Right "Size0"
     TSizeInfty -> Right "Infty"
+    TSort -> Right "SORT"
+    TLevity -> Right "Levity"
+    TLevVal LevLifted -> Right "Lifted"
+    TLevVal LevUnlifted -> Right "Unlifted"
+    TRuntimeRep -> Right "RuntimeRep"
+    TRepScalar sr -> Right (renderScalarRep sr)
     TPrim p -> Right (renderPrimTy p)
     TCon{} -> renderTy env sc t
     TApp{} -> renderTy env sc t
@@ -1041,6 +1268,12 @@ renderTyAtom env sc t = case t of
     TExtSize -> Right "ExtSize"
     TSize0 -> Right "Size0"
     TSizeInfty -> Right "Infty"
+    TSort -> Right "SORT"
+    TLevity -> Right "Levity"
+    TLevVal LevLifted -> Right "Lifted"
+    TLevVal LevUnlifted -> Right "Unlifted"
+    TRuntimeRep -> Right "RuntimeRep"
+    TRepScalar sr -> Right (renderScalarRep sr)
     TPrim p -> Right (renderPrimTy p)
     TCon{} -> renderTy env sc t
     TPro d j [] [] -> ("'" ++) <$> lookupConName env d j
@@ -1333,6 +1566,29 @@ renderCo env sc = \case
         s1 <- renderCoAtom env sc c1
         s2 <- renderCoAtom env sc c2
         Right ("absurdCo " ++ sr ++ " " ++ s1 ++ " " ++ s2)
+    CoTypeHead SortType c -> ("typeHead " ++) <$> renderCoAtom env sc c
+    CoTypeHead SortConstraint c -> ("constraintHead " ++) <$> renderCoAtom env sc c
+    CoTypeHeadRep c -> ("typeHeadRep " ++) <$> renderCoAtom env sc c
+    CoRepBoxed c -> ("repBoxed " ++) <$> renderCoAtom env sc c
+    CoRepBoxedLev c -> ("repBoxedLev " ++) <$> renderCoAtom env sc c
+    CoRepTuple cs -> (\ss -> "repTuple " ++ renderBraceList ss) <$> traverse (renderCo env sc) cs
+    CoRepTupleNth k c -> (\s -> "repTupleNth " ++ show (natToInt k) ++ " " ++ s) <$> renderCoAtom env sc c
+    CoRepSum cs -> (\ss -> "repSum " ++ renderBraceList ss) <$> traverse (renderCo env sc) cs
+    CoRepSumNth k c -> (\s -> "repSumNth " ++ show (natToInt k) ++ " " ++ s) <$> renderCoAtom env sc c
+    CoStatePrim c -> ("statePrim " ++) <$> renderCoAtom env sc c
+    CoStatePrimDom c -> ("statePrimDom " ++) <$> renderCoAtom env sc c
+    CoUTuple rcs ecs -> do
+        srcs <- traverse (renderCo env sc) rcs
+        secs <- traverse (renderCo env sc) ecs
+        Right ("utupleCo " ++ renderBraceList srcs ++ " " ++ renderBraceList secs)
+    CoUTupleRepNth k c -> (\s -> "utupleRepNth " ++ show (natToInt k) ++ " " ++ s) <$> renderCoAtom env sc c
+    CoUTupleElemNth k c -> (\s -> "utupleElemNth " ++ show (natToInt k) ++ " " ++ s) <$> renderCoAtom env sc c
+    CoUSum rcs ecs -> do
+        srcs <- traverse (renderCo env sc) rcs
+        secs <- traverse (renderCo env sc) ecs
+        Right ("usumCo " ++ renderBraceList srcs ++ " " ++ renderBraceList secs)
+    CoUSumRepNth k c -> (\s -> "usumRepNth " ++ show (natToInt k) ++ " " ++ s) <$> renderCoAtom env sc c
+    CoUSumElemNth k c -> (\s -> "usumElemNth " ++ show (natToInt k) ++ " " ++ s) <$> renderCoAtom env sc c
     CoSizeUp c -> ("sizeUpCo " ++) <$> renderCoAtom env sc c
     CoSizeUpDom c -> ("sizeUpDomCo " ++) <$> renderCoAtom env sc c
     CoSizeMax c1 c2 -> do
@@ -1556,6 +1812,16 @@ renderRCo env sc = \case
         Right ("sizeArr " ++ sc' ++ " " ++ sr)
     RCoSizeArrCod r -> ("sizeArrCod " ++) <$> renderRCoAtom env sc r
     RCoSoloField r -> ("soloField " ++) <$> renderRCoAtom env sc r
+    RCoUTuple rs rcs -> do
+        srs <- traverse (renderTy env sc) rs
+        srcs <- traverse (renderRCo env sc) rcs
+        Right ("utupleRCo " ++ renderBraceList srs ++ " " ++ renderBraceList srcs)
+    RCoUTupleElem k r -> (\s -> "utupleElemRCo " ++ show (natToInt k) ++ " " ++ s) <$> renderRCoAtom env sc r
+    RCoUSum rs rcs -> do
+        srs <- traverse (renderTy env sc) rs
+        srcs <- traverse (renderRCo env sc) rcs
+        Right ("usumRCo " ++ renderBraceList srs ++ " " ++ renderBraceList srcs)
+    RCoUSumElem k r -> (\s -> "usumElemRCo " ++ show (natToInt k) ++ " " ++ s) <$> renderRCoAtom env sc r
 
 renderRCoAtom :: RenderEnv -> Scope -> RCo -> Either String String
 renderRCoAtom env sc = \case
@@ -1840,7 +2106,7 @@ peelCaseAlt q (SSizeOrd rel s l rt : slots) argEnv r sc (ESizeOrdLam pGot inner)
                 (nms, sc', body) <- peelCaseAlt (shiftTy Zero q) slots argEnv' (shiftTy Zero r) (pushLocal nm (Just pGot) sc) inner
                 Just (nm : nms, sc', body)
 peelCaseAlt q (SPrimField p : slots) argEnv r sc (ELam ModeP mpGot argTyGot inner)
-    | mpGot == TMultMany && argTyGot == TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TMatchability (TPrim p) =
+    | mpGot == TMultMany && argTyGot == TArr ModeP (TTm (EMatch Unmatchable)) TMultMany typeHeadLifted (TTypeHead SortType (primRepTy p)) TMatchability (TPrim p) =
         let nm = freshLocal "p" sc
             argEnv' = shiftArgs Zero argEnv
          in do
@@ -2152,6 +2418,33 @@ renderExpr env sc = \case
         sLeft <- renderExprAtom env sc left
         sRight <- renderExprAtom env sc right
         Right ("@intAdd " ++ renderWidth width ++ " " ++ sLeft ++ " " ++ sRight)
+    EPrimOp1 width op arg -> do
+        sArg <- renderExprAtom env sc arg
+        Right ("@primop1 " ++ renderWidth width ++ " " ++ renderPrimOp1 op ++ " " ++ sArg)
+    EPrimOp2 width op left right -> do
+        sLeft <- renderExprAtom env sc left
+        sRight <- renderExprAtom env sc right
+        Right ("@primop2 " ++ renderWidth width ++ " " ++ renderPrimOp2 op ++ " " ++ sLeft ++ " " ++ sRight)
+    EUTuple rs as es -> do
+        srs <- traverse (renderTy env sc) rs
+        sas <- traverse (renderTy env sc) as
+        ses <- traverse (renderExpr env sc) es
+        Right ("@utuple " ++ renderBraceList srs ++ " " ++ renderBraceList sas ++ " " ++ renderBraceList ses)
+    ECaseUTuple scrut resTy arm -> do
+        sScrut <- renderExprAtom env sc scrut
+        sRes <- renderTyAtom env sc resTy
+        sArm <- renderExprAtom env sc arm
+        Right ("@caseUTuple " ++ sScrut ++ " " ++ sRes ++ " " ++ sArm)
+    EUSum rs as tag arg -> do
+        srs <- traverse (renderTy env sc) rs
+        sas <- traverse (renderTy env sc) as
+        sArg <- renderExprAtom env sc arg
+        Right ("@usum " ++ renderBraceList srs ++ " " ++ renderBraceList sas ++ " " ++ show (natToInt tag) ++ " " ++ sArg)
+    ECaseUSum scrut resTy arms -> do
+        sScrut <- renderExprAtom env sc scrut
+        sRes <- renderTyAtom env sc resTy
+        sArms <- traverse (renderExpr env sc) arms
+        Right ("@caseUSum " ++ sScrut ++ " " ++ sRes ++ " " ++ renderBraceList sArms)
     ECaseLit scrut resTy lits alts defAlt -> do
         if length lits /= length alts
             then Left "mismatched ECaseLit keys and branches"
@@ -2353,7 +2646,8 @@ renderConSlots env sc retStr (slot : rest) = case slot of
         sr <- renderTy env sc r
         tailStr <- renderConSlots env (pushLocal nm Nothing sc) retStr rest
         case (k1, k2) of
-            (KType, KType) -> Right ("(" ++ nm ++ " :: " ++ sl ++ " ~ " ++ sr ++ ") => " ++ tailStr)
+            (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))), KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) ->
+                Right ("(" ++ nm ++ " :: " ++ sl ++ " ~ " ++ sr ++ ") => " ++ tailStr)
             _ -> do
                 sk1 <- renderKindAtom env sc k1
                 sk2 <- renderKindAtom env sc k2

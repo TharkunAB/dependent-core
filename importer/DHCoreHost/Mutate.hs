@@ -15,7 +15,7 @@ module DHCoreHost.Mutate (
 ) where
 
 import Control.Applicative ((<|>))
-import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), litType)
+import DHCore.Dep.Prim (PrimTy (..), litType)
 import DHCore.Dep.Syntax (
     CloseCoTarget (..),
     Co (..),
@@ -23,15 +23,21 @@ import DHCore.Dep.Syntax (
     ExistsFlag (..),
     Expr (..),
     KCo (..),
+    KTyClass (..),
     Kind (..),
+    LevityVal (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
     RetVis (..),
+    ScalarRep (..),
     SizeSubEv (..),
+    SortTyCon (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
+    isLiftedTypeHead,
+    kType,
     shiftE,
     shiftTy,
     tConSpine,
@@ -114,6 +120,22 @@ isReflKernelCo rvs co = case co of
     CoGReflFun _ _ -> False
     CoKindDom k -> isReflKernelKCo rvs k
     CoTLam _ kco cb -> isReflKernelKCo rvs kco && isReflKernelCo (map Succ rvs) cb
+    CoTypeHead _ c -> isReflKernelCo rvs c
+    CoTypeHeadRep c -> isReflKernelCo rvs c
+    CoRepBoxed c -> isReflKernelCo rvs c
+    CoRepBoxedLev c -> isReflKernelCo rvs c
+    CoRepTuple cs -> all (isReflKernelCo rvs) cs
+    CoRepTupleNth _ c -> isReflKernelCo rvs c
+    CoRepSum cs -> all (isReflKernelCo rvs) cs
+    CoRepSumNth _ c -> isReflKernelCo rvs c
+    CoStatePrim c -> isReflKernelCo rvs c
+    CoStatePrimDom c -> isReflKernelCo rvs c
+    CoUTuple rcs ecs -> all (isReflKernelCo rvs) rcs && all (isReflKernelCo rvs) ecs
+    CoUTupleRepNth _ c -> isReflKernelCo rvs c
+    CoUTupleElemNth _ c -> isReflKernelCo rvs c
+    CoUSum rcs ecs -> all (isReflKernelCo rvs) rcs && all (isReflKernelCo rvs) ecs
+    CoUSumRepNth _ c -> isReflKernelCo rvs c
+    CoUSumElemNth _ c -> isReflKernelCo rvs c
     CoAbsurd dr c1 c2 -> isReflKernelCo rvs dr && c1 == c2
     _ -> False
 
@@ -151,6 +173,10 @@ isReflKernelRCo rvs rco = case rco of
     RCoCoInst c _ -> isReflKernelRCo rvs c
     RCoSizeArr c r -> isReflKernelCo rvs c && isReflKernelRCo rvs r
     RCoSizeArrCod r -> isReflKernelRCo rvs r
+    RCoUTuple _ rcs -> all (isReflKernelRCo rvs) rcs
+    RCoUTupleElem _ r -> isReflKernelRCo rvs r
+    RCoUSum _ rcs -> all (isReflKernelRCo rvs) rcs
+    RCoUSumElem _ r -> isReflKernelRCo rvs r
     _ -> False
   where
     isReflRArg (RANom c) = isReflKernelCo rvs c
@@ -233,7 +259,7 @@ mutate = go []
         ECoAppR f co
             | isReflKernelRCo rvs co -> (\f' -> ECoAppR f' co) <$> go rvs f
             | otherwise -> Just (ECoAppR f (RCoSym co))
-        ELam tm mp _ b -> Just (ELam tm mp (TAll ModeP unmatchableTy KType (TVar Zero)) b)
+        ELam tm mp _ b -> Just (ELam tm mp (TAll ModeP unmatchableTy kType (TVar Zero)) b)
         EMatch _ -> Nothing
         EMultOne -> Nothing
         EMultMany -> Nothing
@@ -246,8 +272,8 @@ mutate = go []
         EVar _ -> Nothing
         ELamR tm Specified mp a (ECoLam (TVar Zero) rhs body) ->
             ((\body' -> ELamR tm Specified mp a (ECoLam (TVar Zero) rhs body')) <$> go (map (Succ . Succ) rvs) body)
-                <|> Just (ELamR tm Specified mp (TAll ModeP unmatchableTy KType (TVar Zero)) (ECoLam (TVar Zero) rhs body))
-        ELamR tm vis mp _ b -> Just (ELamR tm vis mp (TAll ModeP unmatchableTy KType (TVar Zero)) b)
+                <|> Just (ELamR tm Specified mp (TAll ModeP unmatchableTy kType (TVar Zero)) (ECoLam (TVar Zero) rhs body))
+        ELamR tm vis mp _ b -> Just (ELamR tm vis mp (TAll ModeP unmatchableTy kType (TVar Zero)) b)
         EApp f e -> (\f' -> EApp f' e) <$> go rvs f <|> EApp f <$> go rvs e
         ETLam tm k b -> ETLam tm k <$> go (map Succ rvs) b
         ETApp e t -> (\e' -> ETApp e' t) <$> go rvs e
@@ -264,6 +290,15 @@ mutate = go []
                 <|> ECaseMatch e r m <$> go rvs u
         EIntAdd w a b ->
             (\a' -> EIntAdd w a' b) <$> go rvs a <|> EIntAdd w a <$> go rvs b
+        EPrimOp1 w op e -> EPrimOp1 w op <$> go rvs e
+        EPrimOp2 w op a b ->
+            (\a' -> EPrimOp2 w op a' b) <$> go rvs a <|> EPrimOp2 w op a <$> go rvs b
+        EUTuple rs ts es -> EUTuple rs ts <$> mutateList rvs es
+        ECaseUTuple s r arm ->
+            (\s' -> ECaseUTuple s' r arm) <$> go rvs s <|> ECaseUTuple s r <$> go rvs arm
+        EUSum rs ts i e -> EUSum rs ts i <$> go rvs e
+        ECaseUSum s r arms ->
+            (\s' -> ECaseUSum s' r arms) <$> go rvs s <|> ECaseUSum s r <$> mutateList rvs arms
         ESolo field -> ESolo <$> go rvs field
         ECaseSolo p a ->
             (\p' -> ECaseSolo p' a) <$> go rvs p <|> ECaseSolo p <$> go rvs a
@@ -342,6 +377,15 @@ mutateLinear = go
                 <|> ECaseMatch e r m <$> go u
         EIntAdd w a b ->
             (\a' -> EIntAdd w a' b) <$> go a <|> EIntAdd w a <$> go b
+        EPrimOp1 w op e -> EPrimOp1 w op <$> go e
+        EPrimOp2 w op a b ->
+            (\a' -> EPrimOp2 w op a' b) <$> go a <|> EPrimOp2 w op a <$> go b
+        EUTuple rs ts es -> EUTuple rs ts <$> goList es
+        ECaseUTuple s r arm ->
+            (\s' -> ECaseUTuple s' r arm) <$> go s <|> ECaseUTuple s r <$> go arm
+        EUSum rs ts i e -> EUSum rs ts i <$> go e
+        ECaseUSum s r arms ->
+            (\s' -> ECaseUSum s' r arms) <$> go s <|> ECaseUSum s r <$> goList arms
         ESolo field -> ESolo <$> go field
         ECaseSolo p a ->
             (\p' -> ECaseSolo p' a) <$> go p <|> ECaseSolo p <$> go a
@@ -404,7 +448,32 @@ prettyTy t = case t of
     TPrim PDouble -> "Double#"
     TPrim PByteArray -> "ByteArray#"
     TPrim PUnit -> "Unit#"
-    TArr tm m mp a b -> "(" ++ prettyTy a ++ modeSuffix tm ++ multSuffix mp ++ flag m ++ prettyTy b ++ ")"
+    TPrim PAddr -> "Addr#"
+    TPrim PInt8 -> "Int8#"
+    TPrim PInt16 -> "Int16#"
+    TPrim PInt32 -> "Int32#"
+    TPrim PInt64 -> "Int64#"
+    TPrim PWord8 -> "Word8#"
+    TPrim PWord16 -> "Word16#"
+    TPrim PWord32 -> "Word32#"
+    TPrim PWord64 -> "Word64#"
+    TSort -> "SORT"
+    TTypeHead SortType r
+        | isLiftedTypeHead (TTypeHead SortType r) -> "Type"
+        | otherwise -> "(TYPE " ++ prettyTy r ++ ")"
+    TTypeHead SortConstraint r -> "(CONSTRAINT " ++ prettyTy r ++ ")"
+    TLevity -> "Levity"
+    TLevVal LevLifted -> "Lifted"
+    TLevVal LevUnlifted -> "Unlifted"
+    TRuntimeRep -> "RuntimeRep"
+    TRepBoxed l -> "(BoxedRep " ++ prettyTy l ++ ")"
+    TRepScalar s -> prettyScalarRep s
+    TRepTuple rs -> "(TupleRep [" ++ unwords (map prettyTy rs) ++ "])"
+    TRepSum rs -> "(SumRep [" ++ unwords (map prettyTy rs) ++ "])"
+    TStatePrim s -> "(State# " ++ prettyTy s ++ ")"
+    TUnboxedTuple _ ts -> "(# " ++ unwords (map prettyTy ts) ++ " #)"
+    TUnboxedSum _ ts -> "(# | " ++ unwords (map prettyTy ts) ++ " #)"
+    TArr tm m mp _ _ a b -> "(" ++ prettyTy a ++ modeSuffix tm ++ multSuffix mp ++ flag m ++ prettyTy b ++ ")"
     TAll tm m k b -> "(forall " ++ modePrefix tm ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
     TPi tm vis mp a b -> "(foreach " ++ modePrefix tm ++ binder vis mp (prettyTy a) ++ prettyTy b ++ ")"
@@ -434,15 +503,21 @@ prettyTy t = case t of
     binder Inferred mp a = "{" ++ a ++ multSuffix mp ++ "}. "
     separator ExplicitExists = " | "
     separator ImplicitExists = ". "
-    prettyKind (KUnboxed IntRep) = "TYPE IntRep"
-    prettyKind (KUnboxed WordRep) = "TYPE WordRep"
-    prettyKind (KUnboxed FloatRep) = "TYPE FloatRep"
-    prettyKind (KUnboxed DoubleRep) = "TYPE DoubleRep"
-    prettyKind (KUnboxed BoxedUnliftedRep) = "TYPE UnliftedRep"
-    prettyKind (KUnboxed ZeroBitRep) = "CONSTRAINT ZeroBitRep"
-    prettyKind (KUnboxed LiftedSoloRep) = "TYPE LiftedSoloRep"
-    prettyKind KType = "Type"
-    prettyKind (KTy a) = prettyTy a
+    prettyScalarRep SIntRep = "IntRep"
+    prettyScalarRep SWordRep = "WordRep"
+    prettyScalarRep SInt8Rep = "Int8Rep"
+    prettyScalarRep SInt16Rep = "Int16Rep"
+    prettyScalarRep SInt32Rep = "Int32Rep"
+    prettyScalarRep SInt64Rep = "Int64Rep"
+    prettyScalarRep SWord8Rep = "Word8Rep"
+    prettyScalarRep SWord16Rep = "Word16Rep"
+    prettyScalarRep SWord32Rep = "Word32Rep"
+    prettyScalarRep SWord64Rep = "Word64Rep"
+    prettyScalarRep SAddrRep = "AddrRep"
+    prettyScalarRep SFloatRep = "FloatRep"
+    prettyScalarRep SDoubleRep = "DoubleRep"
+    prettyKind (KTy KClassSort t) = prettyTy t
+    prettyKind (KTy (KClassVal _) a) = prettyTy a
     prettyKind (KFun m k1 k2) = "(" ++ prettyKind k1 ++ flag m ++ prettyKind k2 ++ ")"
     prettyKind (KCoFun t1 t2 k) = "((" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ ") => " ++ prettyKind k ++ ")"
     forallFlag (TTm (EMatch Unmatchable)) = ". "

@@ -82,7 +82,21 @@ checkPointwiseInput sig b proof body arg wf domainDecl tag tagDecl typed input =
         TApp (TApp (TApp (TCon d) a) lhs) rhs -> case eqTy a (TCon b) of
             Just Refl -> case lookupAt sig d of
                 Just (Found decl declLookup) ->
-                    case sameDecl decl (MkDecl [KType, KTy (TVar Zero), KTy (TVar (Succ Zero))] [MkCon [SEq (KTy (TVar (Succ (Succ Zero)))) (KTy (TVar (Succ (Succ Zero)))) (MkEqn (TVar Zero) (TVar (Succ Zero)))]]) of
+                    case sameDecl
+                        decl
+                        ( MkDecl
+                            [ KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))
+                            , KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar Zero)
+                            , KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ Zero))
+                            ]
+                            [ MkCon
+                                [ SEq
+                                    (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+                                    (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TVar (Succ (Succ Zero))))
+                                    (MkEqn (TVar Zero) (TVar (Succ Zero)))
+                                ]
+                            ]
+                        ) of
                         Just Refl -> case eqTy (instTm body arg) (tConApp d [TCon b, lhs, rhs]) of
                             Just result -> applyMatch sig b d proof arg lhs rhs wf domainDecl tag tagDecl declLookup typed input result
                             Nothing -> fail "pointwise result changed"
@@ -105,10 +119,10 @@ applyMatch ::
     IO Int
 applyMatch sig b d proof arg lhs rhs wf domainDecl tag tagDecl eqDecl typed input Refl =
     let roles = checkedRolesOf sig (logicalToWfSig wf)
-     in case (checkKind sig roles [] lhs (KTy (TCon b)), checkKind sig roles [] rhs (KTy (TCon b))) of
+     in case (checkKind sig roles [] lhs (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon b)), checkKind sig roles [] rhs (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TCon b))) of
             (Just leftKind, Just rightKind) ->
-                let arms = AltsCons (SlotMultsEq SlotMultsNil) (TyCoLam (WRKBind (WfKTy (KCon domainDecl))) (WRKBind (WfKTy (KCon domainDecl))) rightKind leftKind (KCon domainDecl) (TyCon (lookupAlgInd domainDecl) tagDecl KArgsNil SlotsNil)) AltsNil
-                    typing = TyCase KMultMany (logicalToHasType sig (LTyAppR typed input)) (lookupAlgInd eqDecl) (KArgsCons (KCon domainDecl) (KArgsCons leftKind (KArgsCons rightKind KArgsNil))) (LiftedResult (KCon domainDecl)) arms
+                let arms = AltsCons (SlotMultsEq SlotMultsNil) (TyCoLam (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon domainDecl))) (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon domainDecl))) rightKind leftKind (KCon domainDecl) (TyCon (lookupAlgInd domainDecl) tagDecl KArgsNil SlotsNil)) AltsNil
+                    typing = TyCase KMultMany (logicalToHasType sig (LTyAppR typed input)) (lookupAlgInd eqDecl) (KArgsCons (KCon domainDecl) (KArgsCons leftKind (KArgsCons rightKind KArgsNil))) (liftedResult (KCon domainDecl)) arms
                  in case logicalPointwiseMatch sig d TMultMany proof arg (TCon b) (TCon b) lhs rhs (ECon b tag [] [] [] [] []) wf eqDecl typed input Refl typing of
                         PointwiseMatch _ _ trace typeAfter -> do
                             unless (derivSize typeAfter > 0 && traceLength trace >= 4) (fail "missing actual witness demand and typed arm")

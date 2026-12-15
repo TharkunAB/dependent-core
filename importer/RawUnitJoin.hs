@@ -116,8 +116,13 @@ probe flags = do
                 (local "tokenCase" caseU unboxedUnitTy)
                 boolTy
                 [Core.Alt (Core.DataAlt unboxedUnitDataCon) [] (Core.Var outer)]
-    reject "lifted representation" (term (bind used (jump unit)))
-    reject "lifted representation" (term (Core.Let (Core.NonRec table (Core.Lam token (Core.Var outer))) (Core.App (Core.Var table) unit)))
+    -- Under Option A2 (Slice 9e), (# #) -> Bool is a first-class lifted arrow,
+    -- so both a used-token join and a non-join unit lambda type-check and reduce.
+    (su, u) <- checked (Core.App (term (bind used (jump unit))) (bit True))
+    (snj, nj) <- checked (Core.App (term (Core.Let (Core.NonRec table (Core.Lam token (Core.Var outer))) (Core.App (Core.Var table) unit))) (bit False))
+    case (reduce 40 su u, reduce 40 snj nj) of
+        (Right (ECon _ 1 [] [] [] [] []), Right (ECon _ 0 [] [] [] [] [])) -> pure ()
+        result -> fail ("wrong used-token or non-join unit-lambda reduction: " ++ show result)
     let mty = mkMaybeTy boolTy
         m = local "tested" mU mty
         m' = local "otherScrutinee" m2U mty
@@ -194,7 +199,7 @@ probe flags = do
         typedUse = Core.Case (Core.Var outer) annotation boolTy [Core.Alt Core.DEFAULT [] (Core.Var outer)]
     reject "non-tail" (term (bind (Core.Var outer) (Core.Lam y (jump unit))))
     reject "literal unit" overapplied
-    reject "lifted representation" (term (bind typedUse (jump unit)))
+    reject "case on a non-datatype" (term (bind typedUse (jump unit)))
     putStrLn "PASS literal unit join, scope, demand, repeated and distinct scrutinees, dead jumps, nested tail joins, and thirteen rejection controls"
 
 -- | Check Core Tick validation against GHC Core Lint (Slice 11h).
