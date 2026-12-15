@@ -105,12 +105,23 @@ import DHCore.Dep.Logical (
 import DHCore.Dep.Logical.ModeCheck (
     checkModeOkClosed,
     noCoDeclInLogicalMode,
+    noFixInErasedTAppLogicalMode,
     noFixInLogicalMode,
+    noPackKTypeInLogicalMode,
+    noPrivateFieldKTypeInLogicalMode,
+    noTExistsKTypeInTAppLogicalMode,
+    noUnpackKTypeInLogicalMode,
+ )
+import DHCore.Dep.Logical.Universe (
+    checkLogicalExistsKind0,
+    checkLogicalExistsKind1,
+    noExistsInLogicalKind0,
+    noExistsTypeAtL0,
  )
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
 import DHCore.Dep.Prim.IntAdd (IntWidth (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Found (..), Is (..), Lookup (..), Sig, Slot (..), lookupAt)
-import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), RetVis (..), SlotTag (..), TermMode (..), Ty (..), tConApp (..))
+import DHCore.Dep.Syntax (ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RetVis (..), SlotTag (..), TermMode (..), Ty (..), tConApp (..))
 import DHCore.Dep.SystemDE.Syntax qualified as SDE
 import DHCore.Dep.Typing (EvalMode (..))
 import DHCore.Dep.Typing qualified as CoreTyping
@@ -137,7 +148,19 @@ import DepModeOkFix (
     fixInCaseRExpr,
     modeOkFixInCaseRRejected,
     modeOkFixInCaseRejected,
+    modeOkFixInErasedTAppRejected,
+    modeOkNestedFixInErasedTAppRejected,
+    modeOkPackKTypeRejected,
     modeOkProgVarAppRejected,
+    modeOkTExistsKTypeInTAppRejected,
+    packIdxExpr,
+    packKTypeExpr,
+    tappFixInLogicalExpr,
+    tappNestedFixInLogicalExpr,
+    universeExistsIdxAtL0Ok,
+    universeExistsInLogicalKind0Rejected,
+    universeExistsKTypeAtL0Rejected,
+    universeExistsKTypeAtL1Ok,
  )
 import GHC.List (List)
 import GHC.Tuple (Tuple2, Unit)
@@ -357,6 +380,60 @@ adjointCoreTests =
                         _ -> False
                 Nothing -> False
            in okCase && okCaseR
+        )
+    ,
+        ( "ModeCheck + Universe Layer 4: rejects EFix in erased TApp and strong TExists KType at ModeL/L0, admits small index TExists at L0/ModeL"
+        , let _v1 = modeOkFixInErasedTAppRejected
+              _v2 = modeOkNestedFixInErasedTAppRejected
+              _v3 = modeOkPackKTypeRejected
+              _v4 = modeOkTExistsKTypeInTAppRejected
+              _v5 = universeExistsKTypeAtL0Rejected
+              _v6 = universeExistsInLogicalKind0Rejected
+              _v7 = noFixInErasedTAppLogicalMode
+              _v8 = noPackKTypeInLogicalMode
+              _v9 = noUnpackKTypeInLogicalMode
+              _v10 = noPrivateFieldKTypeInLogicalMode
+              _v11 = noTExistsKTypeInTAppLogicalMode
+              _v12 = noExistsInLogicalKind0
+              _v13 = noExistsTypeAtL0
+              _okIdx = universeExistsIdxAtL0Ok
+              _okL1 = universeExistsKTypeAtL1Ok
+              okTAppFix = case checkClosed natPairSig tappFixInLogicalExpr of
+                Just (Checked _ _ ht) ->
+                    case (checkModeOkClosed natPairSig ModeL tappFixInLogicalExpr ht, checkModeOkClosed natPairSig ModeP tappFixInLogicalExpr ht) of
+                        (Nothing, Nothing) -> True
+                        _ -> False
+                Nothing -> False
+              okTAppNestedFix = case checkClosed natTagSig tappNestedFixInLogicalExpr of
+                Just (Checked _ _ ht) ->
+                    case (checkModeOkClosed natTagSig ModeL tappNestedFixInLogicalExpr ht, checkModeOkClosed natTagSig ModeP tappNestedFixInLogicalExpr ht) of
+                        (Nothing, Nothing) -> True
+                        _ -> False
+                Nothing -> False
+              okPackKType = case checkClosed natPairSig packKTypeExpr of
+                Just (Checked _ _ ht) ->
+                    case (checkModeOkClosed natPairSig ModeL packKTypeExpr ht, checkModeOkClosed natPairSig ModeP packKTypeExpr ht) of
+                        (Nothing, Just _) -> True
+                        _ -> False
+                Nothing -> False
+              okPackIdx = case checkClosed natPairSig packIdxExpr of
+                Just (Checked _ _ ht) ->
+                    case checkModeOkClosed natPairSig ModeL packIdxExpr ht of
+                        Just _ -> True
+                        Nothing -> False
+                Nothing -> False
+              okExStrat =
+                let hkType :: CoreTyping.HasKind natPairSig [] (TExists ExplicitExists KType (TVar Zero)) KType
+                    hkType = CoreTyping.KExists CoreTyping.WfKType (CoreTyping.KVarT CoreTyping.EHere)
+                    hkIdx :: CoreTyping.HasKind natPairSig [] (TExists ExplicitExists (KTy (TCon Zero)) (TCon Zero)) KType
+                    hkIdx = CoreTyping.KExists (CoreTyping.WfKTy (CoreTyping.KCon LHere)) (CoreTyping.KCon LHere)
+                 in case ( checkLogicalExistsKind0 natPairSig [] (TExists ExplicitExists KType (TVar Zero)) hkType
+                         , checkLogicalExistsKind1 natPairSig [] (TExists ExplicitExists KType (TVar Zero)) hkType
+                         , checkLogicalExistsKind0 natPairSig [] (TExists ExplicitExists (KTy (TCon Zero)) (TCon Zero)) hkIdx
+                         ) of
+                        (Nothing, Just _, Just _) -> True
+                        _ -> False
+           in _okIdx `seq` _okL1 `seq` okTAppFix && okTAppNestedFix && okPackKType && okPackIdx && okExStrat
         )
     ,
         ( "Adjoint.Check: closed %L + %1 identity and composition certify both CompiledSN and InTier TierBCI"

@@ -396,7 +396,7 @@ import DHCore.Dep.Logical (
     negDataInhabitsVoid,
     negNewtypeInhabitsVoid,
  )
-import DHCore.Dep.Logical.ModeCheck (LookupMode (..))
+import DHCore.Dep.Logical.ModeCheck (LookupMode (..), TyModeOk (..))
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Regularity (cappKindWf)
 import DHCore.Dep.Retained (FunView (..), mkRetFun (..))
@@ -1559,7 +1559,7 @@ depModeIdNorm lws =
             )
             ( MSApp
                 TMGeRefl
-                (MSTApp TMGeRefl (MSTLam (MSLam (MSVar EHere LMHere TMGeRefl))))
+                (MSTApp TMGeRefl (MSTLam (MSLam (MSVar EHere LMHere TMGeRefl))) TMMatchability)
                 MSMatch
             )
             ( SSApp

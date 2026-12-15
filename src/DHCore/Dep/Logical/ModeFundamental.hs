@@ -1007,7 +1007,7 @@ checkSlotsStratOk ::
     SlotsModeOk sig g ms ModeL slots es ->
     Maybe (SlotsStratOk sig g slots xs kos es env)
 checkSlotsStratOk _ _ _ [] [] [] [] _ _ SlotsNil SMNil = Just SSlotsNil
-checkSlotsStratOk sig g ms (SEx (KTy _) : slots) (x : xs) kos es env ctx (SlotsEx _ restH) (SMEx restM) =
+checkSlotsStratOk sig g ms (SEx (KTy _) : slots) (x : xs) kos es env ctx (SlotsEx _ restH) (SMEx _ restM) =
     case checkSlotsStratOk sig g ms slots xs kos es (ArgTy x : env) ctx restH restM of
         Nothing -> Nothing
         Just restS -> Just (SSlotsExIdx restS)
@@ -1048,7 +1048,7 @@ checkAltArmStratOk sig g ms [] alt a ctx ht (AltArmNil mAlt) =
         Refl -> case checkStratSideOk0 sig g ms alt a ctx ht mAlt of
             Nothing -> Nothing
             Just sAlt -> Just (AltStratNil sAlt)
-checkAltArmStratOk sig g ms (SEx _ : slots) (ETLam _ k' body) _ ctx (TyTLam wk kb db) (AltArmEx mRest) =
+checkAltArmStratOk sig g ms (SEx _ : slots) (ETLam _ k' body) _ ctx (TyTLam wk kb db) (AltArmEx _ mRest) =
     case checkLogicalWfIdxKind sig g k' wk of
         Nothing -> Nothing
         Just lwik -> case typeOfD sig (EType k' : g) body db of
@@ -1284,7 +1284,7 @@ checkStratSideOk0 sig g ms (EApp f arg) _ ctx ht msApp = case (ht, msApp) of
                     Just sf -> case checkStratSideOk0 sig g ms arg a ctx da ma of
                         Nothing -> Nothing
                         Just sa -> Just (SSAppR sf sa)
-checkStratSideOk0 sig g ms (ETApp f _) _ ctx (TyTApp df _) (MSTApp gtm mf) =
+checkStratSideOk0 sig g ms (ETApp f _) _ ctx (TyTApp df _) (MSTApp gtm mf _) =
     case modeSideTyEq df mf of
         Refl -> case typeOfD sig g f df of
             Is (TAll tm mf0 k b) -> case tm of
@@ -1550,7 +1550,7 @@ checkStratSideOk1 sig g ms (EApp f arg) _ ctx ht msApp = case (ht, msApp) of
                     Just sf -> case checkStratSideOk0 sig g ms arg a ctx da ma of
                         Nothing -> Nothing
                         Just sa -> Just (SSAppR sf sa)
-checkStratSideOk1 sig g ms (ETApp f t) _ ctx (TyTApp df kt) (MSTApp gtm mf) =
+checkStratSideOk1 sig g ms (ETApp f t) _ ctx (TyTApp df kt) (MSTApp gtm mf _) =
     case modeSideTyEq df mf of
         Refl -> case typeOfD sig g f df of
             Is (TAll tm mf0 k b) -> case tm of
@@ -1745,7 +1745,7 @@ evalModeSlots _ _ _ _ _ _ _ sl _ _ [] [] [] [] _ _ _ SlotsNil SMNil SSlotsNil sc
     case closeEsAtNil Zero sl of
         Refl -> case scm of
             SCMNil -> EvalModeSlotsRes [] FSRefl ReadyEnd IFNil
-evalModeSlots sig rt ws ls lr g ms sl d keptArgs (SEx (KTy _) : slots) (x : xs) kos es env conCodes cs (SlotsEx _ restH) (SMEx restM) (SSlotsExIdx restS) scm =
+evalModeSlots sig rt ws ls lr g ms sl d keptArgs (SEx (KTy _) : slots) (x : xs) kos es env conCodes cs (SlotsEx _ restH) (SMEx _ restM) (SSlotsExIdx restS) scm =
     case closeTsAtCons Zero sl x xs of
         Refl -> case scm of
             SCMEx screst ->
@@ -1859,7 +1859,7 @@ evalModeAltArm ::
 evalModeAltArm sig rt ws ls lr g ms sl [] alt a cs dAlt (AltArmNil mAlt) (AltStratNil sAlt) =
     case modeSideTyEq dAlt mAlt of
         Refl -> modeFundamental sig rt ws ls lr g ms sl L0 alt a cs dAlt mAlt sAlt
-evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEx _ : slots) (ETLam tm k' body) _ cs (TyTLam _ _ db) (AltArmEx mRest) (AltStratEx lwik kb sRest) =
+evalModeAltArm sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl (SEx _ : slots) (ETLam tm k' body) _ cs (TyTLam _ _ db) (AltArmEx _ mRest) (AltStratEx lwik kb sRest) =
     case altArmStratTyEq db sRest of
         Refl -> case k' of
             KType -> case lwik of {}
@@ -2900,7 +2900,7 @@ modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ETLam ModeL k
                                                         )
 modeFundamental sig rt ws ls lr@(MkLeastRoles rsig _) g ms sl lvl (ETApp f t) _ cs der m (SSTAppIdx sf) =
     case (der, m) of
-        (TyTApp df kt, MSTApp gtm mf) ->
+        (TyTApp df kt, MSTApp gtm mf _) ->
             case modeSideTyEq df mf of
                 Refl -> case stratSideTyEq df sf of
                     Refl -> case typeOfD sig g f df of
@@ -3014,7 +3014,7 @@ modeFundamental sig rt ws ls lr g ms sl L1 (ETLam ModeL KType body) _ cs ht m (S
                                                 )
 modeFundamental sig rt ws ls lr g ms sl L1 (ETApp f t) _ cs der m (SSTAppType sf kt) =
     case (der, m) of
-        (TyTApp df _, MSTApp gtm mf) ->
+        (TyTApp df _, MSTApp gtm mf _) ->
             case modeSideTyEq df mf of
                 Refl -> case stratSideTyEq df sf of
                     Refl -> case typeOfD sig g f df of

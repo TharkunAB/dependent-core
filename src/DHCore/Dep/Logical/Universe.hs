@@ -17,6 +17,8 @@ See Note [Universe stratification and Godel's incompleteness boundary].
 module DHCore.Dep.Logical.Universe (
     -- * Predicative universe levels
     Level (..),
+    SmallExistsKind (..),
+    noSmallExistsKType,
 
     -- * Well-formed logical signatures
     LogicalWfSig (..),
@@ -31,12 +33,14 @@ module DHCore.Dep.Logical.Universe (
     LogicalKind (..),
     LogicalKArgs (..),
     LogicalRuntimeType (..),
+    LogicalExistsKind (..),
 
     -- * Embedding theorems into the Dependent Core kernel
     logicalIdxToWfKind (..),
     logicalKArgsToKArgs (..),
     logicalToHasKind (..),
     logicalToRuntimeType (..),
+    logicalExistsToHasKind (..),
 
     -- * Automated single-pass universe checkers over Core kinding
     tySize (..),
@@ -47,9 +51,16 @@ module DHCore.Dep.Logical.Universe (
     checkLogicalKind1,
     checkLogicalKind,
     checkLogicalRuntimeType,
+    checkLogicalExistsKind0,
+    checkLogicalExistsKind1,
+    checkLogicalExistsKind,
+
+    -- * Constructive Hook-Howe existential soundness guards
+    noExistsInLogicalKind0,
+    noExistsTypeAtL0,
 ) where
 
-import DHCore.Dep.Context (Is (..), kindOfD, tConSpineSound)
+import DHCore.Dep.Context (Is (..), kindOfD, tConSpineConApp, tConSpineSound)
 import DHCore.Dep.Eq (eqKind)
 import DHCore.Dep.Logical.Positivity (LogicalSig)
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs)
@@ -88,6 +99,7 @@ import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..), plus (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
+import Data.Void (Void)
 import GHC.List (List)
 
 {- Note [Universe stratification and Godel's incompleteness boundary]
@@ -131,6 +143,31 @@ Primary references:
     Logical Equality Reflection", ICFP 2023 (System DE).
   * Antonius J. C. Hurkens, "A Simplification of Girard's Paradox",
     TLCA 1995 (Hurkens' paradox).
+  * Aram Hăvărneanu, "Adjoint Logic" (manuscript, December 2026),
+    Proposition 9.26: universe levels that interact in both directions cannot
+    be strict order gaps in a dual mode theory, so stratification into 'L0'
+    and 'L1' is enforced grammatically in this module.
+-}
+
+{- Note [Predicative strong existentials and the Hook-Howe boundary]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Impredicative strong existential (Sigma) types over 'KType' inside a small
+universe collapse the universe hierarchy into @Type :: Type@ and derive
+Girard's paradox (Hook and Howe 1986, "Impredicative Strong Existential
+Equivalent to Type:Type"; Coquand 1986; Luo 1990, Extended Calculus of
+Constructions).
+
+Dependent Core provides strong existential projections ('EPrivateField' via
+'THidden' and 'EObservedField') alongside packing and unpacking ('EPack',
+'EUnpack'). To preserve predicative soundness:
+
+  * 'SmallExistsKind' admits only index kinds @KTy a@ at 'L0'. Strong
+    existentials over 'KType' are rejected by 'noSmallExistsKType', by
+    'noExistsInLogicalKind0', and in 'ModeL' packing/unpacking by
+    "DHCore.Dep.Logical.ModeCheck".
+  * 'LogicalExistsKind' restricts @TExists flag KType b@ strictly to 'L1'
+    ('LExistsType'), while permitting small index existentials
+    @TExists flag (KTy a) b@ at 'L0' ('LExistsIdx').
 -}
 
 -- | Predicative universe level of the logical fragment.
@@ -140,6 +177,18 @@ data Level
     | -- | Predicative Rank-1 polymorphism quantifying over 'L0' types.
       L1
     deriving (Eq, Show)
+
+{- | Witness that an existential binder kind @k@ remains in the small universe
+'L0' (an index kind @KTy a@), excluding strong existentials over 'KType' or
+higher kinds. See Note [Predicative strong existentials and the Hook-Howe boundary].
+-}
+type SmallExistsKind :: Kind -> Type
+data SmallExistsKind k where
+    SmallExistsIdx :: SmallExistsKind (KTy a)
+
+-- | Strong existential quantification over 'KType' is forbidden at 'L0'.
+noSmallExistsKType :: SmallExistsKind KType -> Void
+noSmallExistsKType s = case s of {}
 
 {- | A signature that is well formed for the kernel ('WfSig'), strictly
 positive and acyclic-newtype guarded ('LogicalSig'), and paired with its
@@ -269,6 +318,22 @@ data LogicalRuntimeType sig g lvl t where
     LLiftedResult :: LogicalKind sig g lvl t KType -> LogicalRuntimeType sig g lvl t
     LPrimitiveResult :: LogicalRuntimeType sig g L0 (TPrim p)
 
+{- | Predicative stratification of strong existential / Sigma types 'TExists'
+at universe level @lvl@. See Note [Predicative strong existentials and the Hook-Howe boundary].
+-}
+type LogicalExistsKind :: Sig -> List Entry -> Level -> Ty -> Type
+data LogicalExistsKind sig g lvl t where
+    LExistsIdx ::
+        LogicalWfIdxKind sig g k ->
+        LogicalKind sig (EType k : g) lvl b KType ->
+        LogicalExistsKind sig g lvl (TExists flag k b)
+    LExistsType ::
+        LogicalKind sig (EType KType : g) L1 b KType ->
+        LogicalExistsKind sig g L1 (TExists flag KType b)
+    LExists0To1 ::
+        LogicalExistsKind sig g L0 t ->
+        LogicalExistsKind sig g L1 t
+
 -- | Embed a logical index kind witness into kernel 'WfKind'.
 logicalIdxToWfKind ::
     foreach (sig :: Sig) ->
@@ -317,6 +382,15 @@ logicalToRuntimeType ::
 logicalToRuntimeType sig (LLiftedResult kt) = LiftedResult (logicalToHasKind sig kt)
 logicalToRuntimeType _ LPrimitiveResult = PrimitiveResult
 
+-- | Embed a stratified existential kinding witness into kernel 'HasKind'.
+logicalExistsToHasKind ::
+    foreach (sig :: Sig) ->
+    LogicalExistsKind sig g lvl t ->
+    HasKind sig g t KType
+logicalExistsToHasKind sig (LExistsIdx wk kb) = KExists (logicalIdxToWfKind sig wk) (logicalToHasKind sig kb)
+logicalExistsToHasKind sig (LExistsType kb) = KExists WfKType (logicalToHasKind sig kb)
+logicalExistsToHasKind sig (LExists0To1 e0) = logicalExistsToHasKind sig e0
+
 -- ---------------------------------------------------------------------------
 -- Automated single-pass universe checkers over Core kinding
 -- ---------------------------------------------------------------------------
@@ -328,6 +402,8 @@ tySize (TArr _ _ _ a b) = Succ (plus (tySize a) (tySize b))
 tySize (TPi _ _ _ a b) = Succ (plus (tySize a) (tySize b))
 tySize (TAll _ _ (KTy a) b) = Succ (plus (tySize a) (tySize b))
 tySize (TAll _ _ _ b) = Succ (tySize b)
+tySize (TExists _ (KTy a) b) = Succ (plus (tySize a) (tySize b))
+tySize (TExists _ _ b) = Succ (tySize b)
 tySize (TCoArr _ _ b) = Succ (tySize b)
 tySize (TCoArrR _ _ b) = Succ (tySize b)
 tySize _ = Succ Zero
@@ -542,3 +618,57 @@ checkLogicalRuntimeType sig g L1 t (LiftedResult hk) = case checkLogicalKind1 si
     Just lk -> Just (LLiftedResult lk)
 checkLogicalRuntimeType _ _ L1 _ PrimitiveResult = Nothing
 checkLogicalRuntimeType _ _ L1 _ (SoloResult _) = Nothing
+
+-- | Check that a kernel 'KExists' derivation is a small ('L0') index existential @TExists flag (KTy a) b@.
+checkLogicalExistsKind0 ::
+    foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
+    HasKind sig g t KType ->
+    Maybe (LogicalExistsKind sig g L0 t)
+checkLogicalExistsKind0 sig g (TExists _ k b) (KExists wk kb) =
+    case checkLogicalWfIdxKind sig g k wk of
+        Nothing -> Nothing
+        Just lwk -> case checkLogicalKind0 sig (EType k : g) b kb of
+            Nothing -> Nothing
+            Just lkb -> Just (LExistsIdx lwk lkb)
+checkLogicalExistsKind0 _ _ _ _ = Nothing
+
+-- | Check that a kernel 'KExists' derivation stays within predicative 'L1' (admitting @TExists flag KType b@ at 'L1').
+checkLogicalExistsKind1 ::
+    foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
+    HasKind sig g t KType ->
+    Maybe (LogicalExistsKind sig g L1 t)
+checkLogicalExistsKind1 sig g (TExists _ KType b) (KExists WfKType kb) =
+    case checkLogicalKind1 sig (EType KType : g) b kb of
+        Nothing -> Nothing
+        Just lkb -> Just (LExistsType lkb)
+checkLogicalExistsKind1 sig g (TExists _ k b) (KExists wk kb) =
+    case checkLogicalWfIdxKind sig g k wk of
+        Nothing -> Nothing
+        Just lwk -> case checkLogicalKind1 sig (EType k : g) b kb of
+            Nothing -> Nothing
+            Just lkb -> Just (LExistsIdx lwk lkb)
+checkLogicalExistsKind1 _ _ _ _ = Nothing
+
+-- | Check that a kernel 'KExists' derivation stays within predicative universe level @lvl@.
+checkLogicalExistsKind ::
+    foreach (sig :: Sig) (g :: List Entry) (lvl :: Level) (t :: Ty) ->
+    HasKind sig g t KType ->
+    Maybe (LogicalExistsKind sig g lvl t)
+checkLogicalExistsKind sig g L0 t hk = checkLogicalExistsKind0 sig g t hk
+checkLogicalExistsKind sig g L1 t hk = checkLogicalExistsKind1 sig g t hk
+
+-- ---------------------------------------------------------------------------
+-- Constructive Hook-Howe existential soundness guards
+-- ---------------------------------------------------------------------------
+
+-- | 'NoConSpine' cannot equal 'IsConSpine'.
+absurdNoConSpine :: NoConSpine :~: IsConSpine d ts -> Void
+absurdNoConSpine eq = case eq of {}
+
+-- | No 'TExists' type inhabits 'LogicalKind' at 'L0' (banned from 'L0' datatypes).
+noExistsInLogicalKind0 :: LogicalKind sig g L0 (TExists flag k b) KType -> Void
+noExistsInLogicalKind0 (LKConApp (Is d) (Is ts) _ _) = absurdNoConSpine (tConSpineConApp d ts)
+
+-- | Strong existential quantification over 'KType' (@exists (a :: Type). b@) is uninhabited at 'L0'.
+noExistsTypeAtL0 :: LogicalExistsKind sig g L0 (TExists flag KType b) -> Void
+noExistsTypeAtL0 (LExistsIdx wk _) = case wk of {}
