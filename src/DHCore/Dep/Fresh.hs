@@ -571,7 +571,14 @@ freshShiftK c (FreshK t p) = case toShiftK c t of
 
 -- | Shifting preserves freshness of a shifted variable in 'Ty'.
 freshShiftTy :: forall x t. foreach (c :: Nat) -> FreshTy x t -> FreshTy (shiftVar c x) (shiftTy c t)
-freshShiftTy c fr = case freshTyView fr of
+freshShiftTy c fr@(FreshTyFlag x t _) = case freshDecisionTy (shiftVar c x) (shiftTy c t) of
+    ProvenFresh fr' -> fr'
+    Mentioned refute -> absurd (refute (freshShiftTyDesc c fr))
+freshShiftTy c fr = freshShiftTyDesc c fr
+
+-- | Structural fallback for 'freshShiftTy'.
+freshShiftTyDesc :: forall x t. foreach (c :: Nat) -> FreshTy x t -> FreshTy (shiftVar c x) (shiftTy c t)
+freshShiftTyDesc c fr = case freshTyView fr of
     FreshTyView t p -> case toShiftTy c t of
         Refl -> FreshTy (shiftTy c t) (freshShift4 c p)
 
@@ -708,8 +715,9 @@ freshShiftedK c t = case toShiftK c t of
 
 -- | A shifted type does not mention the cutoff variable.
 freshShiftedTy :: foreach (c :: Nat) (t :: Ty) -> FreshTy c (shiftTy c t)
-freshShiftedTy c t = case toShiftTy c t of
-    Refl -> FreshTy (shiftTy c t) (freshShifted4 c (toDescTy t))
+freshShiftedTy c t = case freshDecisionTy c (shiftTy c t) of
+    ProvenFresh fr -> fr
+    Mentioned refute -> absurd (refute (case toShiftTy c t of Refl -> FreshTy (shiftTy c t) (freshShifted4 c (toDescTy t))))
 
 -- | 'freshShiftedTy' for 'List Ty'.
 freshShiftedTys :: foreach (c :: Nat) (t :: List Ty) -> FreshTys c (shiftTys c t)
@@ -772,9 +780,35 @@ freshSubstK c t lt fr (FreshK _ p) = case toFreshRepl4 fr of
     FreshRepl4View s Refl Refl fr4 -> case toSubstK c s t of
         Refl -> FreshK (substKind c s t) (freshSubst4 c (toDescK t) lt fr4 p)
 
+-- | Singleton view of the type stored in 'FreshTy'.
+data FreshTyTerm (t :: Ty) where
+    FreshTyTerm :: foreach (t :: Ty) -> FreshTyTerm t
+
+-- | Singleton view of the replacement stored in 'FreshRepl'.
+data FreshReplTerm (s :: Repl) where
+    FreshReplTerm :: foreach (s :: Repl) -> FreshReplTerm s
+
+-- | Recover the type from a 'FreshTy' proof without rebuilding 'Tm4'.
+tyOfFresh :: FreshTy x t -> FreshTyTerm t
+tyOfFresh (FreshTy t _) = FreshTyTerm t
+tyOfFresh (FreshTyFlag _ t _) = FreshTyTerm t
+
+-- | Recover the replacement from a 'FreshRepl' proof without rebuilding 'Tm4'.
+replOfFresh :: FreshRepl x s -> FreshReplTerm s
+replOfFresh (FreshRepl ft (FreshRArg k _) (FreshE e _)) = case tyOfFresh ft of
+    FreshTyTerm t -> FreshReplTerm (Repl t k e)
+
 -- | A substitution above @x@ with replacements that do not mention @x@ keeps @x@ fresh.
 freshSubstTy :: forall x s. foreach (c :: Nat) (t :: Ty) -> LTNat x c -> FreshRepl x s -> FreshTy x t -> FreshTy x (substTy c s t)
-freshSubstTy c t lt fr frt = case freshTyView frt of
+freshSubstTy c t lt fr frt@(FreshTyFlag x _ _) = case replOfFresh fr of
+    FreshReplTerm s -> case freshDecisionTy x (substTy c s t) of
+        ProvenFresh fr' -> fr'
+        Mentioned refute -> absurd (refute (freshSubstTyDesc c t lt fr frt))
+freshSubstTy c t lt fr frt = freshSubstTyDesc c t lt fr frt
+
+-- | Structural fallback for 'freshSubstTy'.
+freshSubstTyDesc :: forall x s. foreach (c :: Nat) (t :: Ty) -> LTNat x c -> FreshRepl x s -> FreshTy x t -> FreshTy x (substTy c s t)
+freshSubstTyDesc c t lt fr frt = case freshTyView frt of
     FreshTyView _ p -> case toFreshRepl4 fr of
         FreshRepl4View s Refl Refl fr4 -> case toSubstTy c s t of
             Refl -> FreshTy (substTy c s t) (freshSubst4 c (toDescTy t) lt fr4 p)

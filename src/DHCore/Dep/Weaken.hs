@@ -44,6 +44,7 @@ import DHCore.Arith (LE (..))
 import DHCore.Dep.AlmostDevoid (devoidKShift, devoidShift)
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (allFreshPlan (..), conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), planMatchesArgsShift (..), pushCloseCoEs (..), pushCloseCoKos (..), pushCloseCoXs (..), pushEsOrdR (..), pushKosOrdR (..), pushSizeSubEs (..), pushSizeSubKos (..), pushXsOrdR (..))
+import DHCore.Dep.Eq (eqTy)
 import DHCore.Dep.Erase (eraseShiftTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftTy, letIndexShift)
@@ -1681,8 +1682,13 @@ shiftGAltTyEnv c (SField _ f : slots) [] env r =
 shiftGAltTy ::
     foreach (c :: Nat) (slots :: List Slot) (pis :: List Ty) (env :: List Ty) (r :: Ty) ->
     shiftTy c (galtTy slots pis (tyArgs env) r) :~: galtTy slots (shiftSlotPis c slots pis) (tyArgs (shiftTys c env)) (shiftTy c r)
-shiftGAltTy c slots pis env r = case shiftTyArgs c env of
-    Refl -> shiftGAltTyEnv c slots pis (tyArgs env) r
+shiftGAltTy c slots pis env r =
+    case eqTy
+        (shiftTy c (galtTy slots pis (tyArgs env) r))
+        (galtTy slots (shiftSlotPis c slots pis) (tyArgs (shiftTys c env)) (shiftTy c r)) of
+        Just Refl -> Refl
+        Nothing -> case shiftTyArgs c env of
+            Refl -> shiftGAltTyEnv c slots pis (tyArgs env) r
 
 -- | Weaken a runtime result type.
 runtimeWk :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (t :: Ty) -> Insert c en g g' -> RuntimeType sig g t -> RuntimeType sig g' (shiftTy c t)

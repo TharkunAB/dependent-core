@@ -115,6 +115,11 @@ import DHCore.Dep.Desc (
     substShift4,
     substSubst4,
  )
+import DHCore.Dep.Eq (
+    eqE,
+    eqKind,
+    eqTy,
+ )
 import DHCore.Dep.Syntax
 import DHCore.Dep.Syntax.Desc
 import DHCore.Dep.Syntax.DescLaws
@@ -126,21 +131,35 @@ import GHC.List (List)
 -- 1. substShift
 -- ---------------------------------------------------------------------------
 
+{- Note [Direct syntax equality fast path]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'toDesc*Inj' and 'toShift*' / 'toSubst*' allocate generic 'Tm4' trees and
+unconditionally traverse the replacement 'Repl', even when the target syntax
+term is small or does not mention the substituted index. Checking syntactic
+equality directly with 'eqKind', 'eqTy', or 'eqE' produces 'Refl' without
+touching 'Desc' or unused replacements; the 'Nothing' branch retains the
+generic proof for totality.
+-}
+
 -- | A substitution at a fresh variable cancels a shift.
 substShiftK :: foreach (c :: Nat) (s :: Repl) (t :: Kind) -> substKind c s (shiftKind c t) :~: t
-substShiftK c s t =
-    toDescKInj (substKind c s (shiftKind c t)) t $
-        case toSubstK c s (shiftKind c t) of
-            Refl -> case toShiftK c t of
-                Refl -> substShift4 c (toDescRepl s) (toDescK t)
+substShiftK c s t = case eqKind (substKind c s (shiftKind c t)) t of
+    Just Refl -> Refl
+    Nothing ->
+        toDescKInj (substKind c s (shiftKind c t)) t $
+            case toSubstK c s (shiftKind c t) of
+                Refl -> case toShiftK c t of
+                    Refl -> substShift4 c (toDescRepl s) (toDescK t)
 
 -- | 'substShiftK' for 'Ty'.
 substShiftTy :: foreach (c :: Nat) (s :: Repl) (t :: Ty) -> substTy c s (shiftTy c t) :~: t
-substShiftTy c s t =
-    toDescTyInj (substTy c s (shiftTy c t)) t $
-        case toSubstTy c s (shiftTy c t) of
-            Refl -> case toShiftTy c t of
-                Refl -> substShift4 c (toDescRepl s) (toDescTy t)
+substShiftTy c s t = case eqTy (substTy c s (shiftTy c t)) t of
+    Just Refl -> Refl
+    Nothing ->
+        toDescTyInj (substTy c s (shiftTy c t)) t $
+            case toSubstTy c s (shiftTy c t) of
+                Refl -> case toShiftTy c t of
+                    Refl -> substShift4 c (toDescRepl s) (toDescTy t)
 
 -- | 'substShiftTy' for @List Ty@.
 substShiftTys :: foreach (c :: Nat) (s :: Repl) (t :: List Ty) -> substTys c s (shiftTys c t) :~: t
@@ -218,11 +237,13 @@ substShiftSizeSub c s t =
 
 -- | 'substShiftK' for 'Expr'.
 substShiftE :: foreach (c :: Nat) (s :: Repl) (t :: Expr) -> substE c s (shiftE c t) :~: t
-substShiftE c s t =
-    toDescEInj (substE c s (shiftE c t)) t $
-        case toSubstE c s (shiftE c t) of
-            Refl -> case toShiftE c t of
-                Refl -> substShift4 c (toDescRepl s) (toDescE t)
+substShiftE c s t = case eqE (substE c s (shiftE c t)) t of
+    Just Refl -> Refl
+    Nothing ->
+        toDescEInj (substE c s (shiftE c t)) t $
+            case toSubstE c s (shiftE c t) of
+                Refl -> case toShiftE c t of
+                    Refl -> substShift4 c (toDescRepl s) (toDescE t)
 
 -- | 'substShiftE' for @List Expr@.
 substShiftEs :: foreach (c :: Nat) (s :: Repl) (t :: List Expr) -> substEs c s (shiftEs c t) :~: t
@@ -336,25 +357,29 @@ shiftShiftRepl le (Repl t k e) = case shiftShiftTy le t of
 
 -- | A shift commutes with a substitution above it for @i <= c@.
 shiftSubstK :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: Kind) -> substKind (Succ c) (shiftRepl i s) (shiftKind i t) :~: shiftKind i (substKind c s t)
-shiftSubstK i c le s t =
-    toDescKInj (substKind (Succ c) (shiftRepl i s) (shiftKind i t)) (shiftKind i (substKind c s t)) $
-        case toSubstK (Succ c) (shiftRepl i s) (shiftKind i t) of
-            Refl -> case toShiftRepl i s of
-                Refl -> case toShiftK i t of
-                    Refl -> case toShiftK i (substKind c s t) of
-                        Refl -> case toSubstK c s t of
-                            Refl -> shiftSubst4 i c le (toDescRepl s) (toDescK t)
+shiftSubstK i c le s t = case eqKind (substKind (Succ c) (shiftRepl i s) (shiftKind i t)) (shiftKind i (substKind c s t)) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescKInj (substKind (Succ c) (shiftRepl i s) (shiftKind i t)) (shiftKind i (substKind c s t)) $
+            case toSubstK (Succ c) (shiftRepl i s) (shiftKind i t) of
+                Refl -> case toShiftRepl i s of
+                    Refl -> case toShiftK i t of
+                        Refl -> case toShiftK i (substKind c s t) of
+                            Refl -> case toSubstK c s t of
+                                Refl -> shiftSubst4 i c le (toDescRepl s) (toDescK t)
 
 -- | 'shiftSubstK' for 'Ty'.
 shiftSubstTy :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: Ty) -> substTy (Succ c) (shiftRepl i s) (shiftTy i t) :~: shiftTy i (substTy c s t)
-shiftSubstTy i c le s t =
-    toDescTyInj (substTy (Succ c) (shiftRepl i s) (shiftTy i t)) (shiftTy i (substTy c s t)) $
-        case toSubstTy (Succ c) (shiftRepl i s) (shiftTy i t) of
-            Refl -> case toShiftRepl i s of
-                Refl -> case toShiftTy i t of
-                    Refl -> case toShiftTy i (substTy c s t) of
-                        Refl -> case toSubstTy c s t of
-                            Refl -> shiftSubst4 i c le (toDescRepl s) (toDescTy t)
+shiftSubstTy i c le s t = case eqTy (substTy (Succ c) (shiftRepl i s) (shiftTy i t)) (shiftTy i (substTy c s t)) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescTyInj (substTy (Succ c) (shiftRepl i s) (shiftTy i t)) (shiftTy i (substTy c s t)) $
+            case toSubstTy (Succ c) (shiftRepl i s) (shiftTy i t) of
+                Refl -> case toShiftRepl i s of
+                    Refl -> case toShiftTy i t of
+                        Refl -> case toShiftTy i (substTy c s t) of
+                            Refl -> case toSubstTy c s t of
+                                Refl -> shiftSubst4 i c le (toDescRepl s) (toDescTy t)
 
 -- | 'shiftSubstTy' for @List Ty@.
 shiftSubstTys :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: List Ty) -> substTys (Succ c) (shiftRepl i s) (shiftTys i t) :~: shiftTys i (substTys c s t)
@@ -453,14 +478,16 @@ shiftSubstSizeSub i c le s t =
 
 -- | 'shiftSubstK' for 'Expr'.
 shiftSubstE :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: Expr) -> substE (Succ c) (shiftRepl i s) (shiftE i t) :~: shiftE i (substE c s t)
-shiftSubstE i c le s t =
-    toDescEInj (substE (Succ c) (shiftRepl i s) (shiftE i t)) (shiftE i (substE c s t)) $
-        case toSubstE (Succ c) (shiftRepl i s) (shiftE i t) of
-            Refl -> case toShiftRepl i s of
-                Refl -> case toShiftE i t of
-                    Refl -> case toShiftE i (substE c s t) of
-                        Refl -> case toSubstE c s t of
-                            Refl -> shiftSubst4 i c le (toDescRepl s) (toDescE t)
+shiftSubstE i c le s t = case eqE (substE (Succ c) (shiftRepl i s) (shiftE i t)) (shiftE i (substE c s t)) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescEInj (substE (Succ c) (shiftRepl i s) (shiftE i t)) (shiftE i (substE c s t)) $
+            case toSubstE (Succ c) (shiftRepl i s) (shiftE i t) of
+                Refl -> case toShiftRepl i s of
+                    Refl -> case toShiftE i t of
+                        Refl -> case toShiftE i (substE c s t) of
+                            Refl -> case toSubstE c s t of
+                                Refl -> shiftSubst4 i c le (toDescRepl s) (toDescE t)
 
 -- | 'shiftSubstE' for @List Expr@.
 shiftSubstEs :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (t :: List Expr) -> substEs (Succ c) (shiftRepl i s) (shiftEs i t) :~: shiftEs i (substEs c s t)
@@ -480,25 +507,29 @@ shiftSubstRepl i c le s (Repl t k e) = case shiftSubstTy i c le s t of
 
 -- | A shift above a substitution moves into it for @j <= c@.
 shiftInstK :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: Kind) -> shiftKind c (substKind j t b) :~: substKind j (shiftRepl c t) (shiftKind (Succ c) b)
-shiftInstK j c le t b =
-    toDescKInj (shiftKind c (substKind j t b)) (substKind j (shiftRepl c t) (shiftKind (Succ c) b)) $
-        case toShiftK c (substKind j t b) of
-            Refl -> case toSubstK j t b of
-                Refl -> case toSubstK j (shiftRepl c t) (shiftKind (Succ c) b) of
-                    Refl -> case toShiftRepl c t of
-                        Refl -> case toShiftK (Succ c) b of
-                            Refl -> shiftInst4 j c le (toDescRepl t) (toDescK b)
+shiftInstK j c le t b = case eqKind (shiftKind c (substKind j t b)) (substKind j (shiftRepl c t) (shiftKind (Succ c) b)) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescKInj (shiftKind c (substKind j t b)) (substKind j (shiftRepl c t) (shiftKind (Succ c) b)) $
+            case toShiftK c (substKind j t b) of
+                Refl -> case toSubstK j t b of
+                    Refl -> case toSubstK j (shiftRepl c t) (shiftKind (Succ c) b) of
+                        Refl -> case toShiftRepl c t of
+                            Refl -> case toShiftK (Succ c) b of
+                                Refl -> shiftInst4 j c le (toDescRepl t) (toDescK b)
 
 -- | 'shiftInstK' for 'Ty'.
 shiftInstTy :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: Ty) -> shiftTy c (substTy j t b) :~: substTy j (shiftRepl c t) (shiftTy (Succ c) b)
-shiftInstTy j c le t b =
-    toDescTyInj (shiftTy c (substTy j t b)) (substTy j (shiftRepl c t) (shiftTy (Succ c) b)) $
-        case toShiftTy c (substTy j t b) of
-            Refl -> case toSubstTy j t b of
-                Refl -> case toSubstTy j (shiftRepl c t) (shiftTy (Succ c) b) of
-                    Refl -> case toShiftRepl c t of
-                        Refl -> case toShiftTy (Succ c) b of
-                            Refl -> shiftInst4 j c le (toDescRepl t) (toDescTy b)
+shiftInstTy j c le t b = case eqTy (shiftTy c (substTy j t b)) (substTy j (shiftRepl c t) (shiftTy (Succ c) b)) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescTyInj (shiftTy c (substTy j t b)) (substTy j (shiftRepl c t) (shiftTy (Succ c) b)) $
+            case toShiftTy c (substTy j t b) of
+                Refl -> case toSubstTy j t b of
+                    Refl -> case toSubstTy j (shiftRepl c t) (shiftTy (Succ c) b) of
+                        Refl -> case toShiftRepl c t of
+                            Refl -> case toShiftTy (Succ c) b of
+                                Refl -> shiftInst4 j c le (toDescRepl t) (toDescTy b)
 
 -- | 'shiftInstTy' for @List Ty@.
 shiftInstTys :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: List Ty) -> shiftTys c (substTys j t b) :~: substTys j (shiftRepl c t) (shiftTys (Succ c) b)
@@ -597,14 +628,16 @@ shiftInstSizeSub j c le t b =
 
 -- | 'shiftInstK' for 'Expr'.
 shiftInstE :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: Expr) -> shiftE c (substE j t b) :~: substE j (shiftRepl c t) (shiftE (Succ c) b)
-shiftInstE j c le t b =
-    toDescEInj (shiftE c (substE j t b)) (substE j (shiftRepl c t) (shiftE (Succ c) b)) $
-        case toShiftE c (substE j t b) of
-            Refl -> case toSubstE j t b of
-                Refl -> case toSubstE j (shiftRepl c t) (shiftE (Succ c) b) of
-                    Refl -> case toShiftRepl c t of
-                        Refl -> case toShiftE (Succ c) b of
-                            Refl -> shiftInst4 j c le (toDescRepl t) (toDescE b)
+shiftInstE j c le t b = case eqE (shiftE c (substE j t b)) (substE j (shiftRepl c t) (shiftE (Succ c) b)) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescEInj (shiftE c (substE j t b)) (substE j (shiftRepl c t) (shiftE (Succ c) b)) $
+            case toShiftE c (substE j t b) of
+                Refl -> case toSubstE j t b of
+                    Refl -> case toSubstE j (shiftRepl c t) (shiftE (Succ c) b) of
+                        Refl -> case toShiftRepl c t of
+                            Refl -> case toShiftE (Succ c) b of
+                                Refl -> shiftInst4 j c le (toDescRepl t) (toDescE b)
 
 -- | 'shiftInstE' for @List Expr@.
 shiftInstEs :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (t :: Repl) (b :: List Expr) -> shiftEs c (substEs j t b) :~: substEs j (shiftRepl c t) (shiftEs (Succ c) b)
@@ -624,27 +657,31 @@ shiftInstRepl j c le t (Repl a k e) = case shiftInstTy j c le t a of
 
 -- | Two substitutions commute for @j <= c@.
 substSubstK :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: Kind) -> substKind c s (substKind j t b) :~: substKind j (substRepl c s t) (substKind (Succ c) (shiftRepl j s) b)
-substSubstK j c le s t b =
-    toDescKInj (substKind c s (substKind j t b)) (substKind j (substRepl c s t) (substKind (Succ c) (shiftRepl j s) b)) $
-        case toSubstK c s (substKind j t b) of
-            Refl -> case toSubstK j t b of
-                Refl -> case toSubstK j (substRepl c s t) (substKind (Succ c) (shiftRepl j s) b) of
-                    Refl -> case toSubstRepl c s t of
-                        Refl -> case toSubstK (Succ c) (shiftRepl j s) b of
-                            Refl -> case toShiftRepl j s of
-                                Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescK b)
+substSubstK j c le s t b = case eqKind (substKind c s (substKind j t b)) (substKind j (substRepl c s t) (substKind (Succ c) (shiftRepl j s) b)) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescKInj (substKind c s (substKind j t b)) (substKind j (substRepl c s t) (substKind (Succ c) (shiftRepl j s) b)) $
+            case toSubstK c s (substKind j t b) of
+                Refl -> case toSubstK j t b of
+                    Refl -> case toSubstK j (substRepl c s t) (substKind (Succ c) (shiftRepl j s) b) of
+                        Refl -> case toSubstRepl c s t of
+                            Refl -> case toSubstK (Succ c) (shiftRepl j s) b of
+                                Refl -> case toShiftRepl j s of
+                                    Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescK b)
 
 -- | 'substSubstK' for 'Ty'.
 substSubstTy :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: Ty) -> substTy c s (substTy j t b) :~: substTy j (substRepl c s t) (substTy (Succ c) (shiftRepl j s) b)
-substSubstTy j c le s t b =
-    toDescTyInj (substTy c s (substTy j t b)) (substTy j (substRepl c s t) (substTy (Succ c) (shiftRepl j s) b)) $
-        case toSubstTy c s (substTy j t b) of
-            Refl -> case toSubstTy j t b of
-                Refl -> case toSubstTy j (substRepl c s t) (substTy (Succ c) (shiftRepl j s) b) of
-                    Refl -> case toSubstRepl c s t of
-                        Refl -> case toSubstTy (Succ c) (shiftRepl j s) b of
-                            Refl -> case toShiftRepl j s of
-                                Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescTy b)
+substSubstTy j c le s t b = case eqTy (substTy c s (substTy j t b)) (substTy j (substRepl c s t) (substTy (Succ c) (shiftRepl j s) b)) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescTyInj (substTy c s (substTy j t b)) (substTy j (substRepl c s t) (substTy (Succ c) (shiftRepl j s) b)) $
+            case toSubstTy c s (substTy j t b) of
+                Refl -> case toSubstTy j t b of
+                    Refl -> case toSubstTy j (substRepl c s t) (substTy (Succ c) (shiftRepl j s) b) of
+                        Refl -> case toSubstRepl c s t of
+                            Refl -> case toSubstTy (Succ c) (shiftRepl j s) b of
+                                Refl -> case toShiftRepl j s of
+                                    Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescTy b)
 
 -- | 'substSubstTy' for @List Ty@.
 substSubstTys :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: List Ty) -> substTys c s (substTys j t b) :~: substTys j (substRepl c s t) (substTys (Succ c) (shiftRepl j s) b)
@@ -750,15 +787,17 @@ substSubstSizeSub j c le s t b =
 
 -- | 'substSubstK' for 'Expr'.
 substSubstE :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: Expr) -> substE c s (substE j t b) :~: substE j (substRepl c s t) (substE (Succ c) (shiftRepl j s) b)
-substSubstE j c le s t b =
-    toDescEInj (substE c s (substE j t b)) (substE j (substRepl c s t) (substE (Succ c) (shiftRepl j s) b)) $
-        case toSubstE c s (substE j t b) of
-            Refl -> case toSubstE j t b of
-                Refl -> case toSubstE j (substRepl c s t) (substE (Succ c) (shiftRepl j s) b) of
-                    Refl -> case toSubstRepl c s t of
-                        Refl -> case toSubstE (Succ c) (shiftRepl j s) b of
-                            Refl -> case toShiftRepl j s of
-                                Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescE b)
+substSubstE j c le s t b = case eqE (substE c s (substE j t b)) (substE j (substRepl c s t) (substE (Succ c) (shiftRepl j s) b)) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescEInj (substE c s (substE j t b)) (substE j (substRepl c s t) (substE (Succ c) (shiftRepl j s) b)) $
+            case toSubstE c s (substE j t b) of
+                Refl -> case toSubstE j t b of
+                    Refl -> case toSubstE j (substRepl c s t) (substE (Succ c) (shiftRepl j s) b) of
+                        Refl -> case toSubstRepl c s t of
+                            Refl -> case toSubstE (Succ c) (shiftRepl j s) b of
+                                Refl -> case toShiftRepl j s of
+                                    Refl -> substSubst4 j c le (toDescRepl s) (toDescRepl t) (toDescE b)
 
 -- | 'substSubstE' for @List Expr@.
 substSubstEs :: foreach (j :: Nat) (c :: Nat) -> LE j c -> foreach (s :: Repl) (t :: Repl) (b :: List Expr) -> substEs c s (substEs j t b) :~: substEs j (substRepl c s t) (substEs (Succ c) (shiftRepl j s) b)

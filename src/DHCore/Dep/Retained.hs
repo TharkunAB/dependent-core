@@ -24,6 +24,7 @@ module DHCore.Dep.Retained (
     retHeadTag (..),
 ) where
 
+import DHCore.Dep.Eq (eqTy)
 import DHCore.Dep.Fresh (FreshDecision (..), FreshTy, adjacentShiftTy (..), freshDecisionTy (..), freshFlagTy (..), freshShiftTy (..), freshShiftedRepl (..), freshSubstTy (..), unsubstFreshTy (..))
 import DHCore.Dep.Lemmas (shiftInstTy (..), shiftShiftTy (..), shiftSubstTy (..), substShiftTy (..), substSubstTy (..))
 import DHCore.Dep.Syntax
@@ -138,10 +139,13 @@ shiftRetFun ::
 shiftRetFun _ _ Specified _ _ _ = Refl
 shiftRetFun _ _ Inferred _ _ _ = Refl
 shiftRetFun _ _ Dictionary _ _ _ = Refl
-shiftRetFun c _ Required _ _ b = case sameFresh (freshShiftTy (Succ c)) (recoverShiftFresh c b) (freshDecisionTy Zero b) (freshDecisionTy Zero (shiftTy (Succ c) b)) of
-    Refl -> case freshDecisionTy Zero b of
-        Mentioned _ -> Refl
-        ProvenFresh _ -> case shiftInstTy Zero c LEZero (coerRepl (CoRefl unitBody)) b of Refl -> Refl
+shiftRetFun c tm Required pi a b =
+    case eqTy (shiftTy c (mkRetFun tm Required pi a b)) (mkRetFun tm Required (shiftTy c pi) (shiftTy c a) (shiftTy (Succ c) b)) of
+        Just Refl -> Refl
+        Nothing -> case sameFresh (freshShiftTy (Succ c)) (recoverShiftFresh c b) (freshDecisionTy Zero b) (freshDecisionTy Zero (shiftTy (Succ c) b)) of
+            Refl -> case freshDecisionTy Zero b of
+                Mentioned _ -> Refl
+                ProvenFresh _ -> case shiftInstTy Zero c LEZero (coerRepl (CoRefl unitBody)) b of Refl -> Refl
 
 -- | Substitution in the outer context preserves the retained binder's use.
 substRetFun ::
@@ -150,10 +154,13 @@ substRetFun ::
 substRetFun _ _ _ Specified _ _ _ = Refl
 substRetFun _ _ _ Inferred _ _ _ = Refl
 substRetFun _ _ _ Dictionary _ _ _ = Refl
-substRetFun c s _ Required _ _ b = case sameFresh (freshSubstTy (Succ c) b ltZeroSucc (freshShiftedRepl s)) (unsubstFreshTy Zero (Succ c) (shiftRepl Zero s) b ltZeroSucc) (freshDecisionTy Zero b) (freshDecisionTy Zero (substTy (Succ c) (shiftRepl Zero s) b)) of
-    Refl -> case freshDecisionTy Zero b of
-        Mentioned _ -> Refl
-        ProvenFresh _ -> case substSubstTy Zero c LEZero s (coerRepl (CoRefl unitBody)) b of Refl -> Refl
+substRetFun c s tm Required pi a b =
+    case eqTy (substTy c s (mkRetFun tm Required pi a b)) (mkRetFun tm Required (substTy c s pi) (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)) of
+        Just Refl -> Refl
+        Nothing -> case sameFresh (freshSubstTy (Succ c) b ltZeroSucc (freshShiftedRepl s)) (unsubstFreshTy Zero (Succ c) (shiftRepl Zero s) b ltZeroSucc) (freshDecisionTy Zero b) (freshDecisionTy Zero (substTy (Succ c) (shiftRepl Zero s) b)) of
+            Refl -> case freshDecisionTy Zero b of
+                Mentioned _ -> Refl
+                ProvenFresh _ -> case substSubstTy Zero c LEZero s (coerRepl (CoRefl unitBody)) b of Refl -> Refl
 
 -- | Retain the termination mode, multiplicity, domain, and scoped codomain of a function.
 data SomeFun (t :: Ty) where

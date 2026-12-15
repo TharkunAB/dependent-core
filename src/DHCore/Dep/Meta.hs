@@ -28,6 +28,7 @@ module DHCore.Dep.Meta (
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (Insert (..), lookupRel)
+import DHCore.Dep.Eq (eqTy)
 import DHCore.Dep.Fresh (fTyTPrim)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Params (shiftCohRepl, shiftSubstArgs, shiftUR, substParamsDUK, substParamsDUTy, substParamsInstDK, substShiftArgs, substTyArgs)
@@ -567,8 +568,13 @@ substGAltTy ::
     unreflect (reflect e0) :~: e0 ->
     foreach (slots :: List Slot) (pis :: List Ty) (env :: List Ty) (r :: Ty) ->
     substTy c (cohEvidence k0 e0) (galtTy slots pis (tyArgs env) r) :~: galtTy slots (substSlotPis c (cohEvidence k0 e0) slots pis) (tyArgs (substTys c (cohEvidence k0 e0) env)) (substTy c (cohEvidence k0 e0) r)
-substGAltTy c k0 e0 ur slots pis env r = case substTyArgs c (cohEvidence k0 e0) env of
-    Refl -> substGAltTyEnv c k0 e0 ur slots pis (tyArgs env) r
+substGAltTy c k0 e0 ur slots pis env r =
+    case eqTy
+        (substTy c (cohEvidence k0 e0) (galtTy slots pis (tyArgs env) r))
+        (galtTy slots (substSlotPis c (cohEvidence k0 e0) slots pis) (tyArgs (substTys c (cohEvidence k0 e0) env)) (substTy c (cohEvidence k0 e0) r)) of
+        Just Refl -> Refl
+        Nothing -> case substTyArgs c (cohEvidence k0 e0) env of
+            Refl -> substGAltTyEnv c k0 e0 ur slots pis (tyArgs env) r
 
 {- | An alternative of an ordinary match, applied to the arguments of a
 construction in telescope order, has the result type of the match. See

@@ -232,19 +232,19 @@ checkBinding mode checkLin checkLog explain keepOhs requireEquation (env, outs, 
                         CheckScopeError scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure
                         CheckFailed env' msg -> do
                             putStrLn ("FAIL " ++ msg)
-                            let muts' = maybe mutations (: mutations) mutRes
-                                linMuts' = maybe linMuts (: linMuts) linMutRes
+                            let muts' = maybe mutations (\m -> forceMut m `seq` m : mutations) mutRes
+                                linMuts' = maybe linMuts (\m -> forceMut m `seq` m : linMuts) linMutRes
                                 ohsRev' = if keepOhs then mkOhs OhsAssumed (Just ty) Nothing msg : ohsRev else ohsRev
-                            pure (env', Failed : outs, muts', linMuts', ohsRev')
+                            muts' `seq` linMuts' `seq` pure (env', Failed : outs, muts', linMuts', ohsRev')
                         CheckPassed env' mRoots mVal ->
                             if checkLin && not (checkLinearInCheckedEnv env expr ty)
                                 then do
                                     let msg = name ++ ": linear usage check failed"
                                     putStrLn ("FAIL " ++ msg)
-                                    let muts' = maybe mutations (: mutations) mutRes
-                                        linMuts' = maybe linMuts (: linMuts) linMutRes
+                                    let muts' = maybe mutations (\m -> forceMut m `seq` m : mutations) mutRes
+                                        linMuts' = maybe linMuts (\m -> forceMut m `seq` m : linMuts) linMutRes
                                         ohsRev' = if keepOhs then mkOhs OhsAssumed (Just ty) Nothing msg : ohsRev else ohsRev
-                                    pure (env', Failed : outs, muts', linMuts', ohsRev')
+                                    muts' `seq` linMuts' `seq` pure (env', Failed : outs, muts', linMuts', ohsRev')
                                 else do
                                     when (requireEquation && not (transparent && maybe False Set.null mRoots && fmap fst mutRes == Just Passed)) $ do
                                         putStrLn ("requested native equation lacks an unconditional check or rejected mutation: " ++ name)
@@ -263,14 +263,15 @@ checkBinding mode checkLin checkLog explain keepOhs requireEquation (env, outs, 
                                     when explain $ case mRoots of
                                         Just roots -> roots `seq` putStrLn ("LOCAL ASSUMPTIONS " ++ name ++ ": " ++ formatAssumptions roots)
                                         Nothing -> pure ()
-                                    let muts' = maybe mutations (: mutations) mutRes
-                                        linMuts' = maybe linMuts (: linMuts) linMutRes
+                                    let muts' = maybe mutations (\m -> forceMut m `seq` m : mutations) mutRes
+                                        linMuts' = maybe linMuts (\m -> forceMut m `seq` m : linMuts) linMutRes
                                         ohsRev' = if keepOhs then mkOhs status (Just ty) (Just expr) "" : ohsRev else ohsRev
-                                    pure (env', Passed : outs, muts', linMuts', ohsRev')
+                                    muts' `seq` linMuts' `seq` pure (env', Passed : outs, muts', linMuts', ohsRev')
   where
     -- See Note [Transparent source-table rows] in "DHCore.DepImport".
     status = if transparent then OhsTransparent else OhsVerified
     mkOhs st mTy mBody reason = OhsBinding name gKey st mTy mBody reason zeroFingerprint Nothing
+    forceMut (o, ms) = o `seq` maybe () (foldr seq ()) ms
     skippedMutation = if mode == Both || mode == Mutate then (Skipped, Nothing) : mutations else mutations
     skippedLinMut = if checkLin && (mode == Both || mode == Mutate) then (Skipped, Nothing) : linMuts else linMuts
     checkMutation ty original = case mutate original of

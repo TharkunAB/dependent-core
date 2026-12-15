@@ -75,6 +75,7 @@ import DHCore.Dep.Desc (
     substTm4 (..),
     substTms4 (..),
  )
+import DHCore.Dep.Eq (eqKind, eqTy, eqTys)
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Indexed.Desc (SArg4 (..), STm4 (..), forgetArg4 (..), forgetArgs4 (..), forgetTm4 (..), forgetTms4 (..))
 import DHCore.Dep.Indexed.View (forgetToSDescK, forgetToSDescTy, toSDescK (..), toSDescTy (..))
@@ -1392,43 +1393,49 @@ shiftParamsArgs4 d c ts (a : as) = case shiftParamsArg4 d c ts a of
 shiftParamsDK ::
     foreach (d :: Nat) (c :: Nat) (ts :: List Arg) (t :: Kind) ->
     shiftKind (addNat d c) (substParamsKindD d ts t) :~: substParamsKindD d (shiftArgs (addNat d c) ts) t
-shiftParamsDK d c ts t =
-    toDescKInj
-        (shiftKind (addNat d c) (substParamsKindD d ts t))
-        (substParamsKindD d (shiftArgs (addNat d c) ts) t)
-        ( case toShiftK (addNat d c) (substParamsKindD d ts t) of
-            Refl -> case toSubstParamsDK d ts t of
-                Refl -> case toSubstParamsDK d (shiftArgs (addNat d c) ts) t of
-                    Refl -> shiftParamsTm4 d c ts (toDescK t)
-        )
+shiftParamsDK d c ts t = case eqKind (shiftKind (addNat d c) (substParamsKindD d ts t)) (substParamsKindD d (shiftArgs (addNat d c) ts) t) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescKInj
+            (shiftKind (addNat d c) (substParamsKindD d ts t))
+            (substParamsKindD d (shiftArgs (addNat d c) ts) t)
+            ( case toShiftK (addNat d c) (substParamsKindD d ts t) of
+                Refl -> case toSubstParamsDK d ts t of
+                    Refl -> case toSubstParamsDK d (shiftArgs (addNat d c) ts) t of
+                        Refl -> shiftParamsTm4 d c ts (toDescK t)
+            )
 
 -- | Shifting above @d@ commutes with parameter substitution on 'Ty'.
 shiftParamsDTy ::
     foreach (d :: Nat) (c :: Nat) (ts :: List Arg) (t :: Ty) ->
     shiftTy (addNat d c) (substParamsD d ts t) :~: substParamsD d (shiftArgs (addNat d c) ts) t
-shiftParamsDTy d c ts t =
-    toDescTyInj
-        (shiftTy (addNat d c) (substParamsD d ts t))
-        (substParamsD d (shiftArgs (addNat d c) ts) t)
-        ( case toShiftTy (addNat d c) (substParamsD d ts t) of
-            Refl -> case toSubstParamsDTy d ts t of
-                Refl -> case toSubstParamsDTy d (shiftArgs (addNat d c) ts) t of
-                    Refl -> shiftParamsTm4 d c ts (toDescTy t)
-        )
+shiftParamsDTy d c ts t = case eqTy (shiftTy (addNat d c) (substParamsD d ts t)) (substParamsD d (shiftArgs (addNat d c) ts) t) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescTyInj
+            (shiftTy (addNat d c) (substParamsD d ts t))
+            (substParamsD d (shiftArgs (addNat d c) ts) t)
+            ( case toShiftTy (addNat d c) (substParamsD d ts t) of
+                Refl -> case toSubstParamsDTy d ts t of
+                    Refl -> case toSubstParamsDTy d (shiftArgs (addNat d c) ts) t of
+                        Refl -> shiftParamsTm4 d c ts (toDescTy t)
+            )
 
 -- | Shifting above @d@ commutes with parameter substitution on 'List Ty'.
 shiftParamsDTys ::
     foreach (d :: Nat) (c :: Nat) (ts :: List Arg) (t :: List Ty) ->
     shiftTys (addNat d c) (substParamsListD d ts t) :~: substParamsListD d (shiftArgs (addNat d c) ts) t
-shiftParamsDTys d c ts t =
-    toDescTysInj
-        (shiftTys (addNat d c) (substParamsListD d ts t))
-        (substParamsListD d (shiftArgs (addNat d c) ts) t)
-        ( case toShiftTys (addNat d c) (substParamsListD d ts t) of
-            Refl -> case toSubstParamsDTys d ts t of
-                Refl -> case toSubstParamsDTys d (shiftArgs (addNat d c) ts) t of
-                    Refl -> shiftParamsTms4 d c ts (toDescTys t)
-        )
+shiftParamsDTys d c ts t = case eqTys (shiftTys (addNat d c) (substParamsListD d ts t)) (substParamsListD d (shiftArgs (addNat d c) ts) t) of
+    Just Refl -> Refl
+    Nothing ->
+        toDescTysInj
+            (shiftTys (addNat d c) (substParamsListD d ts t))
+            (substParamsListD d (shiftArgs (addNat d c) ts) t)
+            ( case toShiftTys (addNat d c) (substParamsListD d ts t) of
+                Refl -> case toSubstParamsDTys d ts t of
+                    Refl -> case toSubstParamsDTys d (shiftArgs (addNat d c) ts) t of
+                        Refl -> shiftParamsTms4 d c ts (toDescTys t)
+            )
 
 -- | Top-level wrappers for 'shiftParamsD' with an environment of type entries.
 shiftParamsKindU :: foreach (c :: Nat) (ts :: List Ty) (k :: Kind) -> shiftKind c (substParamsKind ts k) :~: substParamsKind (shiftTys c ts) k
@@ -1520,14 +1527,19 @@ substParamsDUK ::
     substKind (addNat d c) (cohEvidence k0 e0) (substParamsKindD d ts t)
         :~: substParamsKindD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t
 substParamsDUK d c k0 e0 ur ts t =
-    toDescKInj
+    case eqKind
         (substKind (addNat d c) (cohEvidence k0 e0) (substParamsKindD d ts t))
-        (substParamsKindD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t)
-        ( case toSubstK (addNat d c) (cohEvidence k0 e0) (substParamsKindD d ts t) of
-            Refl -> case toSubstParamsDK d ts t of
-                Refl -> case toSubstParamsDK d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t of
-                    Refl -> substParamsDUTm4 d c k0 e0 ur ts (toDescK t)
-        )
+        (substParamsKindD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t) of
+        Just Refl -> Refl
+        Nothing ->
+            toDescKInj
+                (substKind (addNat d c) (cohEvidence k0 e0) (substParamsKindD d ts t))
+                (substParamsKindD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t)
+                ( case toSubstK (addNat d c) (cohEvidence k0 e0) (substParamsKindD d ts t) of
+                    Refl -> case toSubstParamsDK d ts t of
+                        Refl -> case toSubstParamsDK d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t of
+                            Refl -> substParamsDUTm4 d c k0 e0 ur ts (toDescK t)
+                )
 
 -- | Coherent substitution above @d@ commutes with parameter substitution on 'Ty'.
 substParamsDUTy ::
@@ -1537,14 +1549,19 @@ substParamsDUTy ::
     substTy (addNat d c) (cohEvidence k0 e0) (substParamsD d ts t)
         :~: substParamsD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t
 substParamsDUTy d c k0 e0 ur ts t =
-    toDescTyInj
+    case eqTy
         (substTy (addNat d c) (cohEvidence k0 e0) (substParamsD d ts t))
-        (substParamsD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t)
-        ( case toSubstTy (addNat d c) (cohEvidence k0 e0) (substParamsD d ts t) of
-            Refl -> case toSubstParamsDTy d ts t of
-                Refl -> case toSubstParamsDTy d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t of
-                    Refl -> substParamsDUTm4 d c k0 e0 ur ts (toDescTy t)
-        )
+        (substParamsD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t) of
+        Just Refl -> Refl
+        Nothing ->
+            toDescTyInj
+                (substTy (addNat d c) (cohEvidence k0 e0) (substParamsD d ts t))
+                (substParamsD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t)
+                ( case toSubstTy (addNat d c) (cohEvidence k0 e0) (substParamsD d ts t) of
+                    Refl -> case toSubstParamsDTy d ts t of
+                        Refl -> case toSubstParamsDTy d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t of
+                            Refl -> substParamsDUTm4 d c k0 e0 ur ts (toDescTy t)
+                )
 
 -- | Coherent substitution above @d@ commutes with parameter substitution on 'List Ty'.
 substParamsDUTys ::
@@ -1554,14 +1571,19 @@ substParamsDUTys ::
     substTys (addNat d c) (cohEvidence k0 e0) (substParamsListD d ts t)
         :~: substParamsListD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t
 substParamsDUTys d c k0 e0 ur ts t =
-    toDescTysInj
+    case eqTys
         (substTys (addNat d c) (cohEvidence k0 e0) (substParamsListD d ts t))
-        (substParamsListD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t)
-        ( case toSubstTys (addNat d c) (cohEvidence k0 e0) (substParamsListD d ts t) of
-            Refl -> case toSubstParamsDTys d ts t of
-                Refl -> case toSubstParamsDTys d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t of
-                    Refl -> substParamsDUTms4 d c k0 e0 ur ts (toDescTys t)
-        )
+        (substParamsListD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t) of
+        Just Refl -> Refl
+        Nothing ->
+            toDescTysInj
+                (substTys (addNat d c) (cohEvidence k0 e0) (substParamsListD d ts t))
+                (substParamsListD d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t)
+                ( case toSubstTys (addNat d c) (cohEvidence k0 e0) (substParamsListD d ts t) of
+                    Refl -> case toSubstParamsDTys d ts t of
+                        Refl -> case toSubstParamsDTys d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t of
+                            Refl -> substParamsDUTms4 d c k0 e0 ur ts (toDescTys t)
+                )
 
 -- | Top-level wrappers for 'substParamsDU' with an environment of type entries.
 substParamsKindU ::
