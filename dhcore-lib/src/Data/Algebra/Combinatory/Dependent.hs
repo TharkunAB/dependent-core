@@ -163,6 +163,15 @@ We expect these to move upstream:
     ('cutTokenMatchesPartialSum'), fixed read-only 'GoINet' single-token
     machine soundness and completeness ('execToRunToken', 'runTokenToExec'),
     and @BCI@ 'HTerm' beta-conversion soundness ('bciConvSound').
+  * @Data.Algebra.Combinatory.GoI.INet.Syntax.Dependent@ and
+    @Data.Algebra.Combinatory.GoI.INet.Dependent@: Lafont Interaction
+    Combinators (@CON@, labeled @DUP@, @ERA@) with prefix-free binary-trie cell
+    identifiers, exact 1-step Disjoint Active-Pair Diamond strong confluence
+    ('stepPairCommutes'), lock-free parallel batch execution soundness
+    ('stepParallelLockFreeEqSeq', 'stepParallelSwap'), pure @CON@-only @BCI@
+    compilation ('compileBCIIsConOnly', 'compileBCIValidNet',
+    'compileBCIGoIAgree'), and universal @CON-CON@ contraction theorems for
+    @I@, @B@, and @C@ ('inetIContract', 'inetBContract', 'inetCContract').
 
 Already upstreamed to @dependent-math >= 0.4.1.0@ (34 modules plus
 @leMinGlb@ in @Data.Category.Limits.Dependent@ and @DichR@/@dichR@ in

@@ -20,6 +20,8 @@ library
     Data.Algebra.Combinatory.Density.Dependent
     Data.Algebra.Combinatory.Dependent
     Data.Algebra.Combinatory.GoI.Dependent
+    Data.Algebra.Combinatory.GoI.INet.Dependent
+    Data.Algebra.Combinatory.GoI.INet.Syntax.Dependent
     Data.Algebra.Combinatory.GoI.Machine.Dependent
     Data.Algebra.Combinatory.Iota.Dependent
     Data.Algebra.Combinatory.Linear.Dependent
