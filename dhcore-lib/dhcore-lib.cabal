@@ -88,6 +88,7 @@ library
     Data.Transformer.Example.Dependent
     Data.Transformer.Forward.Dependent
     Data.Transformer.Number.Dependent
+    Data.Transformer.RASP.Dependent
     Data.Transformer.Rasp.Dependent
 
   hs-source-dirs: src
