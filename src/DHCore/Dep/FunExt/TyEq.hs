@@ -58,6 +58,8 @@ module DHCore.Dep.FunExt.TyEq (
     tyEqWk,
     tyEqStrengthenTopAt,
     tyEqStrengthenTop,
+    tyEqStrengthenWkAt,
+    tyEqStrengthenWk,
     tyEqTransAt,
     tyEqTrans,
 
@@ -80,9 +82,14 @@ module DHCore.Dep.FunExt.TyEq (
     ClosedTy (..),
     ClosedKind (..),
     idxKindFToClosed,
+    closedKindActThin,
+    groundValueInCoer,
+    noVarZeroLiftThin,
     FKinded (..),
     fKindedToHasKind,
     tyShapeActTyThin,
+    tyShapeActTyThinAt1,
+    tyShapeActTyThinLoc,
     lemmaK,
     tyEqIndexMove,
     tyEqCoInstSame,
@@ -94,7 +101,7 @@ module DHCore.Dep.FunExt.TyEq (
 
 import DHCore.Arith (LE (..), Neq (..), invNeqSucc, leRefl, leShiftVar, leSuccR, leTrans, ltLeTrans, neqIrrefl, shiftVarLtE)
 import DHCore.Dep.AppendixC.Determinacy (kindUnique)
-import DHCore.Dep.Context (Is (..), kindOfD)
+import DHCore.Dep.Context (Insert (..), Is (..), kindOfD)
 import DHCore.Dep.Erase (
     eraseE (..),
     eraseShiftTy,
@@ -215,6 +222,7 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     TermMode (..),
     Ty (..),
+    addNat (..),
     allTagTmLen (..),
     applyTyArgs (..),
     coerRepl (..),
@@ -235,6 +243,7 @@ import DHCore.Dep.Syntax (
     substKind (..),
     substTy (..),
     tConApp (..),
+    typeRepl (..),
     unitBody (..),
  )
 import DHCore.Dep.Typing (
@@ -1565,6 +1574,389 @@ tyEqStrengthenTop sig w a b t1 t2 cc (MkTyEq sh s1 s2 eq) =
     case tyShapeShift Zero t1 of
         Refl -> case tyShapeShift Zero t2 of
             Refl -> MkTyEq sh s1 s2 (tyEqStrengthenTopAt sig sh w a b t1 t2 cc eq)
+
+-- | Helper: @n + Zero = n@.
+addNatZeroRTyEq :: foreach (n :: Nat) -> addNat n Zero :~: n
+addNatZeroRTyEq Zero = Refl
+addNatZeroRTyEq (Succ n) = case addNatZeroRTyEq n of Refl -> Refl
+
+-- | Helper: @n + Succ m = Succ (n + m)@.
+addNatSuccRTyEq :: foreach (n :: Nat) (m :: Nat) -> addNat n (Succ m) :~: Succ (addNat n m)
+addNatSuccRTyEq Zero _ = Refl
+addNatSuccRTyEq (Succ n) m = case addNatSuccRTyEq n m of Refl -> Refl
+
+-- | Helper: @n <= n + m@.
+leAddNatRTyEq :: foreach (n :: Nat) (m :: Nat) -> LE n (addNat n m)
+leAddNatRTyEq Zero _ = LEZero
+leAddNatRTyEq (Succ n) m = LESucc (leAddNatRTyEq n m)
+
+-- | Helper: @addNat (Succ n) m = addNat n (Succ m)@.
+addNatShiftRTyEq :: foreach (n :: Nat) (m :: Nat) -> Succ (addNat n m) :~: addNat n (Succ m)
+addNatShiftRTyEq n m = symEq (addNatSuccRTyEq n m)
+
+-- | Helper: unshift @NoVarU c (shiftU i u)@ whenever @c < i@.
+noVarUnshiftGt :: foreach (c :: Nat) (i :: Nat) (u :: U) -> LE (Succ c) i -> NoVarU c (shiftU i u) -> NoVarU c u
+noVarUnshiftGt c i (UVar x) le (NVVar _ neq) = NVVar (Is x) (neqUnshiftGt c i x le neq)
+noVarUnshiftGt _ _ (UVisibility _) _ NVVisibility = NVVisibility
+noVarUnshiftGt _ _ (ULit _) _ NVLit = NVLit
+noVarUnshiftGt c i (ULam b) le (NVLam nb) = NVLam (noVarUnshiftGt (Succ c) (Succ i) b (LESucc le) nb)
+noVarUnshiftGt c i (UPack w e) le (NVPack nw ne) = NVPack (noVarUnshiftGt c i w le nw) (noVarUnshiftGt c i e le ne)
+noVarUnshiftGt c i (UOpen p b) le (NVOpen np nb) = NVOpen (noVarUnshiftGt c i p le np) (noVarUnshiftGt (Succ (Succ c)) (Succ (Succ i)) b (LESucc (LESucc le)) nb)
+noVarUnshiftGt c i (UIntAdd _ a b) le (NVIntAdd na nb) = NVIntAdd (noVarUnshiftGt c i a le na) (noVarUnshiftGt c i b le nb)
+noVarUnshiftGt c i (UApp f a) le (NVApp nf na) = NVApp (noVarUnshiftGt c i f le nf) (noVarUnshiftGt c i a le na)
+noVarUnshiftGt c i (UCon _ _ as) le (NVCon nas) = NVCon (noVarUnshiftsGt c i as le nas)
+noVarUnshiftGt c i (UNode _ _ as) le (NVNode nas) = NVNode (noVarUnshiftsGt c i as le nas)
+noVarUnshiftGt c i (UTyApp f a) le (NVTyApp nf na) = NVTyApp (noVarUnshiftGt c i f le nf) (noVarUnshiftGt c i a le na)
+noVarUnshiftGt c i (UBind b) le (NVBind nb) = NVBind (noVarUnshiftGt (Succ c) (Succ i) b (LESucc le) nb)
+noVarUnshiftGt c i (UNom u) le (NVNom nu) = NVNom (noVarUnshiftGt c i u le nu)
+noVarUnshiftGt c i (UCase s alts) le (NVCase ns nal) = NVCase (noVarUnshiftGt c i s le ns) (noVarUnshiftsGt c i alts le nal)
+noVarUnshiftGt c i (UCaseLit e _ arms def) le (NVCaseLit ne na nd) =
+    NVCaseLit (noVarUnshiftGt c i e le ne) (noVarUnshiftsGt (Succ c) (Succ i) arms (LESucc le) na) (noVarUnshiftGt (Succ c) (Succ i) def (LESucc le) nd)
+noVarUnshiftGt c i (UCaseR s alts) le (NVCaseR ns nal) = NVCaseR (noVarUnshiftGt c i s le ns) (noVarUnshiftsGt c i alts le nal)
+noVarUnshiftGt c i (UFam _ args) le (NVFam nas) = NVFam (noVarUnshiftsGt c i args le nas)
+noVarUnshiftGt c i (UFix b) le (NVFix nb) = NVFix (noVarUnshiftGt (Succ c) (Succ i) b (LESucc le) nb)
+
+-- | List form of 'noVarUnshiftGt'.
+noVarUnshiftsGt :: foreach (c :: Nat) (i :: Nat) (us :: List U) -> LE (Succ c) i -> NoVarUs c (shiftUs i us) -> NoVarUs c us
+noVarUnshiftsGt _ _ [] _ NVNil = NVNil
+noVarUnshiftsGt c i (u : us) le (NVCons nu nus) = NVCons (noVarUnshiftGt c i u le nu) (noVarUnshiftsGt c i us le nus)
+
+-- | Helper: unshift @Neq c (shiftVar i x)@ when @c < i@.
+neqUnshiftGt :: foreach (c :: Nat) (i :: Nat) (x :: Nat) -> LE (Succ c) i -> Neq c (shiftVar i x) -> Neq c x
+neqUnshiftGt Zero (Succ _) Zero _ neq = neq
+neqUnshiftGt Zero (Succ _) (Succ _) _ _ = NeqLt (LESucc LEZero)
+neqUnshiftGt (Succ _) (Succ _) Zero _ _ = NeqGt (LESucc LEZero)
+neqUnshiftGt (Succ c) (Succ i) (Succ x) (LESucc le) (NeqLt (LESucc lt)) = case neqUnshiftGt c i x le (NeqLt lt) of
+    NeqLt l -> NeqLt (LESucc l)
+    NeqGt l -> NeqGt (LESucc l)
+neqUnshiftGt (Succ c) (Succ i) (Succ x) (LESucc le) (NeqGt (LESucc lt)) = case neqUnshiftGt c i x le (NeqGt lt) of
+    NeqLt l -> NeqLt (LESucc l)
+    NeqGt l -> NeqGt (LESucc l)
+
+-- | Single-step pushout diamond for two coercion 'Insert' steps out of a shared coercion-only context.
+type InsertCoerDiamond :: Nat -> Nat -> List Entry -> List Entry -> List Entry -> Type
+data InsertCoerDiamond c1 c2 w w1 w2 where
+    MkInsertCoerDiamond ::
+        forall c1 c2 w w1 w2.
+        foreach (c12 :: Nat) (c21 :: Nat) (w12 :: List Entry) (a12 :: Ty) (b12 :: Ty) (a21 :: Ty) (b21 :: Ty) ->
+        Insert c12 (ECoer a12 b12) w1 w12 ->
+        Insert c21 (ECoer a21 b21) w2 w12 ->
+        (foreach (n :: Nat) (t :: Ty) -> shiftTy (addNat n c12) (shiftTy (addNat n c1) t) :~: shiftTy (addNat n c21) (shiftTy (addNat n c2) t)) ->
+        InsertCoerDiamond c1 c2 w w1 w2
+
+-- | Build the pushout diamond for two single-step coercion insertions.
+insertCoerDiamond ::
+    foreach (c1 :: Nat) (c2 :: Nat) (a1 :: Ty) (b1 :: Ty) (a2 :: Ty) (b2 :: Ty) (w :: List Entry) (w1 :: List Entry) (w2 :: List Entry) ->
+    CoerCtx w ->
+    Insert c1 (ECoer a1 b1) w w1 ->
+    Insert c2 (ECoer a2 b2) w w2 ->
+    InsertCoerDiamond c1 c2 w w1 w2
+insertCoerDiamond Zero Zero a1 b1 a2 b2 w _ _ _ InsZ InsZ =
+    MkInsertCoerDiamond
+        (Succ Zero)
+        Zero
+        (ECoer (shiftTy Zero a1) (shiftTy Zero b1) : ECoer a2 b2 : w)
+        a2
+        b2
+        (shiftTy Zero a1)
+        (shiftTy Zero b1)
+        (InsS InsZ)
+        InsZ
+        ( \n t ->
+            case addNatZeroRTyEq n of
+                Refl -> case addNatSuccRTyEq n Zero of
+                    Refl -> case addNatZeroRTyEq n of
+                        Refl -> shiftShiftTy @n @n (leRefl n) t
+        )
+insertCoerDiamond Zero (Succ c2) a1 b1 a2 b2 (ECoer x y : w0) _ (ECoer _ _ : w20) _ InsZ (InsS ins2) =
+    MkInsertCoerDiamond
+        (Succ (Succ c2))
+        Zero
+        (ECoer (shiftTy (Succ c2) a1) (shiftTy (Succ c2) b1) : ECoer (shiftTy c2 x) (shiftTy c2 y) : w20)
+        a2
+        b2
+        (shiftTy (Succ c2) a1)
+        (shiftTy (Succ c2) b1)
+        (InsS (InsS ins2))
+        InsZ
+        ( \n t ->
+            case addNatZeroRTyEq n of
+                Refl -> case addNatSuccRTyEq n (Succ c2) of
+                    Refl -> shiftShiftTy @n @(addNat n (Succ c2)) (leAddNatRTyEq n (Succ c2)) t
+        )
+insertCoerDiamond (Succ c1) Zero a1 b1 a2 b2 (ECoer x y : w0) (ECoer _ _ : w10) _ _ (InsS ins1) InsZ =
+    MkInsertCoerDiamond
+        Zero
+        (Succ (Succ c1))
+        (ECoer (shiftTy (Succ c1) a2) (shiftTy (Succ c1) b2) : ECoer (shiftTy c1 x) (shiftTy c1 y) : w10)
+        (shiftTy (Succ c1) a2)
+        (shiftTy (Succ c1) b2)
+        a1
+        b1
+        InsZ
+        (InsS (InsS ins1))
+        ( \n t ->
+            case addNatZeroRTyEq n of
+                Refl -> case addNatSuccRTyEq n (Succ c1) of
+                    Refl -> symEq (shiftShiftTy @n @(addNat n (Succ c1)) (leAddNatRTyEq n (Succ c1)) t)
+        )
+insertCoerDiamond (Succ c1) (Succ c2) a1 b1 a2 b2 (ECoer x y : w0) (ECoer _ _ : w10) (ECoer _ _ : w20) (CoerCtxCons cc0) (InsS ins1) (InsS ins2) =
+    case insertCoerDiamond c1 c2 a1 b1 a2 b2 w0 w10 w20 cc0 ins1 ins2 of
+        MkInsertCoerDiamond c12 c21 w120 a12 b12 a21 b21 ins12 ins21 shEq ->
+            case shEq Zero x of
+                Refl -> case shEq Zero y of
+                    Refl ->
+                        MkInsertCoerDiamond
+                            (Succ c12)
+                            (Succ c21)
+                            (ECoer (shiftTy c12 (shiftTy c1 x)) (shiftTy c12 (shiftTy c1 y)) : w120)
+                            a12
+                            b12
+                            a21
+                            b21
+                            (InsS ins12)
+                            (InsS ins21)
+                            ( \n t ->
+                                case addNatShiftRTyEq n c12 of
+                                    Refl -> case addNatShiftRTyEq n c1 of
+                                        Refl -> case addNatShiftRTyEq n c21 of
+                                            Refl -> case addNatShiftRTyEq n c2 of
+                                                Refl -> shEq (Succ n) t
+                            )
+
+-- | Pushout of a single coercion insertion against an arbitrary 'CoerWk'.
+type CoerWkPushoutOne :: Nat -> Thin -> List Entry -> List Entry -> List Entry -> Type
+data CoerWkPushoutOne c1 th2 w w1 w2 where
+    MkCoerWkPushoutOne ::
+        forall c1 th2 w w1 w2.
+        foreach (th12 :: Thin) (c21 :: Nat) (w12 :: List Entry) (a21 :: Ty) (b21 :: Ty) ->
+        CoerWk th12 w1 w12 ->
+        Insert c21 (ECoer a21 b21) w2 w12 ->
+        (foreach (n :: Nat) (t :: Ty) -> shiftTyThin (liftThinN n th12) (shiftTy (addNat n c1) t) :~: shiftTy (addNat n c21) (shiftTyThin (liftThinN n th2) t)) ->
+        CoerWkPushoutOne c1 th2 w w1 w2
+
+-- | Helper: @liftThinN n (c : cs)@ equals @addNat n c : liftThinN n cs@.
+liftThinNConsTyEq :: foreach (n :: Nat) (c :: Nat) (cs :: Thin) -> liftThinN n (c : cs) :~: addNat n c : liftThinN n cs
+liftThinNConsTyEq Zero _ _ = Refl
+liftThinNConsTyEq (Succ n) c cs = case liftThinNConsTyEq n c cs of Refl -> Refl
+
+-- | Build the pushout of a single coercion insertion against a 'CoerWk'.
+coerWkPushoutOne ::
+    foreach (c1 :: Nat) (a1 :: Ty) (b1 :: Ty) (th2 :: Thin) (w :: List Entry) (w1 :: List Entry) (w2 :: List Entry) ->
+    CoerCtx w ->
+    Insert c1 (ECoer a1 b1) w w1 ->
+    CoerWk th2 w w2 ->
+    CoerWkPushoutOne c1 th2 w w1 w2
+coerWkPushoutOne c1 a1 b1 [] w w1 _ _ ins1 CWId =
+    MkCoerWkPushoutOne [] c1 w1 a1 b1 CWId ins1 (\n _ -> case liftThinNEmptyTyEq n of Refl -> Refl)
+coerWkPushoutOne c1 a1 b1 (c2 : cs2) w w1 w2 cc ins1 (CWStep _ a2 b2 wm ins2 rest2) =
+    case insertCoerDiamond c1 c2 a1 b1 a2 b2 w w1 wm cc ins1 ins2 of
+        MkInsertCoerDiamond c12 c21 wm1 a12 b12 a21 b21 ins12 ins21 shEq ->
+            let ccm = coerWkTarget cc (CWStep c2 a2 b2 wm ins2 CWId)
+             in case coerWkPushoutOne c21 a21 b21 cs2 wm wm1 w2 ccm ins21 rest2 of
+                    MkCoerWkPushoutOne thm c21' w12 a21' b21' wkm ins21' shRec ->
+                        MkCoerWkPushoutOne
+                            (c12 : thm)
+                            c21'
+                            w12
+                            a21'
+                            b21'
+                            (CWStep c12 a12 b12 wm1 ins12 wkm)
+                            ins21'
+                            ( \n t ->
+                                case liftThinNConsTyEq n c12 thm of
+                                    Refl -> case liftThinNConsTyEq n c2 cs2 of
+                                        Refl -> case shEq n t of
+                                            Refl -> shRec n (shiftTy (addNat n c2) t)
+                            )
+
+-- | Helper: @liftThinN n [] = []@.
+liftThinNEmptyTyEq :: foreach (n :: Nat) -> liftThinN n [] :~: []
+liftThinNEmptyTyEq Zero = Refl
+liftThinNEmptyTyEq (Succ n) = case liftThinNEmptyTyEq n of Refl -> Refl
+
+-- | Strengthening of 'TyEqAt' across a single coercion insertion at arbitrary cutoff @c@.
+tyEqStrengthenOneAt ::
+    foreach (sig :: Sig) (sh :: TyShape) (c :: Nat) (w :: List Entry) (wm :: List Entry) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) ->
+    CoerCtx w ->
+    Insert c (ECoer a b) w wm ->
+    TyEqAt sig sh wm (shiftTy c t1) (shiftTy c t2) ->
+    TyEqAt sig sh w t1 t2
+tyEqStrengthenOneAt sig ShLeaf c w wm a b t1 t2 cc ins (TEqLeaf s1 s2 lr) =
+    case tyShapeShift c t1 of
+        Refl -> case tyShapeShift c t2 of
+            Refl -> TEqLeaf s1 s2 (leafStrengthen sig w t1 t2 [c] cc (CWStep c a b wm ins CWId) lr)
+tyEqStrengthenOneAt _ ShMatchTy c _ _ _ _ t1 t2 _ _ TEqExact =
+    case shiftTyInj c t1 TMatchability Refl of
+        Refl -> case shiftTyInj c t2 TMatchability Refl of Refl -> TEqExact
+tyEqStrengthenOneAt _ ShMultTy c _ _ _ _ t1 t2 _ _ TEqExact =
+    case shiftTyInj c t1 TMultiplicity Refl of
+        Refl -> case shiftTyInj c t2 TMultiplicity Refl of Refl -> TEqExact
+tyEqStrengthenOneAt _ (ShCon d) c _ _ _ _ t1 t2 _ _ TEqExact =
+    case shiftTyInj c t1 (TCon d) Refl of
+        Refl -> case shiftTyInj c t2 (TCon d) Refl of Refl -> TEqExact
+tyEqStrengthenOneAt sig (ShApp shF shA) c w wm a b t1 t2 cc ins eq = case eq of
+    TEqApp ef ea -> case shiftTyAppInv c t1 Refl of
+        IsApp f1 a1 Refl -> case shiftTyAppInv c t2 Refl of
+            IsApp f2 a2 Refl ->
+                TEqApp
+                    (tyEqStrengthenOneAt sig shF c w wm a b f1 f2 cc ins ef)
+                    (tyEqStrengthenOneAt sig shA c w wm a b a1 a2 cc ins ea)
+tyEqStrengthenOneAt sig (ShArr tm shMf shMp shA shB) c w wm a b t1 t2 cc ins eq = case eq of
+    TEqArr emf emp ea eb -> case shiftTyArrInv c t1 Refl of
+        IsArr _ mf1 mp1 a1 b1 Refl -> case shiftTyArrInv c t2 Refl of
+            IsArr _ mf2 mp2 a2 b2 Refl ->
+                TEqArr
+                    (tyEqStrengthenOneAt sig shMf c w wm a b mf1 mf2 cc ins emf)
+                    (tyEqStrengthenOneAt sig shMp c w wm a b mp1 mp2 cc ins emp)
+                    (tyEqStrengthenOneAt sig shA c w wm a b a1 a2 cc ins ea)
+                    (tyEqStrengthenOneAt sig shB c w wm a b b1 b2 cc ins eb)
+tyEqStrengthenOneAt sig (ShPi ModeL _ shMp _ shB) c w wm a b t1 t2 cc ins eq = case eq of
+    TEqPiLRefl eqv -> case shiftTyInj c t1 t2 Refl of
+        Refl -> case shiftTyPiInv c t1 Refl of
+            IsPi _ _ _ _ _ Refl -> TEqPiLRefl eqv
+    TEqPiL d eqv1 eqv2 decl emp bodyFn -> case shiftTyPiInv c t1 Refl of
+        IsPi _ _ mp1 d1 b1 Refl -> case shiftTyPiInv c t2 Refl of
+            IsPi _ _ mp2 d2 b2 Refl -> case shiftTyInj c d1 (TCon d) Refl of
+                Refl -> case shiftTyInj c d2 (TCon d) Refl of
+                    Refl ->
+                        TEqPiL
+                            d
+                            eqv1
+                            eqv2
+                            decl
+                            (tyEqStrengthenOneAt sig shMp c w wm a b mp1 mp2 cc ins emp)
+                            ( \arg val ->
+                                case shiftGroundValueOne c d val of
+                                    Refl -> case shiftTyThinInstTm [c] b1 arg of
+                                        Refl -> case shiftTyThinInstTm [c] b2 arg of
+                                            Refl -> tyEqStrengthenOneAt sig shB c w wm a b (instTm b1 arg) (instTm b2 arg) cc ins (bodyFn arg val)
+                            )
+tyEqStrengthenOneAt sig (ShPi ModeP _ shMp _ shB) c w wm a b t1 t2 cc ins eq = case eq of
+    TEqPiPRefl eqv -> case shiftTyInj c t1 t2 Refl of
+        Refl -> case shiftTyPiInv c t1 Refl of
+            IsPi _ _ _ _ _ Refl -> TEqPiPRefl eqv
+    TEqPiP d eqv1 eqv2 decl emp bodyFn -> case shiftTyPiInv c t1 Refl of
+        IsPi _ _ mp1 d1 b1 Refl -> case shiftTyPiInv c t2 Refl of
+            IsPi _ _ mp2 d2 b2 Refl -> case shiftTyInj c d1 (TCon d) Refl of
+                Refl -> case shiftTyInj c d2 (TCon d) Refl of
+                    Refl ->
+                        TEqPiP
+                            d
+                            eqv1
+                            eqv2
+                            decl
+                            (tyEqStrengthenOneAt sig shMp c w wm a b mp1 mp2 cc ins emp)
+                            ( \wk2 i di ->
+                                case thinOfWk wk2 of
+                                    Is th2 -> case targetOf w wk2 of
+                                        Is w2 ->
+                                            case coerWkPushoutOne c a b th2 w wm w2 cc ins wk2 of
+                                                MkCoerWkPushoutOne th12 c21 w12 a21 b21 wk12 ins21 shComm ->
+                                                    let cc2 = coerWkTarget cc wk2
+                                                        wk21 = CWStep c21 a21 b21 w12 ins21 CWId
+                                                        di' = coerWkTy sig w2 i wk21 di
+                                                     in case liftThinNSucc Zero th12 of
+                                                            Refl -> case liftThinNZero th12 of
+                                                                Refl -> case liftThinNSucc Zero th2 of
+                                                                    Refl -> case liftThinNZero th2 of
+                                                                        Refl -> case shComm (Succ Zero) b1 of
+                                                                            Refl -> case shComm (Succ Zero) b2 of
+                                                                                Refl -> case shiftTyThinInstTm [c21] (shiftTyThin (liftThin th2) b1) i of
+                                                                                    Refl -> case shiftTyThinInstTm [c21] (shiftTyThin (liftThin th2) b2) i of
+                                                                                        Refl ->
+                                                                                            tyEqStrengthenOneAt
+                                                                                                sig
+                                                                                                shB
+                                                                                                c21
+                                                                                                w2
+                                                                                                w12
+                                                                                                a21
+                                                                                                b21
+                                                                                                (instTm (shiftTyThin (liftThin th2) b1) i)
+                                                                                                (instTm (shiftTyThin (liftThin th2) b2) i)
+                                                                                                cc2
+                                                                                                ins21
+                                                                                                (bodyFn wk12 (shiftE c21 i) di')
+                            )
+tyEqStrengthenOneAt sig (ShCoArr sh1 sh2 shB) c w wm a b t1 t2 cc ins eq = case eq of
+    TEqCoArrRefl -> case shiftTyInj c t1 t2 Refl of
+        Refl -> case shiftTyCoArrInv c t1 Refl of
+            IsCoArr _ _ _ Refl -> TEqCoArrRefl
+    TEqCoArr nv1 nv2 el er bodyFn -> case shiftTyCoArrInv c t1 Refl of
+        IsCoArr l1 r1 b1 Refl -> case shiftTyCoArrInv c t2 Refl of
+            IsCoArr l2 r2 b2 Refl ->
+                TEqCoArr
+                    (noVarUnshiftGt Zero (Succ c) (eraseTy b1) (LESucc LEZero) (case eraseShiftTy (Succ c) b1 of Refl -> nv1))
+                    (noVarUnshiftGt Zero (Succ c) (eraseTy b2) (LESucc LEZero) (case eraseShiftTy (Succ c) b2 of Refl -> nv2))
+                    (tyEqStrengthenOneAt sig sh1 c w wm a b l1 l2 cc ins el)
+                    (tyEqStrengthenOneAt sig sh2 c w wm a b r1 r2 cc ins er)
+                    ( \eqSh wk2 lr2 c1 c2 dc1 dc2 ->
+                        case thinOfWk wk2 of
+                            Is th2 -> case targetOf w wk2 of
+                                Is w2 ->
+                                    case coerWkPushoutOne c a b th2 w wm w2 cc ins wk2 of
+                                        MkCoerWkPushoutOne th12 c21 w12 a21 b21 wk12 ins21 shComm ->
+                                            let cc2 = coerWkTarget cc wk2
+                                                wk21 = CWStep c21 a21 b21 w12 ins21 CWId
+                                                lr12 = tyEqWkAt sig sh1 w2 w12 [c21] (shiftTyThin th2 l1) (shiftTyThin th2 r1) cc2 wk21 lr2
+                                                dc1' = coerWkCo sig w2 c1 wk21 dc1
+                                                dc2' = coerWkCo sig w2 c2 wk21 dc2
+                                             in case liftThinNZero th12 of
+                                                    Refl -> case liftThinNZero th2 of
+                                                        Refl -> case liftThinNSucc Zero th12 of
+                                                            Refl -> case liftThinNSucc Zero th2 of
+                                                                Refl -> case shComm Zero l1 of
+                                                                    Refl -> case shComm Zero r1 of
+                                                                        Refl -> case shComm Zero l2 of
+                                                                            Refl -> case shComm Zero r2 of
+                                                                                Refl -> case shComm (Succ Zero) b1 of
+                                                                                    Refl -> case shComm (Succ Zero) b2 of
+                                                                                        Refl -> case shiftTyThinInstCo [c21] (shiftTyThin (liftThin th2) b1) c1 of
+                                                                                            Refl -> case shiftTyThinInstCo [c21] (shiftTyThin (liftThin th2) b2) c2 of
+                                                                                                Refl ->
+                                                                                                    tyEqStrengthenOneAt
+                                                                                                        sig
+                                                                                                        shB
+                                                                                                        c21
+                                                                                                        w2
+                                                                                                        w12
+                                                                                                        a21
+                                                                                                        b21
+                                                                                                        (instCo (shiftTyThin (liftThin th2) b1) c1)
+                                                                                                        (instCo (shiftTyThin (liftThin th2) b2) c2)
+                                                                                                        cc2
+                                                                                                        ins21
+                                                                                                        (bodyFn eqSh wk12 lr12 (shiftCo c21 c1) (shiftCo c21 c2) dc1' dc2')
+                    )
+tyEqStrengthenOneAt _ ShOther c _ _ _ _ t1 t2 _ _ (TEqOther eqSh) =
+    case shiftTyInj c t1 t2 Refl of
+        Refl -> case tyShapeShift c t1 of Refl -> TEqOther eqSh
+
+-- | Strengthening of 'TyEqAt' across an arbitrary coercion-only weakening.
+tyEqStrengthenWkAt ::
+    foreach (sig :: Sig) (sh :: TyShape) (w :: List Entry) (w' :: List Entry) (th :: Thin) (t1 :: Ty) (t2 :: Ty) ->
+    CoerCtx w ->
+    CoerWk th w w' ->
+    TyEqAt sig sh w' (shiftTyThin th t1) (shiftTyThin th t2) ->
+    TyEqAt sig sh w t1 t2
+tyEqStrengthenWkAt _ _ _ _ [] _ _ _ CWId eq = eq
+tyEqStrengthenWkAt sig sh w w' (c : cs) t1 t2 cc (CWStep _ a b wm ins rest) eq =
+    let ccm = coerWkTarget cc (CWStep c a b wm ins CWId)
+        eqM = tyEqStrengthenWkAt sig sh wm w' cs (shiftTy c t1) (shiftTy c t2) ccm rest eq
+     in tyEqStrengthenOneAt sig sh c w wm a b t1 t2 cc ins eqM
+
+-- | Strengthening of 'TyEq' across an arbitrary coercion-only weakening.
+tyEqStrengthenWk ::
+    foreach (sig :: Sig) (w :: List Entry) (w' :: List Entry) (th :: Thin) (t1 :: Ty) (t2 :: Ty) ->
+    CoerCtx w ->
+    CoerWk th w w' ->
+    TyEq sig w' (shiftTyThin th t1) (shiftTyThin th t2) ->
+    TyEq sig w t1 t2
+tyEqStrengthenWk sig w w' th t1 t2 cc wk (MkTyEq sh s1 s2 eq) =
+    case tyShapeShiftThin th t1 of
+        Refl -> case tyShapeShiftThin th t2 of
+            Refl -> MkTyEq sh s1 s2 (tyEqStrengthenWkAt sig sh w w' th t1 t2 cc wk eq)
 
 -- | Symmetry of 'TyEqAt'.
 tyEqSymAt ::

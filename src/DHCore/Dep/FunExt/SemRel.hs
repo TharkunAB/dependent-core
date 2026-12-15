@@ -719,6 +719,7 @@ data EntWitness sig w a u where
         forall sig w a u.
         foreach (w1 :: List Entry) (th1 :: Thin) (e1 :: Expr) (a1 :: Ty) ->
         WorldWk sig th1 w w1 ->
+        HasKind sig w1 a1 KType ->
         HasType sig w1 e1 a1 ->
         isSizeTy a1 :~: False ->
         TyEq sig w1 a1 (shiftTyThin th1 a) ->
@@ -741,33 +742,36 @@ entWitnessWk ::
     WorldWk sig th w w' ->
     EntWitness sig w a u ->
     EntWitness sig w' (shiftTyThin th a) u
-entWitnessWk sig w w' th a _ fw ww (MkEntWitness w1 th1 e1 a1 ww1 de1 ns1 eq1 er1) =
+entWitnessWk sig w w' th a _ fw ww (MkEntWitness w1 th1 e1 a1 ww1 hk1 de1 ns1 eq1 er1) =
     case worldWkPushout sig th1 th w w1 w' fw ww1 ww of
         MkWorldPushout w3 th13 th'3 ww13 ww'3 shEq ->
             let fw1 = worldWkTarget sig w fw ww1
                 cc1 = worldCoerCtx fw1
                 wk13 = worldWkToCoerWk ww13
+                hk3 = coerWkKind sig w1 a1 wk13 hk1
                 de3 = coerWkTy sig w1 e1 wk13 de1
                 eq3 = tyEqWk sig w1 w3 th13 a1 (shiftTyThin th1 a) cc1 wk13 eq1
                 cu1 = coerCtxClosedTy sig w1 e1 cc1 de1
              in case isSizeTyShiftThin th13 a1 of
-                    Refl -> case shiftTyThinAppend th1 th13 a of
-                        Refl -> case liftThinNZero (appendThin th1 th13) of
-                            Refl -> case liftThinNZero (appendThin th th'3) of
-                                Refl -> case shEq Zero a of
-                                    Refl -> case shiftTyThinAppend th th'3 a of
-                                        Refl -> case eraseShiftEThinClosed th13 e1 cu1 of
-                                            Refl ->
-                                                MkEntWitness
-                                                    w3
-                                                    th'3
-                                                    (shiftEThin th13 e1)
-                                                    (shiftTyThin th13 a1)
-                                                    ww'3
-                                                    de3
-                                                    ns1
-                                                    eq3
-                                                    er1
+                    Refl -> case shiftKindThinTypeLocal th13 of
+                        Refl -> case shiftTyThinAppend th1 th13 a of
+                            Refl -> case liftThinNZero (appendThin th1 th13) of
+                                Refl -> case liftThinNZero (appendThin th th'3) of
+                                    Refl -> case shEq Zero a of
+                                        Refl -> case shiftTyThinAppend th th'3 a of
+                                            Refl -> case eraseShiftEThinClosed th13 e1 cu1 of
+                                                Refl ->
+                                                    MkEntWitness
+                                                        w3
+                                                        th'3
+                                                        (shiftEThin th13 e1)
+                                                        (shiftTyThin th13 a1)
+                                                        ww'3
+                                                        hk3
+                                                        de3
+                                                        ns1
+                                                        eq3
+                                                        er1
 
 -- | Strengthen an 'EntWitness' back across a single top coercion insertion.
 entWitnessStrengthenTop ::
@@ -776,8 +780,8 @@ entWitnessStrengthenTop ::
     TyEq sig w a b ->
     EntWitness sig (ECoer a b : w) (shiftTy Zero t) u ->
     EntWitness sig w t u
-entWitnessStrengthenTop a b w we eq (MkEntWitness w1 th1 e1 a1 ww1 de1 ns1 eq1 er1) =
-    MkEntWitness w1 (Zero : th1) e1 a1 (worldWkComp (worldWkTop a b w we eq) ww1) de1 ns1 eq1 er1
+entWitnessStrengthenTop a b w we eq (MkEntWitness w1 th1 e1 a1 ww1 hk1 de1 ns1 eq1 er1) =
+    MkEntWitness w1 (Zero : th1) e1 a1 (worldWkComp (worldWkTop a b w we eq) ww1) hk1 de1 ns1 eq1 er1
 
 -- | Strengthen an 'EntWitness' back across an arbitrary 'WorldWk' by left composition.
 entWitnessStrengthenWk ::
@@ -785,10 +789,10 @@ entWitnessStrengthenWk ::
     WorldWk sig th w w' ->
     EntWitness sig w' (shiftTyThin th a) u ->
     EntWitness sig w a u
-entWitnessStrengthenWk a ww (MkEntWitness w1 th1 e1 a1 ww1 de1 ns1 eq1 er1) =
+entWitnessStrengthenWk a ww (MkEntWitness w1 th1 e1 a1 ww1 hk1 de1 ns1 eq1 er1) =
     case worldWkThin ww of
         Is th -> case shiftTyThinAppend th th1 a of
-            Refl -> MkEntWitness w1 (appendThin th th1) e1 a1 (worldWkComp ww ww1) de1 ns1 eq1 er1
+            Refl -> MkEntWitness w1 (appendThin th th1) e1 a1 (worldWkComp ww ww1) hk1 de1 ns1 eq1 er1
 
 -- | Transport an 'EntWitness' along 'TyEq'.
 entWitnessCastTyEq ::
@@ -797,12 +801,12 @@ entWitnessCastTyEq ::
     TyEq sig w a b ->
     EntWitness sig w a u ->
     EntWitness sig w b u
-entWitnessCastTyEq sig w a b fw eqAB (MkEntWitness w1 th1 e1 a1 ww1 de1 ns1 eq1 er1) =
+entWitnessCastTyEq sig w a b fw eqAB (MkEntWitness w1 th1 e1 a1 ww1 hk1 de1 ns1 eq1 er1) =
     let cc = worldCoerCtx fw
         fw1 = worldWkTarget sig w fw ww1
         cc1 = worldCoerCtx fw1
         eqAB1 = tyEqWk sig w w1 th1 a b cc (worldWkToCoerWk ww1) eqAB
-     in MkEntWitness w1 th1 e1 a1 ww1 de1 ns1 (tyEqTrans sig w1 a1 (shiftTyThin th1 a) (shiftTyThin th1 b) cc1 eq1 eqAB1) er1
+     in MkEntWitness w1 th1 e1 a1 ww1 hk1 de1 ns1 (tyEqTrans sig w1 a1 (shiftTyThin th1 a) (shiftTyThin th1 b) cc1 eq1 eqAB1) er1
 
 -- | Weaken an 'Ent' pair across any semantic world weakening.
 entWk ::
@@ -880,8 +884,14 @@ groundEnt ::
     GroundValue dom d arg ->
     Ent sig (SemRelGround sig d) w (TCon d) (eraseE arg) (eraseE arg)
 groundEnt sig w d arg fw decl val =
-    let ew = MkEntWitness w [] arg (TCon d) WWId (groundValueInWorld sig w d arg fw decl val) Refl (tyEqRefl sig w (TCon d)) Refl
+    let hkD = groundDeclHasKind decl
+        ew = MkEntWitness w [] arg (TCon d) WWId hkD (groundValueInWorld sig w d arg fw decl val) Refl (tyEqRefl sig w (TCon d)) Refl
      in MkEnt ew ew (SRGround (GroundSettlement arg decl val StarRefl StarRefl))
+  where
+    groundDeclHasKind :: GroundDecl sig dom0 d0 -> HasKind sig w (TCon d0) KType
+    groundDeclHasKind (GroundEmptyDecl lk) = KCon lk
+    groundDeclHasKind (GroundBoolDecl lk) = KCon lk
+    groundDeclHasKind (GroundNatDecl lk) = KCon lk
 
 --------------------------------------------------------------------------------
 -- Part 4: Stratified semantic relation S^L_T
