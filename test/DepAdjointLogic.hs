@@ -200,6 +200,44 @@ modeTheoryTests =
                         rejoined = ctxGeAppend swapped c2
                      in ctxGeSize c1 == 2 && ctxGeSize c2 == 1 && ctxGeSize rejoined == 3
         )
+    ,
+        ( "Product mode theory (Lax x LNL): componentwise preorder, intersected permissions, and CtxGe/CtxHasRule projections"
+        , let pm = prodModeTheory laxModeTheory lnlModeTheory
+              g1 = mtTrans pm (MkProdGe LaxGeTX LNLGeRefl) (MkProdGe LaxGeRefl LNLGeUL) :: ProdGe LaxGe LNLGe (MkProdMode LaxT ModeU) (MkProdMode LaxX ModeL)
+              hrW = mtMono pm (MkProdGe LaxGeTX LNLGeRefl) (MkProdHasRule LaxHasRuleAll LNLWeakU) :: ProdHasRule LaxHasRule LNLHasRule SRWeak (MkProdMode LaxT ModeU)
+              ctxP =
+                CtxGeCons g1 (CtxGeCons (mtRefl pm) CtxGeNil) ::
+                    CtxGe (ProdGe LaxGe LNLGe) (MkProdMode LaxX ModeL) '[MkModeAnn (MkProdMode LaxT ModeU) '(), MkModeAnn (MkProdMode LaxX ModeL) '()]
+              ctxU =
+                CtxGeCons (MkProdGe LaxGeTX LNLGeRefl) (CtxGeCons (mtRefl pm) CtxGeNil) ::
+                    CtxGe (ProdGe LaxGe LNLGe) (MkProdMode LaxX ModeU) '[MkModeAnn (MkProdMode LaxT ModeU) '(), MkModeAnn (MkProdMode LaxX ModeU) '()]
+              ctx1 = ctxGeProdFst ctxP
+              ctx2 = ctxGeProdSnd ctxP
+              ctxP' =
+                ctxGeProd
+                    [MkModeAnn (MkProdMode LaxT ModeU) (), MkModeAnn (MkProdMode LaxX ModeL) ()]
+                    ctx1
+                    ctx2
+              hrCtx = ctxHasRuleFromGe pm ctxU (MkProdHasRule LaxHasRuleAll LNLWeakU)
+              hr1 = ctxHasRuleProdFst hrCtx
+              hr2 = ctxHasRuleProdSnd hrCtx
+              hrCtx' =
+                ctxHasRuleProd
+                    [MkModeAnn (MkProdMode LaxT ModeU) (), MkModeAnn (MkProdMode LaxX ModeU) ()]
+                    hr1
+                    hr2
+              ipW = inPermAndIntro (InPermWeak :: InPerm SRWeak (MkStructPerm True True)) (InPermWeak :: InPerm SRWeak (MkStructPerm True False))
+              ip1 = inPermAndFst (MkStructPerm True True) (MkStructPerm True False) ipW
+              ip2 = inPermAndSnd (MkStructPerm True True) (MkStructPerm True False) ipW
+           in hrW
+                `seq` ip1
+                `seq` ip2
+                `seq` ( permAnd permBoth permWeak == permWeak
+                            && permAnd permWeak permContr == permNone
+                            && ctxGeSize ctxP' == 2
+                            && ctxHRSize hrCtx' == 2
+                      )
+        )
     ]
 
 -- ---------------------------------------------------------------------------

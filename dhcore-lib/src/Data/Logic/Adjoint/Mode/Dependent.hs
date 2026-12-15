@@ -23,7 +23,12 @@ module Data.Logic.Adjoint.Mode.Dependent (
     permWeak,
     permContr,
     permBoth,
+    boolAnd (..),
+    permAnd (..),
     InPerm (..),
+    inPermAndIntro,
+    inPermAndFst,
+    inPermAndSnd,
     PermSub (..),
     permSubRefl,
     permSubTrans,
@@ -34,6 +39,7 @@ module Data.Logic.Adjoint.Mode.Dependent (
 
     -- * Context permutations, independence, and structural permissions
     ModeAnn (..),
+    mapModeCtx (..),
     Perm (..),
     permSym,
     permAppendL,
@@ -50,6 +56,24 @@ module Data.Logic.Adjoint.Mode.Dependent (
     SplitCtxHasRule (..),
     ctxHasRuleSplit,
     permCtxHasRule,
+
+    -- * Product adjoint mode theories
+    ProdMode (..),
+    prodFst (..),
+    prodSnd (..),
+    ProdGe (..),
+    prodGeFst,
+    prodGeSnd,
+    ProdHasRule (..),
+    prodHasRuleFst,
+    prodHasRuleSnd,
+    prodModeTheory,
+    ctxGeProdFst,
+    ctxGeProdSnd,
+    ctxGeProd,
+    ctxHasRuleProdFst,
+    ctxHasRuleProdSnd,
+    ctxHasRuleProd,
 
     -- * Linear/Non-Linear (LNL) mode theory
     LNLMode (..),
@@ -187,11 +211,58 @@ permContr = MkStructPerm False True
 permBoth :: StructPerm
 permBoth = MkStructPerm True True
 
+-- | Boolean conjunction for permission-set intersection.
+boolAnd :: Bool -> Bool -> Bool
+boolAnd True True = True
+boolAnd _ _ = False
+
+-- | Intersection of two structural permission sets: @sigma1(m1) /\ sigma2(m2)@.
+permAnd :: StructPerm -> StructPerm -> StructPerm
+permAnd (MkStructPerm w1 c1) (MkStructPerm w2 c2) =
+    MkStructPerm (boolAnd w1 w2) (boolAnd c1 c2)
+
 -- | Witness that a structural rule belongs to a concrete 'StructPerm'.
 type InPerm :: StructRule -> StructPerm -> Type
 data InPerm r p where
     InPermWeak :: InPerm SRWeak (MkStructPerm True c)
     InPermContr :: InPerm SRContr (MkStructPerm w True)
+
+-- | A structural rule in both permission sets belongs to their intersection.
+inPermAndIntro ::
+    forall {r :: StructRule} {p1 :: StructPerm} {p2 :: StructPerm}.
+    InPerm r p1 ->
+    InPerm r p2 ->
+    InPerm r (permAnd p1 p2)
+inPermAndIntro InPermWeak InPermWeak = InPermWeak
+inPermAndIntro InPermContr InPermContr = InPermContr
+
+-- | Project the left component from membership in an intersected permission set.
+inPermAndFst ::
+    forall {r :: StructRule}.
+    foreach (p1 :: StructPerm) (p2 :: StructPerm) ->
+    InPerm r (permAnd p1 p2) ->
+    InPerm r p1
+inPermAndFst (MkStructPerm w1 c1) (MkStructPerm w2 c2) h = case h of
+    InPermWeak -> case w1 of
+        True -> case w2 of
+            True -> InPermWeak
+    InPermContr -> case c1 of
+        True -> case c2 of
+            True -> InPermContr
+
+-- | Project the right component from membership in an intersected permission set.
+inPermAndSnd ::
+    forall {r :: StructRule}.
+    foreach (p1 :: StructPerm) (p2 :: StructPerm) ->
+    InPerm r (permAnd p1 p2) ->
+    InPerm r p2
+inPermAndSnd (MkStructPerm w1 c1) (MkStructPerm w2 c2) h = case h of
+    InPermWeak -> case w1 of
+        True -> case w2 of
+            True -> InPermWeak
+    InPermContr -> case c1 of
+        True -> case c2 of
+            True -> InPermContr
 
 -- | Inclusion of structural permission sets: @sigma(k) <= sigma(m)@.
 type PermSub ::
@@ -202,8 +273,7 @@ type PermSub ::
     Type
 data PermSub hasRule k m where
     MkPermSub ::
-        { runPermSub :: forall (r :: StructRule). hasRule r k -> hasRule r m
-        } ->
+        {runPermSub :: forall (r :: StructRule). hasRule r k -> hasRule r m} ->
         PermSub hasRule k m
 
 -- | Reflexivity of structural permission inclusion.
@@ -288,6 +358,11 @@ permAppendR (_ : zs) p = PermSkip (permAppendR zs p)
 -- | Mode-annotated context entry @A_m@ pairing a mode @m@ with payload @a@.
 data ModeAnn mode a = MkModeAnn mode a
     deriving (Eq, Show)
+
+-- | Relabel the mode of every entry in a mode-annotated context.
+mapModeCtx :: (m -> n) -> [ModeAnn m a] -> [ModeAnn n a]
+mapModeCtx _ [] = []
+mapModeCtx f (MkModeAnn m x : xs) = MkModeAnn (f m) x : mapModeCtx f xs
 
 {- | Context independence predicate: @CtxGe ge m gamma@ states that every
 mode-annotated entry @MkModeAnn n x@ in @gamma@ satisfies @n >= m@.
@@ -677,3 +752,163 @@ cbpvCompNoWeak h = case h of {}
 -- | Raw effectful computations do not admit unrestricted contraction.
 cbpvCompNoContr :: CBPVHasRule SRContr ModeC -> Void
 cbpvCompNoContr h = case h of {}
+
+-- ---------------------------------------------------------------------------
+-- 8. Product adjoint mode theories
+-- ---------------------------------------------------------------------------
+
+{- Note [Product adjoint mode theories]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Given two intuitionistic adjoint mode theories @(M1, >=1, sigma1)@ and
+@(M2, >=2, sigma2)@, their Cartesian product @(M1 x M2, >=1 x >=2, sigma1 /\ sigma2)@
+is again a valid intuitionistic adjoint mode theory (Pruiksma et al. 2018,
+Section 3.2; Reed 2009, Section 4.4):
+
+  * Reflexivity and transitivity hold componentwise via 'prodFst' and 'prodSnd'.
+  * Monotonicity holds because @(m1, m2) >= (k1, k2)@ implies both
+    @sigma1(k1) <= sigma1(m1)@ and @sigma2(k2) <= sigma2(m2)@, so
+    @sigma1(k1) /\ sigma2(k2) <= sigma1(m1) /\ sigma2(m2)@.
+
+Indexing 'ProdGe' and 'ProdHasRule' via 'prodFst' and 'prodSnd' keeps 'mtRefl'
+polymorphic over erased @p :: ProdMode m1 m2@ while reducing definitionally on
+concrete @MkProdMode a b@.
+-}
+
+-- | Cartesian product of two mode sets.
+data ProdMode m1 m2 = MkProdMode m1 m2
+    deriving (Eq, Show)
+
+-- | First mode projection.
+prodFst :: ProdMode m1 m2 -> m1
+prodFst (MkProdMode a _) = a
+
+-- | Second mode projection.
+prodSnd :: ProdMode m1 m2 -> m2
+prodSnd (MkProdMode _ b) = b
+
+-- | Componentwise preorder on 'ProdMode'.
+type ProdGe ::
+    forall {m1 :: Type} {m2 :: Type}.
+    (m1 -> m1 -> Type) ->
+    (m2 -> m2 -> Type) ->
+    ProdMode m1 m2 ->
+    ProdMode m1 m2 ->
+    Type
+data ProdGe ge1 ge2 p q where
+    MkProdGe ::
+        ge1 (prodFst p) (prodFst q) ->
+        ge2 (prodSnd p) (prodSnd q) ->
+        ProdGe ge1 ge2 p q
+
+-- | First component of a product preorder witness.
+prodGeFst ::
+    forall {m1 :: Type} {m2 :: Type} {ge1 :: m1 -> m1 -> Type} {ge2 :: m2 -> m2 -> Type} {p :: ProdMode m1 m2} {q :: ProdMode m1 m2}.
+    ProdGe ge1 ge2 p q ->
+    ge1 (prodFst p) (prodFst q)
+prodGeFst (MkProdGe g1 _) = g1
+
+-- | Second component of a product preorder witness.
+prodGeSnd ::
+    forall {m1 :: Type} {m2 :: Type} {ge1 :: m1 -> m1 -> Type} {ge2 :: m2 -> m2 -> Type} {p :: ProdMode m1 m2} {q :: ProdMode m1 m2}.
+    ProdGe ge1 ge2 p q ->
+    ge2 (prodSnd p) (prodSnd q)
+prodGeSnd (MkProdGe _ g2) = g2
+
+-- | Intersected structural permissions on 'ProdMode': @sigma1(m1) /\ sigma2(m2)@.
+type ProdHasRule ::
+    forall {m1 :: Type} {m2 :: Type}.
+    (StructRule -> m1 -> Type) ->
+    (StructRule -> m2 -> Type) ->
+    StructRule ->
+    ProdMode m1 m2 ->
+    Type
+data ProdHasRule hr1 hr2 r p where
+    MkProdHasRule ::
+        hr1 r (prodFst p) ->
+        hr2 r (prodSnd p) ->
+        ProdHasRule hr1 hr2 r p
+
+-- | First component of a product structural permission witness.
+prodHasRuleFst ::
+    forall {m1 :: Type} {m2 :: Type} {hr1 :: StructRule -> m1 -> Type} {hr2 :: StructRule -> m2 -> Type} {r :: StructRule} {p :: ProdMode m1 m2}.
+    ProdHasRule hr1 hr2 r p ->
+    hr1 r (prodFst p)
+prodHasRuleFst (MkProdHasRule h1 _) = h1
+
+-- | Second component of a product structural permission witness.
+prodHasRuleSnd ::
+    forall {m1 :: Type} {m2 :: Type} {hr1 :: StructRule -> m1 -> Type} {hr2 :: StructRule -> m2 -> Type} {r :: StructRule} {p :: ProdMode m1 m2}.
+    ProdHasRule hr1 hr2 r p ->
+    hr2 r (prodSnd p)
+prodHasRuleSnd (MkProdHasRule _ h2) = h2
+
+-- | Cartesian product of two verified intuitionistic adjoint mode theories.
+prodModeTheory ::
+    forall {m1 :: Type} {m2 :: Type} {ge1 :: m1 -> m1 -> Type} {ge2 :: m2 -> m2 -> Type} {hr1 :: StructRule -> m1 -> Type} {hr2 :: StructRule -> m2 -> Type}.
+    ModeTheory m1 ge1 hr1 ->
+    ModeTheory m2 ge2 hr2 ->
+    ModeTheory (ProdMode m1 m2) (ProdGe ge1 ge2) (ProdHasRule hr1 hr2)
+prodModeTheory mt1 mt2 =
+    MkModeTheory
+        { mtRefl = MkProdGe (mtRefl mt1) (mtRefl mt2)
+        , mtTrans = \(MkProdGe g1 g2) (MkProdGe h1 h2) ->
+            MkProdGe (mtTrans mt1 g1 h1) (mtTrans mt2 g2 h2)
+        , mtMono = \(MkProdGe g1 g2) (MkProdHasRule h1 h2) ->
+            MkProdHasRule (mtMono mt1 g1 h1) (mtMono mt2 g2 h2)
+        }
+
+-- | Project context independence onto the first coordinate of a product mode theory.
+ctxGeProdFst ::
+    forall {m1 :: Type} {m2 :: Type} {ge1 :: m1 -> m1 -> Type} {ge2 :: m2 -> m2 -> Type} {a :: Type} {p :: ProdMode m1 m2} {gamma :: [ModeAnn (ProdMode m1 m2) a]}.
+    CtxGe (ProdGe ge1 ge2) p gamma ->
+    CtxGe ge1 (prodFst p) (mapModeCtx prodFst gamma)
+ctxGeProdFst CtxGeNil = CtxGeNil
+ctxGeProdFst (CtxGeCons (MkProdGe g1 _) rest) = CtxGeCons g1 (ctxGeProdFst rest)
+
+-- | Project context independence onto the second coordinate of a product mode theory.
+ctxGeProdSnd ::
+    forall {m1 :: Type} {m2 :: Type} {ge1 :: m1 -> m1 -> Type} {ge2 :: m2 -> m2 -> Type} {a :: Type} {p :: ProdMode m1 m2} {gamma :: [ModeAnn (ProdMode m1 m2) a]}.
+    CtxGe (ProdGe ge1 ge2) p gamma ->
+    CtxGe ge2 (prodSnd p) (mapModeCtx prodSnd gamma)
+ctxGeProdSnd CtxGeNil = CtxGeNil
+ctxGeProdSnd (CtxGeCons (MkProdGe _ g2) rest) = CtxGeCons g2 (ctxGeProdSnd rest)
+
+-- | Combine two coordinate context independence witnesses into a product witness.
+ctxGeProd ::
+    forall {m1 :: Type} {m2 :: Type} {ge1 :: m1 -> m1 -> Type} {ge2 :: m2 -> m2 -> Type} {a :: Type} {p :: ProdMode m1 m2}.
+    foreach (gamma :: [ModeAnn (ProdMode m1 m2) a]) ->
+    CtxGe ge1 (prodFst p) (mapModeCtx prodFst gamma) ->
+    CtxGe ge2 (prodSnd p) (mapModeCtx prodSnd gamma) ->
+    CtxGe (ProdGe ge1 ge2) p gamma
+ctxGeProd [] CtxGeNil CtxGeNil = CtxGeNil
+ctxGeProd (MkModeAnn _ _ : xs) (CtxGeCons g1 r1) (CtxGeCons g2 r2) =
+    CtxGeCons (MkProdGe g1 g2) (ctxGeProd xs r1 r2)
+
+-- | Project context structural permissions onto the first coordinate.
+ctxHasRuleProdFst ::
+    forall {m1 :: Type} {m2 :: Type} {hr1 :: StructRule -> m1 -> Type} {hr2 :: StructRule -> m2 -> Type} {a :: Type} {r :: StructRule} {gamma :: [ModeAnn (ProdMode m1 m2) a]}.
+    CtxHasRule (ProdHasRule hr1 hr2) r gamma ->
+    CtxHasRule hr1 r (mapModeCtx prodFst gamma)
+ctxHasRuleProdFst CtxHasRuleNil = CtxHasRuleNil
+ctxHasRuleProdFst (CtxHasRuleCons (MkProdHasRule h1 _) rest) =
+    CtxHasRuleCons h1 (ctxHasRuleProdFst rest)
+
+-- | Project context structural permissions onto the second coordinate.
+ctxHasRuleProdSnd ::
+    forall {m1 :: Type} {m2 :: Type} {hr1 :: StructRule -> m1 -> Type} {hr2 :: StructRule -> m2 -> Type} {a :: Type} {r :: StructRule} {gamma :: [ModeAnn (ProdMode m1 m2) a]}.
+    CtxHasRule (ProdHasRule hr1 hr2) r gamma ->
+    CtxHasRule hr2 r (mapModeCtx prodSnd gamma)
+ctxHasRuleProdSnd CtxHasRuleNil = CtxHasRuleNil
+ctxHasRuleProdSnd (CtxHasRuleCons (MkProdHasRule _ h2) rest) =
+    CtxHasRuleCons h2 (ctxHasRuleProdSnd rest)
+
+-- | Combine coordinate context structural permission witnesses into a product witness.
+ctxHasRuleProd ::
+    forall {m1 :: Type} {m2 :: Type} {hr1 :: StructRule -> m1 -> Type} {hr2 :: StructRule -> m2 -> Type} {a :: Type} {r :: StructRule}.
+    foreach (gamma :: [ModeAnn (ProdMode m1 m2) a]) ->
+    CtxHasRule hr1 r (mapModeCtx prodFst gamma) ->
+    CtxHasRule hr2 r (mapModeCtx prodSnd gamma) ->
+    CtxHasRule (ProdHasRule hr1 hr2) r gamma
+ctxHasRuleProd [] CtxHasRuleNil CtxHasRuleNil = CtxHasRuleNil
+ctxHasRuleProd (MkModeAnn _ _ : xs) (CtxHasRuleCons h1 r1) (CtxHasRuleCons h2 r2) =
+    CtxHasRuleCons (MkProdHasRule h1 h2) (ctxHasRuleProd xs r1 r2)
