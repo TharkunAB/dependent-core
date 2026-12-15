@@ -54,6 +54,7 @@ library
     Data.Category.Tripos.LCCC.Dependent
     Data.Category.Tripos.Topos.Dependent
     Data.Category.Tripos.Topos.Limits.Dependent
+    Data.Choreo.Dependent
     Data.Lambda.Scott.Dependent
     Data.Logic.Adjoint.DependentLNL.Dependent
     Data.Logic.Adjoint.Dual.Dependent
