@@ -62,6 +62,7 @@ library
     Data.Logic.Adjoint.Level.Dependent
     Data.Logic.Adjoint.Mode.Dependent
     Data.Logic.Adjoint.NatDed.Dependent
+    Data.Logic.Adjoint.NonComputable.Dependent
     Data.Logic.Adjoint.Sequent.Dependent
     Data.Matrix.Semiring.Dependent
     Data.Matrix.Semiring.Ops.Dependent
