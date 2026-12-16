@@ -163,11 +163,11 @@ require_provider_mutations() {
   done
 }
 
-# Context proofs benefit from a larger old-generation growth factor.
+# Context and Roles use a larger old-generation growth factor.
 run_numbered_import() {
   local label=$1 gc_factor=1.25
   shift
-  if [[ "$label" == DHCore.Dep.Context ]]; then
+  if [[ "$label" == DHCore.Dep.Context || "$label" == DHCore.Dep.Roles ]]; then
     gc_factor=2
   fi
   "$selfhost_importer" +RTS -M10500m "-F$gc_factor" -A4m -RTS --no-eval "$@"
