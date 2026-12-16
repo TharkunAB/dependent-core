@@ -51,6 +51,7 @@ import Data.Nat.Order.Dependent (LE (..), LTNat)
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import GHC.List (List)
+import GHC.Tuple (Tuple2)
 
 {- Note [Least sound role table]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2136,6 +2137,49 @@ bumpKindsLe rt (k : ks) (r : rs) rsRev rtle (ListLECons leHead leTail) leRev (RK
     let le1 = bumpKindLe rt Zero k rsRev rtle leRev rk
      in bumpKindsLe rt ks rs (r : bumpKind rt Zero k rsRev) rtle leTail (ListLECons leHead le1) rest
 
+-- | Two successive type updates stay below the same sound role table.
+bumpTyPairLe ::
+    foreach (rt :: RoleTable) (d :: Nat) (l :: Ty) (r :: Ty) (reqL :: Role) (reqR :: Role) (rs :: List Role) ->
+    RoleTableLe rt rt' ->
+    RolesLe rs rs' ->
+    RoleTy rt' (prependNom d rs') l reqL ->
+    RoleTy rt' (prependNom d rs') r reqR ->
+    RolesLe (bumpTy rt d r reqR (bumpTy rt d l reqL rs)) rs'
+bumpTyPairLe rt d l r reqL reqR rs rtle le rl rr =
+    let le1 = bumpTyLe rt d l reqL rs rtle le (roleGeRefl reqL) rl
+        rs1 = bumpTy rt d l reqL rs
+     in bumpTyLe rt d r reqR rs1 rtle le1 (roleGeRefl reqR) rr
+
+-- | Obtain the updated role bound and the tail evidence for an equality slot.
+{-# NOINLINE bumpEqSlotLe #-}
+bumpEqSlotLe ::
+    foreach (rt :: RoleTable) (d :: Nat) (k1 :: Kind) (k2 :: Kind) (l :: Ty) (r :: Ty) (rs :: List Role) ->
+    RoleTableLe rt rt' ->
+    RolesLe rs rs' ->
+    RoleSlots rt' (prependNom d rs') (SEq k1 k2 (MkEqn l r) : slots) ->
+    Tuple2
+        (RolesLe (bumpTy rt d r RNom (bumpTy rt d l RNom (bumpKind rt d k2 (bumpKind rt d k1 rs)))) rs')
+        (RoleSlots rt' (RNom : prependNom d rs') slots)
+bumpEqSlotLe rt d k1 k2 l r rs rtle le (RSEq rk1 rk2 rl rr rest) =
+    let le1 = bumpKindLe rt d k1 rs rtle le rk1
+        rs1 = bumpKind rt d k1 rs
+        le2 = bumpKindLe rt d k2 rs1 rtle le1 rk2
+        rs2 = bumpKind rt d k2 rs1
+     in (bumpTyPairLe rt d l r RNom RNom rs2 rtle le2 rl rr, rest)
+
+-- | Obtain the updated role bound and the tail evidence for a field slot.
+{-# NOINLINE bumpFieldSlotLe #-}
+bumpFieldSlotLe ::
+    foreach (rt :: RoleTable) (d :: Nat) (mp :: Ty) (f :: Ty) (slots :: List Slot) (rs :: List Role) ->
+    RoleTableLe rt rt' ->
+    RolesLe rs rs' ->
+    RoleSlots rt' (prependNom d rs') (SField mp f : slots) ->
+    Tuple2
+        (RolesLe (bumpTy rt d f (fieldSlotRole slots) (bumpTy rt d mp RNom rs)) rs')
+        (RoleSlots rt' (RNom : prependNom d rs') slots)
+bumpFieldSlotLe rt d mp f slots rs rtle le (RSField rmp rf rest) =
+    (bumpTyPairLe rt d mp f RNom (fieldSlotRole slots) rs rtle le rmp rf, rest)
+
 -- | 'bumpSlots' stays below any sound role table.
 bumpSlotsLe ::
     foreach (rt :: RoleTable) (d :: Nat) (slots :: List Slot) (rs :: List Role) ->
@@ -2146,32 +2190,23 @@ bumpSlotsLe ::
 bumpSlotsLe _ _ [] _ _ le RSNil = le
 bumpSlotsLe rt d (SEx k : slots) rs rtle le (RSEx rk rest) =
     bumpSlotsLe rt (Succ d) slots (bumpKind rt d k rs) rtle (bumpKindLe rt d k rs rtle le rk) rest
-bumpSlotsLe rt d (SEq k1 k2 (MkEqn l r) : slots) rs rtle le (RSEq rk1 rk2 rl rr rest) =
-    let le1 = bumpKindLe rt d k1 rs rtle le rk1
-        rs1 = bumpKind rt d k1 rs
-        le2 = bumpKindLe rt d k2 rs1 rtle le1 rk2
-        rs2 = bumpKind rt d k2 rs1
-        le3 = bumpTyLe rt d l RNom rs2 rtle le2 RGNom rl
-        rs3 = bumpTy rt d l RNom rs2
-        le4 = bumpTyLe rt d r RNom rs3 rtle le3 RGNom rr
-     in bumpSlotsLe rt (Succ d) slots (bumpTy rt d r RNom rs3) rtle le4 rest
+bumpSlotsLe rt d (SEq k1 k2 (MkEqn l r) : slots) rs rtle le rslots =
+    case bumpEqSlotLe rt d k1 k2 l r rs rtle le rslots of
+        (le1, rest) ->
+            let rs1 = bumpKind rt d k2 (bumpKind rt d k1 rs)
+             in bumpSlotsLe rt (Succ d) slots (bumpTy rt d r RNom (bumpTy rt d l RNom rs1)) rtle le1 rest
 bumpSlotsLe rt d (SEqR (MkEqn l r) : slots) rs rtle le (RSEqR rl rr rest) =
-    let le1 = bumpTyLe rt d l RRep rs rtle le RGRep rl
-        rs1 = bumpTy rt d l RRep rs
-        le2 = bumpTyLe rt d r RRep rs1 rtle le1 RGRep rr
-     in bumpSlotsLe rt d slots (bumpTy rt d r RRep rs1) rtle le2 rest
+    let le1 = bumpTyPairLe rt d l r RRep RRep rs rtle le rl rr
+     in bumpSlotsLe rt d slots (bumpTy rt d r RRep (bumpTy rt d l RRep rs)) rtle le1 rest
 bumpSlotsLe rt d (SPrimField _ : slots) rs rtle le (RSPrim rest) = bumpSlotsLe rt d slots rs rtle le rest
 bumpSlotsLe rt d (SSizeOrd _ _ l r : slots) rs rtle le (RSSizeOrd rl rr rest) =
-    let le1 = bumpTyLe rt d l RNom rs rtle le RGNom rl
-        rs1 = bumpTy rt d l RNom rs
-        le2 = bumpTyLe rt d r RNom rs1 rtle le1 RGNom rr
-     in bumpSlotsLe rt d slots (bumpTy rt d r RNom rs1) rtle le2 rest
-bumpSlotsLe rt d (SField mp f : slots) rs rtle le (RSField rmp rf rest) =
-    let rs1 = bumpTy rt d mp RNom rs
-        le1 = bumpTyLe rt d mp RNom rs rtle le RGNom rmp
-        rs2 = bumpTy rt d f (fieldSlotRole slots) rs1
-        le2 = bumpTyLe rt d f (fieldSlotRole slots) rs1 rtle le1 (roleGeRefl (fieldSlotRole slots)) rf
-     in bumpSlotsLe rt (Succ d) slots rs2 rtle le2 rest
+    let le1 = bumpTyPairLe rt d l r RNom RNom rs rtle le rl rr
+     in bumpSlotsLe rt d slots (bumpTy rt d r RNom (bumpTy rt d l RNom rs)) rtle le1 rest
+bumpSlotsLe rt d (SField mp f : slots) rs rtle le rslots =
+    case bumpFieldSlotLe rt d mp f slots rs rtle le rslots of
+        (le1, rest) ->
+            let rs1 = bumpTy rt d f (fieldSlotRole slots) (bumpTy rt d mp RNom rs)
+             in bumpSlotsLe rt (Succ d) slots rs1 rtle le1 rest
 
 -- | 'bumpCons' stays below any sound role table.
 bumpConsLe ::
@@ -2656,6 +2691,11 @@ type ApplyKindSplit :: Sig -> List Entry -> Ty -> List Ty -> Type
 data ApplyKindSplit sig g f ts where
     ApplyKindSplit :: HasKind sig g f kf -> HasKindList sig g ts -> ApplyKindSplit sig g f ts
 
+-- | Remove one application from the head and prepend its argument evidence.
+{-# NOINLINE peelApplyKind #-}
+peelApplyKind :: ApplyKindSplit sig g (TApp f t) ts -> ApplyKindSplit sig g f (t : ts)
+peelApplyKind (ApplyKindSplit (KApp hf ht _) hls) = ApplyKindSplit hf (HKLCons ht hls)
+
 -- | Split @HasKind (applyTyArgs f ts)@ by a retained head and type list.
 splitApplyKindsByTys ::
     forall sig g k.
@@ -2663,8 +2703,7 @@ splitApplyKindsByTys ::
     HasKind sig g (applyTyArgs f ts) k ->
     ApplyKindSplit sig g f ts
 splitApplyKindsByTys _ [] hk = ApplyKindSplit hk HKLNil
-splitApplyKindsByTys f (t : ts) hk = case splitApplyKindsByTys (TApp f t) ts hk of
-    ApplyKindSplit (KApp hf ht _) hls -> ApplyKindSplit hf (HKLCons ht hls)
+splitApplyKindsByTys f (t : ts) hk = peelApplyKind (splitApplyKindsByTys (TApp f t) ts hk)
 
 -- | Split @HasKind (applyTyArgs f ts1)@ along 'RCoArgs'.
 splitApplyKindsByRArgsL ::
@@ -2673,12 +2712,9 @@ splitApplyKindsByRArgsL ::
     HasKind sig g (applyTyArgs f ts1) k ->
     ApplyKindSplit sig g f ts1
 splitApplyKindsByRArgsL RCoArgsNil hk = ApplyKindSplit hk HKLNil
-splitApplyKindsByRArgsL (RCoArgsNom _ rest) hk = case splitApplyKindsByRArgsL rest hk of
-    ApplyKindSplit (KApp hf ht _) hls -> ApplyKindSplit hf (HKLCons ht hls)
-splitApplyKindsByRArgsL (RCoArgsRep _ rest) hk = case splitApplyKindsByRArgsL rest hk of
-    ApplyKindSplit (KApp hf ht _) hls -> ApplyKindSplit hf (HKLCons ht hls)
-splitApplyKindsByRArgsL (RCoArgsPhant rest) hk = case splitApplyKindsByRArgsL rest hk of
-    ApplyKindSplit (KApp hf ht _) hls -> ApplyKindSplit hf (HKLCons ht hls)
+splitApplyKindsByRArgsL (RCoArgsNom _ rest) hk = peelApplyKind (splitApplyKindsByRArgsL rest hk)
+splitApplyKindsByRArgsL (RCoArgsRep _ rest) hk = peelApplyKind (splitApplyKindsByRArgsL rest hk)
+splitApplyKindsByRArgsL (RCoArgsPhant rest) hk = peelApplyKind (splitApplyKindsByRArgsL rest hk)
 
 -- | Split @HasKind (applyTyArgs f ts2)@ along 'RCoArgs'.
 splitApplyKindsByRArgsR ::
@@ -2687,12 +2723,9 @@ splitApplyKindsByRArgsR ::
     HasKind sig g (applyTyArgs f ts2) k ->
     ApplyKindSplit sig g f ts2
 splitApplyKindsByRArgsR RCoArgsNil hk = ApplyKindSplit hk HKLNil
-splitApplyKindsByRArgsR (RCoArgsNom _ rest) hk = case splitApplyKindsByRArgsR rest hk of
-    ApplyKindSplit (KApp hf ht _) hls -> ApplyKindSplit hf (HKLCons ht hls)
-splitApplyKindsByRArgsR (RCoArgsRep _ rest) hk = case splitApplyKindsByRArgsR rest hk of
-    ApplyKindSplit (KApp hf ht _) hls -> ApplyKindSplit hf (HKLCons ht hls)
-splitApplyKindsByRArgsR (RCoArgsPhant rest) hk = case splitApplyKindsByRArgsR rest hk of
-    ApplyKindSplit (KApp hf ht _) hls -> ApplyKindSplit hf (HKLCons ht hls)
+splitApplyKindsByRArgsR (RCoArgsNom _ rest) hk = peelApplyKind (splitApplyKindsByRArgsR rest hk)
+splitApplyKindsByRArgsR (RCoArgsRep _ rest) hk = peelApplyKind (splitApplyKindsByRArgsR rest hk)
+splitApplyKindsByRArgsR (RCoArgsPhant rest) hk = peelApplyKind (splitApplyKindsByRArgsR rest hk)
 
 -- | Pair of kinding lists split along @appendTys pre (mid : post)@.
 type SplitHKL :: Sig -> List Entry -> List Ty -> List Ty -> Type
