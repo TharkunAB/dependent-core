@@ -10,8 +10,8 @@
 {-# OPTIONS_GHC -Wall -Werror -Werror=incomplete-patterns #-}
 
 {- | Dependent choreographic programming with verified static endpoint
-projection (EPP), Kalas-style lockstep simulation, deadlock-freedom by
-construction, and a session-type trace bridge to "Data.Session.Dependent".
+projection (EPP), a matching step for the selected global transition,
+and a session-type trace bridge to "Data.Session.Dependent".
 
 This module provides:
 
@@ -32,17 +32,17 @@ This module provides:
     ('projectPreservesWf') and guaranteeing zero GPU kernels on 'CPU'
     ('cpuProjNoGpuKernel') and zero CPU staging steps on 'GPU'
     ('gpuProjNoCpuStaging').
-  * Kalas-style small-step and multi-step operational semantics
-    ('LocalStep', 'NetStep', 'NetStepStar', 'stepChoreo'), lockstep EPP
-    soundness ('eppSound', 'eppSoundStar'), and deadlock-freedom by
-    construction ('choreoDeadlockFree').
-  * Exact trace and session bridges to "Data.Session.Dependent"
+  * Small-step and multi-step semantics for finite, two-endpoint
+    choreographies ('LocalStep', 'NetStep', 'NetStepStar'). 'stepMatched'
+    gives the selected global step and its matching network step.
+    'choreoDeadlockFree' gives progress at well-typed projected states.
+  * Static trace duality and session bridges to "Data.Session.Dependent"
     ('localTraceFor', 'projectTracesDual', 'localToSession',
     'projectSessionsDual') and concrete CPU/GPU offload choreographies
     ('offloadMapChoreo', 'offloadBranchChoreo', 'offloadBoolChoreo').
 
 See Note [Dependent Choreographic Programming and Static Endpoint Projection]
-and Note [Lockstep Simulation and Deadlock-Freedom by Construction].
+and Note [Correspondence and progress of projected steps].
 -}
 module Data.Choreo.Dependent (
     -- * Locations and located values
@@ -115,7 +115,7 @@ module Data.Choreo.Dependent (
     cpuProjZeroGpuOps,
     gpuProjZeroCpuOps,
 
-    -- * Kalas-style operational semantics, EPP soundness, and deadlock-freedom
+    -- * Global steps, projected steps, and progress
     NetState (..),
     StepLabel (..),
     LocalAct (..),
@@ -127,6 +127,8 @@ module Data.Choreo.Dependent (
     netStepStarSeq,
     GlobalStep (..),
     stepChoreo,
+    MatchedStep (..),
+    stepMatched,
     SimResult (..),
     eppSound,
     NetProgress (..),
@@ -188,9 +190,8 @@ import Prelude (Bool (..), Eq, Show)
 {- Note [Dependent Choreographic Programming and Static Endpoint Projection]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Choreographic programming specifies a distributed protocol as a single global
-program. Endpoint Projection (EPP) compiles that global program into one local
-process per participating location so that the projected endpoints execute in
-lockstep without communication mismatches or deadlocks.
+program. Here endpoint projection compiles a finite choreography to CPU and
+GPU processes.
 
 Primary published sources:
 
@@ -200,8 +201,8 @@ Primary published sources:
   * Johannes Åman Pohjola, Alejandro Gómez-Londoño, James Shaker, and Michael
     Norrish (2022), "Kalas: A Verified, End-to-End Compiler for a
     Choreographic Language", ITP 2022, LIPIcs 237, pp. 27:1-27:18 (mechanized
-    small-step choreographic semantics, projection soundness, and lockstep
-    endpoint simulation).
+    small-step choreographic semantics and two directions of operational
+    correspondence). See https://doi.org/10.4230/LIPIcs.ITP.2022.27.
   * Gan Shen, Shun Kashiwa, and Lindsey Kuper (2023), "HasChor: Functional
     Choreographic Programming for All (Functional Pearl)", ICFP 2023,
     PACMPL 7, pp. 541-565 (located values a @ l and library-level endpoint
@@ -230,26 +231,42 @@ buffers, we separate syntax from intrinsic typing:
      transmitted value.
 -}
 
-{- Note [Lockstep Simulation and Deadlock-Freedom by Construction]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+{- Note [Correspondence and progress of projected steps]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Sequencing ('CBind') interacts with static projection because an action local
 to 'CPU' projects to 'LRet' on 'GPU'. Using the smart constructor 'seqLocal'
 (which collapses 'LRet' on both the left and the right) removes all empty
 local steps from the projected endpoint AST at compile time.
 
-To prove exact lockstep simulation without stuttering steps, 'LocalStep'
-decomposes the head action of an arbitrarily nested 'LBind' and collapses
-trailing 'LRet' through 'seqLocal' ('LSBind' and 'localStepSeq'). Consequently:
+'LocalStep' decomposes a nested 'LBind'. 'localStepSeq' preserves a
+step across a right continuation. 'stepMatched' uses this rule when
+the first choreography in 'CBind' moves. When it terminates,
+'stepMatched' takes the next step of the right continuation.
 
-  * Every global step in 'stepChoreo' is simulated by one exact 'NetStep' on
-    'projectNet c' landing on 'projectNet c'' ('eppSound').
-  * Every well-typed choreography's projected network either equals
-    @MkNet LRet LRet@ or takes a valid local or synchronized 'NetStep'
-    ('choreoDeadlockFree').
-  * End-to-end structural execution on 'WfChoreo' builds a full multi-step
-    derivation 'NetStepStar' to @MkNet LRet LRet@ together with a proof that
-    the runtime 'CPU' and 'GPU' traces are exact duals in
-    "Data.Session.Dependent" ('eppSoundStar').
+'stepChoreo' and 'eppSound' read the single result of 'stepMatched'.
+For the chosen schedule, the projected witness has the global step's
+label, residual choreography, and length environment. The global
+step computes the store values. 'NetStep' specifies the store types
+and does not compute the values independently.
+
+This is the source-to-network direction, called operational
+completeness in Kalas (Theorem 12). We match one chosen source step
+in this finite model. Kalas relates two reduction systems up to
+further steps and bisimilarity. Its Theorem 13 covers all reachable
+endpoint networks. Here 'choreoDeadlockFree' applies to projections
+of well-typed choreography states. 'eppSoundStar' constructs one
+complete schedule and a pair of dual traces.
+
+The evaluators take a store typed at an external length environment.
+The caller must supply an environment with the depth expected by
+the well-formed choreography for length variables to denote bound
+values. The raw entry points do not require a 'LenEnv' witness.
+'lookupNat' supplies zero if an index is missing.
+
+The static trace bridge takes one length and one branch bit for
+all dependent sends and choices. Its duality law is about those
+static traces. Execution can transmit different lengths or choose
+different branches at different steps.
 -}
 
 -- ---------------------------------------------------------------------------
@@ -1016,7 +1033,7 @@ gpuProjZeroCpuOps :: foreach (c :: Choreo) -> WfChoreo locs d1 d2 st1 st2 c -> c
 gpuProjZeroCpuOps c wf = gpuLocalZeroCpuOps (project GPU c) (projectPreservesWf GPU c wf)
 
 -- ---------------------------------------------------------------------------
--- 4. Kalas-style operational semantics, EPP soundness, and deadlock-freedom
+-- 4. Global steps, projected steps, and progress
 -- ---------------------------------------------------------------------------
 
 -- | Runtime network store pairing located 'CPU' and 'GPU' typed values.
@@ -1176,7 +1193,8 @@ localStepSeq (LBind _ _) (LSelect _ _ _) st = LSBind st
 localStepSeq (LBind _ _) (LOffer _ _ _) st = LSBind st
 localStepSeq (LBind _ _) (LBind _ _) st = LSBind st
 
--- | Small-step operational semantics for a parallel projected two-endpoint network.
+-- | Labeled step of a projected two-endpoint network.
+-- The indices record store types. A raw branch step does not inspect a store.
 type NetStep :: Net -> [Nat] -> NetTy -> StepLabel -> Net -> [Nat] -> NetTy -> Type
 data NetStep net env st lbl net' env' st' where
     NSLocalCPU ::
@@ -1333,89 +1351,139 @@ data GlobalStep locs d1 d2 st1 st2 env c where
         NetState env' st' ->
         GlobalStep locs d1 d2 st1 st2 env c
 
+{- | A global step and the corresponding step of its projected network.
+The move retains one label and one resulting environment and choreography.
+The 'NetStep' uses those same indices.
+-}
+type MatchedStep :: [OffloadLoc] -> Nat -> Nat -> NetTy -> NetTy -> [Nat] -> Choreo -> Type
+data MatchedStep locs d1 d2 st1 st2 env c where
+    MatchedDone ::
+        project CPU c :~: LRet ->
+        project GPU c :~: LRet ->
+        d1 :~: d2 ->
+        st1 :~: st2 ->
+        NetState env st1 ->
+        MatchedStep locs d1 d2 st1 st2 env c
+    MatchedMove ::
+        forall locs d1 d2 st1 st2 env c d' st' env' c'.
+        foreach (env'v :: [Nat]) (c'v :: Choreo) (lbl :: StepLabel) ->
+        env'v :~: env' ->
+        c'v :~: c' ->
+        WfChoreo locs d' d2 st' st2 c' ->
+        NetState env' st' ->
+        NetStep (projectNet c) env st1 lbl (projectNet c') env' st' ->
+        MatchedStep locs d1 d2 st1 st2 env c
+
+-- | Take the next global step and construct its matching projected step.
+stepMatched ::
+    foreach (env :: [Nat]) (c :: Choreo) ->
+    WfChoreo locs d1 d2 st1 st2 c ->
+    NetState env st1 ->
+    MatchedStep locs d1 d2 st1 st2 env c
+stepMatched _ CRet WfCRet st = MatchedDone Refl Refl Refl Refl st
+stepMatched env (CLocally _ op) (WfCLocally CPUS _ wfOp) (MkNetState (MkAt vC) vG) =
+    MatchedMove
+        env
+        CRet
+        (LblLocal CPU op)
+        Refl
+        Refl
+        WfCRet
+        (MkNetState (MkAt (evalOp env op Refl wfOp vC)) vG)
+        (NSLocalCPU LSLocally wfOp)
+stepMatched env (CLocally _ op) (WfCLocally GPUS _ wfOp) (MkNetState vC (MkAt vG)) =
+    MatchedMove
+        env
+        CRet
+        (LblLocal GPU op)
+        Refl
+        Refl
+        WfCRet
+        (MkNetState vC (MkAt (evalOp env op Refl wfOp vG)))
+        (NSLocalGPU LSLocally wfOp)
+stepMatched env (CComm _ _ ty) (WfCComm NeqCG _ _ _) (MkNetState (MkAt vC) _) =
+    MatchedMove
+        env
+        CRet
+        (LblComm CPU GPU (evalDValTyAt env ty))
+        Refl
+        Refl
+        WfCRet
+        (MkNetState (MkAt vC) (MkAt vC))
+        (NSCommCG LSSend LSRecv)
+stepMatched env (CComm _ _ ty) (WfCComm NeqGC _ _ _) (MkNetState _ (MkAt vG)) =
+    MatchedMove
+        env
+        CRet
+        (LblComm GPU CPU (evalDValTyAt env ty))
+        Refl
+        Refl
+        WfCRet
+        (MkNetState (MkAt vG) (MkAt vG))
+        (NSCommGC LSSend LSRecv)
+stepMatched env (CCommDep _ _) (WfCCommDep NeqCG _ _) (MkNetState (MkAt (ValNat n)) _) =
+    MatchedMove
+        (n : env)
+        CRet
+        (LblCommDep CPU GPU n)
+        Refl
+        Refl
+        WfCRet
+        (MkNetState (MkAt (ValNat n)) (MkAt (ValNat n)))
+        (NSCommDepCG LSSendDep LSRecvDep)
+stepMatched env (CCommDep _ _) (WfCCommDep NeqGC _ _) (MkNetState _ (MkAt (ValNat n))) =
+    MatchedMove
+        (n : env)
+        CRet
+        (LblCommDep GPU CPU n)
+        Refl
+        Refl
+        WfCRet
+        (MkNetState (MkAt (ValNat n)) (MkAt (ValNat n)))
+        (NSCommDepGC LSSendDep LSRecvDep)
+stepMatched env (CCond _ _ cT cF) (WfCCond NeqCG _ _ wfT wfF) st@(MkNetState (MkAt (ValBool b)) _) =
+    case b of
+        True -> MatchedMove env cT (LblBranch CPU GPU True) Refl Refl wfT st (NSBranchCG LSSelectT LSOfferT)
+        False -> MatchedMove env cF (LblBranch CPU GPU False) Refl Refl wfF st (NSBranchCG LSSelectF LSOfferF)
+stepMatched env (CCond _ _ cT cF) (WfCCond NeqGC _ _ wfT wfF) st@(MkNetState _ (MkAt (ValBool b))) =
+    case b of
+        True -> MatchedMove env cT (LblBranch GPU CPU True) Refl Refl wfT st (NSBranchGC LSSelectT LSOfferT)
+        False -> MatchedMove env cF (LblBranch GPU CPU False) Refl Refl wfF st (NSBranchGC LSSelectF LSOfferF)
+stepMatched env (CBind c1 c2) (WfCBind wf1 wf2) st =
+    case stepMatched env c1 wf1 st of
+        MatchedDone eqC1 eqG1 Refl Refl st1 ->
+            case (eqC1, eqG1) of
+                (Refl, Refl) -> case stepMatched env c2 wf2 st1 of
+                    MatchedDone eqC2 eqG2 Refl Refl st2 ->
+                        case (eqC2, eqG2) of
+                            (Refl, Refl) -> MatchedDone Refl Refl Refl Refl st2
+                    MatchedMove env' c2' lbl Refl Refl wf2' st' netStep2 ->
+                        MatchedMove env' c2' lbl Refl Refl wf2' st' netStep2
+        MatchedMove env' c1' lbl Refl Refl wf1' st' netStep1 ->
+            MatchedMove
+                env'
+                (CBind c1' c2)
+                lbl
+                Refl
+                Refl
+                (WfCBind wf1' wf2)
+                st'
+                (netStepSeq (project CPU c1) (project GPU c1) (project CPU c2) (project GPU c2) netStep1)
+
 -- | Execute one global small step of a well-typed choreography.
 stepChoreo ::
     foreach (env :: [Nat]) (c :: Choreo) ->
     WfChoreo locs d1 d2 st1 st2 c ->
     NetState env st1 ->
     GlobalStep locs d1 d2 st1 st2 env c
-stepChoreo _ CRet WfCRet st = GSDone Refl Refl Refl Refl st
-stepChoreo env (CLocally _ op) (WfCLocally CPUS _ wfOp) (MkNetState (MkAt vC) vG) =
-    GSStep
-        env
-        CRet
-        Refl
-        Refl
-        (LblLocal CPU op)
-        WfCRet
-        (MkNetState (MkAt (evalOp env op Refl wfOp vC)) vG)
-stepChoreo env (CLocally _ op) (WfCLocally GPUS _ wfOp) (MkNetState vC (MkAt vG)) =
-    GSStep
-        env
-        CRet
-        Refl
-        Refl
-        (LblLocal GPU op)
-        WfCRet
-        (MkNetState vC (MkAt (evalOp env op Refl wfOp vG)))
-stepChoreo env (CComm _ _ ty) (WfCComm NeqCG _ _ _) (MkNetState (MkAt vC) _) =
-    GSStep
-        env
-        CRet
-        Refl
-        Refl
-        (LblComm CPU GPU (evalDValTyAt env ty))
-        WfCRet
-        (MkNetState (MkAt vC) (MkAt vC))
-stepChoreo env (CComm _ _ ty) (WfCComm NeqGC _ _ _) (MkNetState _ (MkAt vG)) =
-    GSStep
-        env
-        CRet
-        Refl
-        Refl
-        (LblComm GPU CPU (evalDValTyAt env ty))
-        WfCRet
-        (MkNetState (MkAt vG) (MkAt vG))
-stepChoreo env (CCommDep _ _) (WfCCommDep NeqCG _ _) (MkNetState (MkAt (ValNat n)) _) =
-    GSStep
-        (n : env)
-        CRet
-        Refl
-        Refl
-        (LblCommDep CPU GPU n)
-        WfCRet
-        (MkNetState (MkAt (ValNat n)) (MkAt (ValNat n)))
-stepChoreo env (CCommDep _ _) (WfCCommDep NeqGC _ _) (MkNetState _ (MkAt (ValNat n))) =
-    GSStep
-        (n : env)
-        CRet
-        Refl
-        Refl
-        (LblCommDep GPU CPU n)
-        WfCRet
-        (MkNetState (MkAt (ValNat n)) (MkAt (ValNat n)))
-stepChoreo env (CCond _ _ cT cF) (WfCCond NeqCG _ _ wfT wfF) st@(MkNetState (MkAt (ValBool b)) _) =
-    case b of
-        True -> GSStep env cT Refl Refl (LblBranch CPU GPU True) wfT st
-        False -> GSStep env cF Refl Refl (LblBranch CPU GPU False) wfF st
-stepChoreo env (CCond _ _ cT cF) (WfCCond NeqGC _ _ wfT wfF) st@(MkNetState _ (MkAt (ValBool b))) =
-    case b of
-        True -> GSStep env cT Refl Refl (LblBranch GPU CPU True) wfT st
-        False -> GSStep env cF Refl Refl (LblBranch GPU CPU False) wfF st
-stepChoreo env (CBind c1 c2) (WfCBind wf1 wf2) st =
-    case stepChoreo env c1 wf1 st of
-        GSDone eqC1 eqG1 Refl Refl st1 ->
-            case (eqC1, eqG1) of
-                (Refl, Refl) -> case stepChoreo env c2 wf2 st1 of
-                    GSDone eqC2 eqG2 Refl Refl st2 ->
-                        case (eqC2, eqG2) of
-                            (Refl, Refl) -> GSDone Refl Refl Refl Refl st2
-                    GSStep env' c2' Refl Refl lbl wf2' st' ->
-                        GSStep env' c2' Refl Refl lbl wf2' st'
-        GSStep env' c1' Refl Refl lbl wf1' st' ->
-            GSStep env' (CBind c1' c2) Refl Refl lbl (WfCBind wf1' wf2) st'
+stepChoreo env c wf st =
+    case stepMatched env c wf st of
+        MatchedDone eqC eqG depth sameTy st' ->
+            GSDone eqC eqG depth sameTy st'
+        MatchedMove env' c' lbl eqEnv eqChoreo wf' st' _ ->
+            GSStep env' c' eqEnv eqChoreo lbl wf' st'
 
--- | Witness of one Kalas-style lockstep simulation step between a choreography and its projected network.
+-- | Witness of the projected step selected by a global choreography step.
 type SimResult :: [OffloadLoc] -> Nat -> Nat -> NetTy -> NetTy -> [Nat] -> Choreo -> Type
 data SimResult locs d1 d2 st1 st2 env c where
     SimDone ::
@@ -1435,98 +1503,19 @@ data SimResult locs d1 d2 st1 st2 env c where
         NetStep (projectNet c) env st1 lbl (projectNet c') env' st' ->
         SimResult locs d1 d2 st1 st2 env c
 
-{- | Kalas-style Projection Soundness and Lockstep Simulation: every well-typed
-choreography either has terminated with @projectNet c == MkNet LRet LRet@ or
-takes a global step matched in exact lockstep by a valid 'NetStep' on
-@projectNet c@ with zero protocol mismatch.
--}
+-- | Return the selected matching network step and its well-typed residual.
+-- Use 'stepMatched' to retain the common label.
 eppSound ::
     foreach (env :: [Nat]) (c :: Choreo) ->
     WfChoreo locs d1 d2 st1 st2 c ->
     NetState env st1 ->
     SimResult locs d1 d2 st1 st2 env c
-eppSound _ CRet WfCRet st = SimDone Refl Refl Refl Refl st
-eppSound env (CLocally _ op) (WfCLocally CPUS _ wfOp) (MkNetState (MkAt vC) vG) =
-    SimStep
-        env
-        CRet
-        Refl
-        Refl
-        WfCRet
-        (MkNetState (MkAt (evalOp env op Refl wfOp vC)) vG)
-        (NSLocalCPU LSLocally wfOp)
-eppSound env (CLocally _ op) (WfCLocally GPUS _ wfOp) (MkNetState vC (MkAt vG)) =
-    SimStep
-        env
-        CRet
-        Refl
-        Refl
-        WfCRet
-        (MkNetState vC (MkAt (evalOp env op Refl wfOp vG)))
-        (NSLocalGPU LSLocally wfOp)
-eppSound env (CComm _ _ _) (WfCComm NeqCG _ _ _) (MkNetState (MkAt vC) _) =
-    SimStep
-        env
-        CRet
-        Refl
-        Refl
-        WfCRet
-        (MkNetState (MkAt vC) (MkAt vC))
-        (NSCommCG LSSend LSRecv)
-eppSound env (CComm _ _ _) (WfCComm NeqGC _ _ _) (MkNetState _ (MkAt vG)) =
-    SimStep
-        env
-        CRet
-        Refl
-        Refl
-        WfCRet
-        (MkNetState (MkAt vG) (MkAt vG))
-        (NSCommGC LSSend LSRecv)
-eppSound env (CCommDep _ _) (WfCCommDep NeqCG _ _) (MkNetState (MkAt (ValNat n)) _) =
-    SimStep
-        (n : env)
-        CRet
-        Refl
-        Refl
-        WfCRet
-        (MkNetState (MkAt (ValNat n)) (MkAt (ValNat n)))
-        (NSCommDepCG LSSendDep LSRecvDep)
-eppSound env (CCommDep _ _) (WfCCommDep NeqGC _ _) (MkNetState _ (MkAt (ValNat n))) =
-    SimStep
-        (n : env)
-        CRet
-        Refl
-        Refl
-        WfCRet
-        (MkNetState (MkAt (ValNat n)) (MkAt (ValNat n)))
-        (NSCommDepGC LSSendDep LSRecvDep)
-eppSound env (CCond _ _ cT cF) (WfCCond NeqCG _ _ wfT wfF) st@(MkNetState (MkAt (ValBool b)) _) =
-    case b of
-        True -> SimStep env cT Refl Refl wfT st (NSBranchCG LSSelectT LSOfferT)
-        False -> SimStep env cF Refl Refl wfF st (NSBranchCG LSSelectF LSOfferF)
-eppSound env (CCond _ _ cT cF) (WfCCond NeqGC _ _ wfT wfF) st@(MkNetState _ (MkAt (ValBool b))) =
-    case b of
-        True -> SimStep env cT Refl Refl wfT st (NSBranchGC LSSelectT LSOfferT)
-        False -> SimStep env cF Refl Refl wfF st (NSBranchGC LSSelectF LSOfferF)
-eppSound env (CBind c1 c2) (WfCBind wf1 wf2) st =
-    case eppSound env c1 wf1 st of
-        SimDone eqC1 eqG1 Refl Refl st1 ->
-            case (eqC1, eqG1) of
-                (Refl, Refl) -> case eppSound env c2 wf2 st1 of
-                    SimDone eqC2 eqG2 Refl Refl st2 ->
-                        case (eqC2, eqG2) of
-                            (Refl, Refl) -> SimDone Refl Refl Refl Refl st2
-                    SimStep env' c2' Refl Refl wf2' st' netStep2 ->
-                        SimStep env' c2' Refl Refl wf2' st' netStep2
-        SimStep env' c1' Refl Refl wf1' st' netStep1 ->
-            SimStep
-                env'
-                (CBind c1' c2)
-                Refl
-                Refl
-                (WfCBind wf1' wf2)
-                st'
-                (netStepSeq (project CPU c1) (project GPU c1) (project CPU c2) (project GPU c2) netStep1)
+eppSound env c wf st =
+    case stepMatched env c wf st of
+        MatchedDone eqC eqG depth sameTy st' ->
+            SimDone eqC eqG depth sameTy st'
+        MatchedMove env' c' _ eqEnv eqChoreo wf' st' net ->
+            SimStep env' c' eqEnv eqChoreo wf' st' net
 
 -- | Progress witness for a parallel projected network.
 type NetProgress :: Net -> [Nat] -> NetTy -> Type
@@ -1537,9 +1526,8 @@ data NetProgress net env st where
         NetStep net env st lbl net' env' st' ->
         NetProgress net env st
 
-{- | Deadlock-Freedom by Construction: for every well-typed choreography and
-typed runtime store, the projected network @projectNet c@ either has terminated
-cleanly at @MkNet LRet LRet@ or can take a valid local or synchronized 'NetStep'.
+{- | Progress at a well-typed projected choreography state.
+The network is either finished or has a valid local or synchronized 'NetStep'.
 -}
 choreoDeadlockFree ::
     foreach (env :: [Nat]) (c :: Choreo) ->
@@ -1565,7 +1553,7 @@ dualTraceAppend ::
 dualTraceAppend [] _ = Refl
 dualTraceAppend (_ : xs) ys = case dualTraceAppend xs ys of Refl -> Refl
 
--- | Complete end-to-end lockstep execution result with network derivation and dual session traces.
+-- | The final store, one complete network derivation, and a pair of dual session traces.
 type ExecResult :: [Nat] -> NetTy -> NetTy -> Choreo -> Type
 data ExecResult env1 st1 st2 c where
     MkExecResult ::
@@ -1580,7 +1568,9 @@ data ExecResult env1 st1 st2 c where
 {- | End-to-end multi-step simulation ('eppSoundStar'): execute any well-typed
 choreography to completion, constructing a complete 'NetStepStar' derivation on
 @projectNet c@ to @MkNet LRet LRet@ together with a proof that the emitted
-'CPU' and 'GPU' traces are exact duals in "Data.Session.Dependent".
+'CPU' and 'GPU' traces are exact duals in "Data.Session.Dependent". The type asserts
+trace duality alongside the derivation. It gives no trace extraction
+equality for an arbitrary network run.
 -}
 eppSoundStar ::
     foreach (env :: [Nat]) (c :: Choreo) ->
@@ -1750,7 +1740,8 @@ runLocalTrace env n b (LSelect _ pT pF) = branchSelectTrace b env n pT pF
 runLocalTrace env n b (LOffer _ pT pF) = branchOfferTrace b env n pT pF
 runLocalTrace env n b (LBind p1 p2) = bindTraceCont n b p2 (runLocalTrace env n b p1)
 
--- | Extract the static "Data.Session.Dependent" communication trace of a projected 'LocalProc'.
+-- | Extract a static communication trace of a projected 'LocalProc'.
+-- Reuse the supplied length and branch bit at each corresponding action.
 localTraceFor :: Nat -> Bool -> LocalProc -> [TraceAction SessMode]
 localTraceFor n b p = traceStateTrace (runLocalTrace [] n b p)
 
@@ -1942,8 +1933,8 @@ projectTraceStateDual env n b (CBind c1 c2) (WfCBind wf1 wf2) =
         case projectTraceStateDual env1 n b c2 wf2 of
             Refl -> dualAppendTraceState tr1 (runLocalTrace env1 n b (project CPU c2))
 
-{- | Universal trace duality theorem: projecting any well-typed choreography to
-'CPU' and 'GPU' produces exact dual "Data.Session.Dependent" traces.
+{- | At the same chosen static length and branch bit, the projected
+CPU and GPU traces are exact duals.
 -}
 projectTracesDual ::
     foreach (n :: Nat) (b :: Bool) (c :: Choreo) ->

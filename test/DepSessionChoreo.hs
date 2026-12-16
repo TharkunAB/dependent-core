@@ -23,23 +23,29 @@ import Data.Choreo.Dependent (
     GlobalStep (..),
     LenExpr (..),
     LocalOp (..),
+    MatchedStep (..),
     NeqLoc (..),
     NetProgress (..),
     NetState (..),
+    NetStep (..),
     NetStepStar (..),
     NetTy (..),
     OffloadLoc (..),
     ProjAt (..),
     SimResult (..),
+    SingLoc (..),
+    StepLabel (..),
     WfChoreo (..),
     WfOp (..),
     choreoDeadlockFree,
     countCpuOps (..),
     countGpuOps (..),
+    cpuInOffload,
     cpuProjNoGpuKernel,
     cpuProjZeroGpuOps,
     eppSound,
     eppSoundStar,
+    gpuInOffload,
     gpuMapDoubleKernel,
     gpuMapNotKernel,
     gpuMapSuccKernel,
@@ -76,6 +82,7 @@ import Data.Choreo.Dependent (
     projectSessionsDual,
     projectTracesDual,
     stepChoreo,
+    stepMatched,
     unAt,
     unHere,
     wfOffloadBool,
@@ -514,6 +521,96 @@ testChoreoSimulationAndOffloadExec =
                             && trG == dualTrace sessDual trC
      in stepOk && simOk && dfOk && dfRetOk && mapExecOk && branchEvenOk && branchOddOk && boolExecOk
 
+-- | A dependent transfer keeps the transmitted length in the label, store and environment.
+testMatchedDependentTransfers :: Bool
+testMatchedDependentTransfers =
+    let cpuToGpu ::
+            MatchedStep [CPU, GPU] (Succ Zero) (Succ (Succ Zero)) (MkNetTy DNat DUnit) (MkNetTy DNat DNat) '[n3]
+                (CBind (CCommDep CPU GPU) (CLocally CPU CpuReadNat))
+        cpuToGpu =
+            stepMatched
+                [n3]
+                (CBind (CCommDep CPU GPU) (CLocally CPU CpuReadNat))
+                (WfCBind (WfCCommDep NeqCG cpuInOffload gpuInOffload) (WfCLocally CPUS cpuInOffload WfCpuReadNat))
+                (MkNetState (MkAt (ValNat n4)) (MkAt ValUnit))
+        gpuToCpu ::
+            MatchedStep [CPU, GPU] (Succ Zero) (Succ (Succ Zero)) (MkNetTy DUnit DNat) (MkNetTy DNat DNat) '[n4]
+                (CCommDep GPU CPU)
+        gpuToCpu =
+            stepMatched
+                [n4]
+                (CCommDep GPU CPU)
+                (WfCCommDep NeqGC gpuInOffload cpuInOffload)
+                (MkNetState (MkAt ValUnit) (MkAt (ValNat n3)))
+        cpuOk = case cpuToGpu of
+            MatchedMove env' rest lbl Refl Refl _ (MkNetState (MkAt cpu) (MkAt gpu)) (NSCommDepCG _ _) ->
+                env' == [n4, n3]
+                    && rest == CBind CRet (CLocally CPU CpuReadNat)
+                    && lbl == LblCommDep CPU GPU n4
+                    && eqVal cpu (ValNat n4)
+                    && eqVal gpu (ValNat n4)
+            _ -> False
+        gpuOk = case gpuToCpu of
+            MatchedMove env' rest lbl Refl Refl _ (MkNetState (MkAt cpu) (MkAt gpu)) (NSCommDepGC _ _) ->
+                env' == [n3, n4]
+                    && rest == CRet
+                    && lbl == LblCommDep GPU CPU n3
+                    && eqVal cpu (ValNat n3)
+                    && eqVal gpu (ValNat n3)
+            _ -> False
+     in cpuOk && gpuOk
+
+-- | A branch after a completed left operand selects the corresponding right residual.
+testMatchedBranch :: Bool
+testMatchedBranch =
+    let takeBranch b =
+            stepMatched
+                []
+                (CBind CRet (CCond CPU GPU (CLocally CPU (CpuConstBool True)) (CLocally CPU (CpuConstBool False))))
+                ( WfCBind
+                    WfCRet
+                    ( WfCCond
+                        NeqCG
+                        cpuInOffload
+                        gpuInOffload
+                        (WfCLocally CPUS cpuInOffload WfCpuConstBool)
+                        (WfCLocally CPUS cpuInOffload WfCpuConstBool)
+                    )
+                )
+                (MkNetState (MkAt (ValBool b)) (MkAt ValUnit))
+                :: MatchedStep [CPU, GPU] Zero Zero (MkNetTy DBool DUnit) (MkNetTy DBool DUnit) '[]
+                    (CBind CRet (CCond CPU GPU (CLocally CPU (CpuConstBool True)) (CLocally CPU (CpuConstBool False))))
+        observed b = case takeBranch b of
+            MatchedMove env' rest lbl Refl Refl _ _ (NSBranchCG _ _) ->
+                env' == [] && rest == CLocally CPU (CpuConstBool b) && lbl == LblBranch CPU GPU b
+            _ -> False
+     in observed True && observed False
+
+-- | One static branch bit cannot describe successive different runtime choices.
+testStaticTraceChoices :: Bool
+testStaticTraceChoices =
+    let wfChoice :: WfChoreo [CPU, GPU] Zero Zero (MkNetTy DBool DUnit) (MkNetTy DBool DUnit) (CCond CPU GPU CRet CRet)
+        wfChoice = WfCCond NeqCG cpuInOffload gpuInOffload WfCRet WfCRet
+        wfBool :: WfChoreo [CPU, GPU] Zero Zero (MkNetTy DBool DUnit) (MkNetTy DBool DUnit) (CLocally CPU (CpuConstBool b))
+        wfBool = WfCLocally CPUS cpuInOffload WfCpuConstBool
+        c =
+            CBind
+                (CLocally CPU (CpuConstBool True))
+                ( CBind
+                    (CCond CPU GPU CRet CRet)
+                    (CBind (CLocally CPU (CpuConstBool False)) (CCond CPU GPU CRet CRet))
+                )
+        wf = WfCBind wfBool (WfCBind wfChoice (WfCBind wfBool wfChoice))
+        cpuLeft = ActSelectL SMLin
+        cpuRight = ActSelectR SMLin
+     in case eppSoundStar [] c wf (MkNetState (MkAt (ValBool False)) (MkAt ValUnit)) of
+            MkExecResult _ trC trG Refl _ _ Refl ->
+                trC == [cpuLeft, cpuRight]
+                    && trG == [ActOfferL SMLin, ActOfferR SMLin]
+                    && localTraceFor Zero True (project CPU c) == [cpuLeft, cpuLeft]
+                    && localTraceFor Zero False (project CPU c) == [cpuRight, cpuRight]
+
+
 -- ---------------------------------------------------------------------------
 -- Test 6: Compile-time static partitioning and Session-type duality bridge
 -- ---------------------------------------------------------------------------
@@ -591,7 +688,10 @@ sessionChoreoTests =
     , ("Session.Dependent: exact involutive duality, Compat/WfSeq, shift preservation, and negative Void proofs", testSessionDualityAndNegatives)
     , ("Session.Dependent: operational semantics, fidelity, progress, linear single-use step, vector transfer, shared service, affine cancel", testSessionOperationalAndProtocols)
     , ("Choreo.Dependent: located values At/ProjAt, pure %1 linear GPU kernels, and universal static partitioning theorems", testChoreoLocatedKernelsAndPartitioning)
-    , ("Choreo.Dependent: Kalas-style lockstep simulation (eppSound, eppSoundStar), deadlock-freedom, and CPU/GPU offload runs", testChoreoSimulationAndOffloadExec)
+    , ("Choreo.Dependent: projected progress and CPU/GPU offload runs", testChoreoSimulationAndOffloadExec)
+    , ("Choreo.Dependent: matching dependent payload and environment in both directions", testMatchedDependentTransfers)
+    , ("Choreo.Dependent: matching divergent branches under sequencing", testMatchedBranch)
+    , ("Choreo.Dependent: alternating runtime choices differ from a static branch bit", testStaticTraceChoices)
     , ("Choreo.Dependent: compile-time Refl static partitioning (0 GPU ops on CPU, 0 CPU ops on GPU) and Session trace/DualPair bridge", testStaticPartitioningAndSessionBridge)
     ]
 

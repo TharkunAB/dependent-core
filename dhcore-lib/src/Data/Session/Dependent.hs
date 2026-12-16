@@ -32,9 +32,9 @@ This module provides:
     'noMismatchedVecLen', 'noMismatchedModeShared', 'noLinearUpToShared').
   * Small-step operational semantics for communicating dual endpoints ('Proc',
     'Config', 'StepRel', 'stepConfig', 'stepConfigLinear') with proofs of
-    session fidelity ('stepPreservesDual', 'stepPreservesWf'), communication
-    progress and deadlock-freedom ('dualProgress'), single-use linear channel
-    consumption, and dual communication trace extraction ('TraceAction',
+    continuation duality ('stepPreservesDual'), well-formedness preservation
+    ('stepPreservesWf'), progress for a paired configuration ('dualProgress'),
+    a linear entry point, and dual trace extraction ('TraceAction',
     'dualTrace', 'dualTraceInv', 'runConfigWithTrace').
   * Concrete worked protocols: length-indexed vector transfer
     ('vecTransferSender', 'vecTransferReceiver', 'runVecTransfer'), a
@@ -1081,8 +1081,10 @@ data StepResult r1 r2 where
         Config s1' s2' r1 r2 ->
         StepResult r1 r2
 
-{- | Inductive small-step transition witness relating two dual configurations
-and certifying that the two endpoints perform dual actions @act2 :~: dualAction sessDual act1@.
+{- | Paired actions and a dual continuation configuration.
+'dualProgress' constructs this package from an actual source pair.
+The constructor stores no source configuration. Its source session
+indices alone do not certify a reduction.
 -}
 type StepRel ::
     Session SessMode ->
@@ -1196,7 +1198,7 @@ duplicated or dropped channels.
 stepConfigLinear :: Config s1 s2 r1 r2 %1 -> StepResult r1 r2
 stepConfigLinear (MkConfig dp p1 p2) = stepConfig (MkConfig dp p1 p2)
 
--- | Session fidelity (duality preservation): every 'StepRel' yields a valid 'DualPair' on the continuation.
+-- | Extract the continuation duality stored in a 'StepRel'.
 stepPreservesDual :: StepRel s1 s2 s1' s2' r1 r2 -> DualPair SessMode sessDual s1' s2'
 stepPreservesDual (MkStepRel _ _ _ dp _) = dp
 
@@ -1208,9 +1210,8 @@ mkProgStep ::
     Progress s1 s2 r1 r2
 mkProgStep a1 dp cfg = ProgStep (MkStepRel a1 (dualAction sessDual a1) Refl dp cfg)
 
-{- | Communication progress and deadlock-freedom for dual endpoint processes:
-every well-typed dual 'Config' either has terminated at matching 'End' modes
-or can take a matched step with dual observable actions.
+{- | A paired 'Config' either terminates at matching 'End' modes or
+takes a matched step with dual observable actions.
 -}
 dualProgress :: Config s1 s2 r1 r2 -> Progress s1 s2 r1 r2
 dualProgress (MkConfig DPForward (PEnd _ r1) (PEnd _ r2)) =
