@@ -370,30 +370,53 @@ noCoerDevoidK g nc kco = devoidKAllFalse (coerMask g) kco (noCoerMask nc)
 noCoerDevoidR :: foreach (g :: List Entry) -> NoCoer g -> foreach (rco :: RCo) -> AllAlmostDevoidR g rco
 noCoerDevoidR g nc rco = devoidRAllFalse (coerMask g) rco (noCoerMask nc)
 
+-- | The mask bit for one entry.
+type EntryBit en = lookupMask (coerMask [en]) Zero
+
+-- | Expose the head bit using the entry shifted into its context.
+coerMaskCons :: foreach (en :: Entry) (g :: List Entry) -> coerMask (en : g) :~: (EntryBit (shiftEntry Zero en) : coerMask g)
+coerMaskCons (EType _) _ = Refl
+coerMaskCons (ETerm _) _ = Refl
+coerMaskCons (ERet _) _ = Refl
+coerMaskCons (ETypeR _) _ = Refl
+coerMaskCons (ECoer _ _) _ = Refl
+coerMaskCons (ECoerR _ _) _ = Refl
+coerMaskCons (ESizeOrd _) _ = Refl
+coerMaskCons (ESizeSub _ _) _ = Refl
+
+-- | Shifting an entry preserves its mask bit.
+shiftEntryBit :: foreach (en :: Entry) -> EntryBit en :~: EntryBit (shiftEntry Zero en)
+shiftEntryBit en = case coerMaskCons en [] of
+    Refl -> Refl
+
+-- | Carry the selected entry and defer its mask proof until after inspection.
+type MaskedLookup :: List Entry -> Nat -> Entry -> Type
+data MaskedLookup g x en where
+    MaskedLookup :: foreach (en :: Entry) -> lookupMask (coerMask g) x :~: EntryBit en -> MaskedLookup g x en
+
+-- | Recover the selected entry and its mask bit in one lookup.
+lookupEntryMask :: foreach (g :: List Entry) -> LookupEntry g x en -> MaskedLookup g x en
+lookupEntryMask [] l = case l of {}
+lookupEntryMask (en : g) EHere =
+    MaskedLookup (shiftEntry Zero en) (case coerMaskCons en g of Refl -> Refl)
+lookupEntryMask (en : g) (EThere l) = case lookupEntryMask g l of
+    MaskedLookup hit eq ->
+        MaskedLookup (shiftEntry Zero hit) (case coerMaskCons en g of Refl -> case eq of Refl -> shiftEntryBit hit)
+
+-- | Inspect the first entry before starting the lookup.
+demandEntryMask :: foreach (g :: List Entry) -> LookupEntry g x en -> MaskedLookup g x en
+demandEntryMask [] l = case l of {}
+demandEntryMask g@(en : rest) l = case coerMaskCons en rest of
+    Refl -> lookupEntryMask g l
+
 -- | A lookup of 'ECoer' contradicts @lookupMask (coerMask g) x :~: False@.
 devoidLookup ::
     foreach (g :: List Entry) ->
     LookupEntry g x (ECoer t1 t2) ->
     lookupMask (coerMask g) x :~: False ->
     a
-devoidLookup [] l _ = case l of {}
-devoidLookup (ECoer _ _ : _) EHere eq = case eq of {}
-devoidLookup (EType _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoer _ _) -> devoidLookup g l eq
-devoidLookup (ETerm _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoer _ _) -> devoidLookup g l eq
-devoidLookup (ERet _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoer _ _) -> devoidLookup g l eq
-devoidLookup (ETypeR _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoer _ _) -> devoidLookup g l eq
-devoidLookup (ECoer _ _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoer _ _) -> devoidLookup g l eq
-devoidLookup (ECoerR _ _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoer _ _) -> devoidLookup g l eq
-devoidLookup (ESizeOrd _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoer _ _) -> devoidLookup g l eq
-devoidLookup (ESizeSub _ _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoer _ _) -> devoidLookup g l eq
+devoidLookup g l eq = case demandEntryMask g l of
+    MaskedLookup (ECoer _ _) Refl -> case eq of {}
 
 -- | A lookup of 'ECoerR' contradicts @lookupMask (coerMask g) x :~: False@.
 devoidLookupR ::
@@ -401,24 +424,8 @@ devoidLookupR ::
     LookupEntry g x (ECoerR t1 t2) ->
     lookupMask (coerMask g) x :~: False ->
     a
-devoidLookupR [] l _ = case l of {}
-devoidLookupR (ECoerR _ _ : _) EHere eq = case eq of {}
-devoidLookupR (EType _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoerR _ _) -> devoidLookupR g l eq
-devoidLookupR (ETerm _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoerR _ _) -> devoidLookupR g l eq
-devoidLookupR (ERet _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoerR _ _) -> devoidLookupR g l eq
-devoidLookupR (ETypeR _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoerR _ _) -> devoidLookupR g l eq
-devoidLookupR (ECoer _ _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoerR _ _) -> devoidLookupR g l eq
-devoidLookupR (ECoerR _ _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoerR _ _) -> devoidLookupR g l eq
-devoidLookupR (ESizeOrd _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoerR _ _) -> devoidLookupR g l eq
-devoidLookupR (ESizeSub _ _ : g) (EThere l) eq = case entryAt g l of
-    Is (ECoerR _ _) -> devoidLookupR g l eq
+devoidLookupR g l eq = case demandEntryMask g l of
+    MaskedLookup (ECoerR _ _) Refl -> case eq of {}
 
 -- | Context lookup is deterministic at every position.
 lookupEntryUnique :: LookupEntry g x e1 -> LookupEntry g x e2 -> e1 :~: e2
