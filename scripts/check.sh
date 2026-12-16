@@ -6,6 +6,7 @@
 # Usage:
 #   scripts/check.sh          # full milestone gate (-O0, -O2, all examples, selfhost, negative, TyVarTrap)
 #   scripts/check.sh full     # same as default
+#   scripts/check.sh kernel   # Phase 1 only: -O0 kernel, compile-time, and pointwise checks
 #   scripts/check.sh fast     # fast dev gate (shared -O0 -dynamic-too, CompileTime, -O0 examples, negative)
 #   scripts/check.sh O0       # run only the -O0 kernel build + full checks without -O2
 #
@@ -29,6 +30,7 @@ if ! [[ "$TEST_JOBS" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 fast_mode=0
+kernel_mode=0
 levels=()
 if [[ $# -eq 0 ]]; then
   levels=(O0 O2)
@@ -36,6 +38,9 @@ elif [[ $# -eq 1 && "$1" == "full" ]]; then
   levels=(O0 O2)
 elif [[ $# -eq 1 && "$1" == "fast" ]]; then
   fast_mode=1
+  levels=(O0)
+elif [[ $# -eq 1 && "$1" == "kernel" ]]; then
+  kernel_mode=1
   levels=(O0)
 else
   levels=("$@")
@@ -225,6 +230,10 @@ else
   run_compile_time "${DHCORE_JOBS:-8}"
 fi
 t_p1=$((SECONDS - t_p1_start))
+if [[ "$kernel_mode" -eq 1 ]]; then
+  echo "PASS -O0 kernel feedback checks (${t_p1}s)"
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # Tool build step: link host tools against -O2 in full mode (when O2 was built)
