@@ -3067,7 +3067,7 @@ coSynthFinite sig cr g wg (I.CoLam tm mp ca cb) =
                                                             eqTy b1 b1' >>=? \Refl ->
                                                                 hasKindWfKind sig lookupEntry (knownSignature cr) g1 u1 k1 wg1 ku1 >>=? \case
                                                                     WfKTy krb1 kb1 ->
-                                                                        lowerFreshRuntime sig g b1 (RuntimeType krb1 kb1) >>=? \(SomeRuntimeType rb1@(RuntimeType _ _)) ->
+                                                                        lowerFreshRuntime sig g a1 b1 rt1 fr1 (RuntimeType krb1 kb1) >>=? \(SomeRuntimeType rb1@(RuntimeType _ _)) ->
                                                                             endTerm sig cr g1 wg1 cb u2 db RightEnd >>=? \(SynthM b2 du2) ->
                                                                                 freshDecTy Zero b2 >>=? \fr2 ->
                                                                                     nominalKind sig cr g1 wg1 cb u2 db RightEnd >>=? \case
@@ -3075,7 +3075,7 @@ coSynthFinite sig cr g wg (I.CoLam tm mp ca cb) =
                                                                                             eqTy b2 b2' >>=? \Refl ->
                                                                                                 hasKindWfKind sig lookupEntry (knownSignature cr) g1 u2 k2 wg1 ku2 >>=? \case
                                                                                                     WfKTy krb2 kb2 ->
-                                                                                                        lowerFreshRuntime sig g b2 (RuntimeType krb2 kb2) >>=? \(SomeRuntimeType rb2@(RuntimeType _ _)) ->
+                                                                                                        lowerFreshRuntime sig g a1 b2 rt1 fr2 (RuntimeType krb2 kb2) >>=? \(SomeRuntimeType rb2@(RuntimeType _ _)) ->
                                                                                                             case (runtimeHeadOf sig g (lowerTy b1) rb1, runtimeHeadOf sig g (lowerTy b2) rb2) of
                                                                                                                 (Is hr1, Is hr2) ->
                                                                                                                     eqTy hr1 hr2 >>=? \Refl ->
@@ -3951,15 +3951,23 @@ conScrutinee sig g t de rt@(RuntimeType _ kt) = case runtimeHeadOf sig g t rt of
             Is (IsConSpine d ts) -> case tConSpineSound t Refl of Refl -> Just (ConScrutinee d ts de kt)
             _ -> Nothing
 
--- | Drop a fresh term binder from a runtime sort without re-entering the checker.
+{- | Drop a fresh term binder from a runtime sort without re-entering the checker.
+Use 'lowerFreshTerm' when the domain is lifted so ordinary lambdas avoid
+strengthening large derivations through 'runtimeStrengthenShift'.
+-}
 lowerFreshRuntime ::
-    foreach (sig :: Sig) (g :: List Entry) (b :: Ty) ->
-    RuntimeType sig (ETerm a : g) h b ->
+    foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (b :: Ty) ->
+    RuntimeType sig g ha a ->
+    FreshTy Zero b ->
+    RuntimeType sig (ETerm a : g) hb b ->
     Maybe (SomeRuntimeType sig g (lowerTy b))
-lowerFreshRuntime sig g b rt =
-    eqTy b (shiftTy Zero (lowerTy b)) >>=? \Refl ->
-        case runtimeStrengthenShift sig Zero g (lowerTy b) InsZ rt of
-            StrengthenRuntime _ _ _ rb' -> Just (SomeRuntimeType rb')
+lowerFreshRuntime sig g a b rta@(RuntimeType _ ka) fr rtb = case runtimeHeadOf sig g a rta of
+    Is h -> case eqTy h typeHeadLifted of
+        Just Refl -> Just (lowerFreshTerm sig g a b ka fr rtb)
+        Nothing ->
+            eqTy b (shiftTy Zero (lowerTy b)) >>=? \Refl ->
+                case runtimeStrengthenShift sig Zero g (lowerTy b) InsZ rtb of
+                    StrengthenRuntime _ _ _ rb' -> Just (SomeRuntimeType rb')
 
 -- | Check the elements of an unboxed tuple against already-checked representations and types.
 checkFiniteUTupleExprs ::
@@ -4043,7 +4051,7 @@ synthScoped mode sig cr g wg (I.ELam tm mp a body) =
                     isConcreteRepDec r1 >>=? \cr1 ->
                         synthScoped mode sig cr (ETerm (I.forgetTy a) : g) (ExtendCtx (TermEntry (SomeRuntimeType rt1)) wg) body >>=? \(TypedSynth _ b db rb) ->
                             freshDecTy Zero b >>=? \fr ->
-                                lowerFreshRuntime sig g b rb >>=? \(SomeRuntimeType rb'@(RuntimeType _ _)) ->
+                                lowerFreshRuntime sig g (I.forgetTy a) b rt1 fr rb >>=? \(SomeRuntimeType rb'@(RuntimeType _ _)) ->
                                     case runtimeHeadOf sig g (lowerTy b) rb' of
                                         Is h2' ->
                                             Just

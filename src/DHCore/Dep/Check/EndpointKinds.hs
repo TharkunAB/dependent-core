@@ -13,7 +13,7 @@ import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Check.Declarations (AnyEndKinds (..), EndKinds (..), InstKind (..), familyKinds, idxFamilyKinds, newtypeKinds)
 import DHCore.Dep.Check.FieldKinds (FieldKind (..), Project, fieldKind, repProjection, rightFieldKind)
 import DHCore.Dep.Check.RetainedKinds (castBodyKind, castCoArrBodyKind, domainKind, multKind, retainedKind)
-import DHCore.Dep.Context (Insert (..), coEnds, coEndsArgs, funParts, isConSpineVal, kcoEnds, kindOfD, rcoEnds, tConSpineSound, typeOfD)
+import DHCore.Dep.Context (Insert (..), Relax (..), coEnds, coEndsArgs, entryAt, funParts, isConSpineVal, kcoEnds, kindOfD, rcoEnds, relaxAll, relaxRel, tConSpineSound, typeOfD)
 import DHCore.Dep.ContextRelevance (relWfCtx)
 import DHCore.Dep.Eq (eqKind, eqTy)
 import DHCore.Dep.Fresh (FreshDecision (..), freshDecisionTy, letIndexAdjustLamBody)
@@ -374,6 +374,260 @@ canonicalWfResultKind :: foreach (sig :: Sig) -> Entries -> foreach (g :: List E
 canonicalWfResultKind _ _ _ _ (KTy KClassSort TSort) = Just WRKSort
 canonicalWfResultKind sig entries g wg k = WRKBind <$> canonicalWfKind sig entries g wg k
 
+-- | Result of reversing a context relaxation on one variable lookup.
+type UnrelaxLookup :: List Entry -> Nat -> Entry -> Type
+data UnrelaxLookup g x en where
+    URLSame :: LookupEntry g x en -> UnrelaxLookup g x en
+    URLRel :: foreach (h :: Ty) -> LookupEntry g x (EType (KTy (KClassVal h) a)) -> UnrelaxLookup g x (ETypeR a)
+
+-- | Map a variable lookup from a relaxed context back to the original context.
+unrelaxLookup :: foreach (g :: List Entry) (g' :: List Entry) -> Relax g g' -> LookupEntry g' x en -> UnrelaxLookup g x en
+unrelaxLookup g g' r l = case r of
+    RNil -> case l of {}
+    RSame r' -> case g of
+        _ : g0 -> case g' of
+            _ : g'0 -> case l of
+                EHere -> URLSame EHere
+                EThere l' -> case unrelaxLookup g0 g'0 r' l' of
+                    URLSame l'' -> URLSame (EThere l'')
+                    URLRel h l'' -> URLRel (shiftTy Zero h) (EThere l'')
+    RRel r' -> case g of
+        EType (KTy (KClassVal h) _) : g0 -> case g' of
+            _ : g'0 -> case l of
+                EHere -> URLRel (shiftTy Zero h) EHere
+                EThere l' -> case unrelaxLookup g0 g'0 r' l' of
+                    URLSame l'' -> URLSame (EThere l'')
+                    URLRel h' l'' -> URLRel (shiftTy Zero h') (EThere l'')
+
+-- | Move a kinding derivation back across a context relaxation when variable sort heads agree.
+unrelaxKind ::
+    foreach (sig :: Sig) (g :: List Entry) (g' :: List Entry) (t :: Ty) ->
+    Relax g g' ->
+    HasKind sig g' t k ->
+    Maybe (HasKind sig g t k)
+unrelaxKind _ g g' _ r (KVarT l wh) = case relaxRel r of
+    Refl -> case unrelaxLookup g g' r l of
+        URLSame l' -> Just (KVarT l' wh)
+unrelaxKind sig g g' _ r (KVarTR l rt) = case relaxRel r of
+    Refl -> case unrelaxLookup g g' r l of
+        URLSame l' -> Just (KVarTR l' rt)
+        URLRel h' l' -> case entryAt g' l of
+            Is (ETypeR a) -> case runtimeHead sig (relCtx g) a rt of
+                Is h -> eqTy h' h >>=? \Refl -> Just (KVarT l' (WKHeadVal rt))
+unrelaxKind _ g g' _ r (KVarR l rt) = case relaxRel r of
+    Refl -> case unrelaxLookup g g' r l of
+        URLSame l' -> Just (KVarR l' rt)
+unrelaxKind _ g g' _ r (KVarO l rt) = case relaxRel r of
+    Refl -> case unrelaxLookup g g' r l of
+        URLSame l' -> Just (KVarO l' rt)
+unrelaxKind _ _ _ _ r (KHidden trk dp) = case relaxRel r of
+    Refl -> Just (KHidden trk dp)
+unrelaxKind sig g g' (TFam _ args) r (KFamily l ka) =
+    unrelaxKArgs sig g g' args r ka >>=? \ka' -> Just (KFamily l ka')
+unrelaxKind sig g g' (TFam _ args) r (KIdxFamily l ka kr) = case lookupVal sig l of
+    Is (MkIdxFamilyDecl _ res _ _) ->
+        unrelaxKArgs sig g g' args r ka >>=? \ka' ->
+            unrelaxKind sig g g' (substParams (revTys args) res) r kr >>=? \kr' ->
+                Just (KIdxFamily l ka' kr')
+unrelaxKind sig g g' (TTypeHead _ rep) r (KTypeHead hr) =
+    unrelaxKind sig g g' rep r hr >>=? \hr' -> Just (KTypeHead hr')
+unrelaxKind _ _ _ _ _ KLevity = Just KLevity
+unrelaxKind _ _ _ _ _ KLevVal = Just KLevVal
+unrelaxKind _ _ _ _ _ KRuntimeRep = Just KRuntimeRep
+unrelaxKind sig g g' (TRepBoxed l) r (KRepBoxed hl) =
+    unrelaxKind sig g g' l r hl >>=? \hl' -> Just (KRepBoxed hl')
+unrelaxKind _ _ _ _ _ KRepScalar = Just KRepScalar
+unrelaxKind sig g g' (TRepTuple rs) r (KRepTuple hrs) =
+    unrelaxKRepTys sig g g' rs r hrs >>=? \hrs' -> Just (KRepTuple hrs')
+unrelaxKind sig g g' (TRepSum rs) r (KRepSum hrs) =
+    unrelaxKRepTys sig g g' rs r hrs >>=? \hrs' -> Just (KRepSum hrs')
+unrelaxKind sig g g' (TStatePrim s) r (KStatePrim hs) =
+    unrelaxKind sig g g' s r hs >>=? \hs' -> Just (KStatePrim hs')
+unrelaxKind sig g g' (TUnboxedTuple rs ts) r (KUTuple h) =
+    unrelaxKUTupleTys sig g g' rs ts r h >>=? \h' -> Just (KUTuple h')
+unrelaxKind sig g g' (TUnboxedSum rs ts) r (KUSum h) =
+    unrelaxKUTupleTys sig g g' rs ts r h >>=? \h' -> Just (KUSum h')
+unrelaxKind _ _ _ _ _ KPrim = Just KPrim
+unrelaxKind sig g g' (TSolo a) r (KSolo ka) =
+    unrelaxKind sig g g' a r ka >>=? \ka' -> Just (KSolo ka')
+unrelaxKind _ _ _ _ _ KMatchability = Just KMatchability
+unrelaxKind _ _ _ _ _ KMultiplicity = Just KMultiplicity
+unrelaxKind _ _ _ _ _ KMultOne = Just KMultOne
+unrelaxKind _ _ _ _ _ KMultMany = Just KMultMany
+unrelaxKind sig g g' (TMultMul p q) r (KMultMul hp hq) =
+    unrelaxKind sig g g' p r hp >>=? \hp' ->
+        unrelaxKind sig g g' q r hq >>=? \hq' ->
+            Just (KMultMul hp' hq')
+unrelaxKind _ _ _ _ _ KSize = Just KSize
+unrelaxKind _ _ _ _ _ KExtSize = Just KExtSize
+unrelaxKind _ _ _ _ _ KSize0 = Just KSize0
+unrelaxKind sig g g' (TSizeUp i) r (KSizeUp hi) =
+    unrelaxKind sig g g' i r hi >>=? \hi' -> Just (KSizeUp hi')
+unrelaxKind sig g g' (TSizeMax i j) r (KSizeMax hi hj) =
+    unrelaxKind sig g g' i r hi >>=? \hi' ->
+        unrelaxKind sig g g' j r hj >>=? \hj' ->
+            Just (KSizeMax hi' hj')
+unrelaxKind sig g g' (TSizeFin i) r (KSizeFin hi) =
+    unrelaxKind sig g g' i r hi >>=? \hi' -> Just (KSizeFin hi')
+unrelaxKind _ _ _ _ _ KSizeInfty = Just KSizeInfty
+unrelaxKind sig g g' (TSizeLt _ i j) r (KSizeLt hi hj) =
+    unrelaxKind sig g g' i r hi >>=? \hi' ->
+        unrelaxKind sig g g' j r hj >>=? \hj' ->
+            Just (KSizeLt hi' hj')
+unrelaxKind sig g g' (TSizeLe _ i j) r (KSizeLe hi hj) =
+    unrelaxKind sig g g' i r hi >>=? \hi' ->
+        unrelaxKind sig g g' j r hj >>=? \hj' ->
+            Just (KSizeLe hi' hj')
+unrelaxKind sig g g' (TSizeSub a b) r (KSizeSub ha hb) =
+    unrelaxKind sig g g' a r ha >>=? \ha' ->
+        unrelaxKind sig g g' b r hb >>=? \hb' ->
+            Just (KSizeSub ha' hb')
+unrelaxKind sig g g' (TDelayed _ mf i f) r (KDelayed km hi hf) =
+    unrelaxKind sig g g' mf r km >>=? \km' ->
+        unrelaxKind sig g g' i r hi >>=? \hi' ->
+            unrelaxKind sig g g' f r hf >>=? \hf' ->
+                Just (KDelayed km' hi' hf')
+unrelaxKind sig g g' (TSizeArr p b) r (KSizeArr hp hb) =
+    unrelaxKind sig g g' p r hp >>=? \hp' ->
+        unrelaxKind sig g g' b r hb >>=? \hb' ->
+            Just (KSizeArr hp' hb')
+unrelaxKind sig g g' (TArr _ mf mp (TTypeHead _ r1) (TTypeHead _ r2) a b) r (KArr km kmp kr1 kr2 ka kb) =
+    unrelaxKind sig g g' mf r km >>=? \km' ->
+        unrelaxKind sig g g' mp r kmp >>=? \kmp' ->
+            unrelaxKind sig g g' r1 r kr1 >>=? \kr1' ->
+                unrelaxKind sig g g' r2 r kr2 >>=? \kr2' ->
+                    unrelaxKind sig g g' a r ka >>=? \ka' ->
+                        unrelaxKind sig g g' b r kb >>=? \kb' ->
+                            Just (KArr km' kmp' kr1' kr2' ka' kb')
+unrelaxKind sig g g' (TAll _ mf k b) r (KAll km wk kb) =
+    unrelaxKind sig g g' mf r km >>=? \km' ->
+        unrelaxWfKind sig g g' k r wk >>=? \wk' ->
+            unrelaxKind sig (EType k : g) (EType k : g') b (RSame r) kb >>=? \kb' ->
+                Just (KAll km' wk' kb')
+unrelaxKind sig g g' (TExists _ k b) r (KExists wk kb) =
+    unrelaxWfKind sig g g' k r wk >>=? \wk' ->
+        unrelaxKind sig (EType k : g) (EType k : g') b (RSame r) kb >>=? \kb' ->
+            Just (KExists wk' kb')
+unrelaxKind sig g g' (TPi _ _ mp a b) r (KPi ok kmp ka kb) =
+    unrelaxKind sig g g' mp r kmp >>=? \kmp' ->
+        unrelaxKind sig g g' a r ka >>=? \ka' ->
+            unrelaxKind sig (ERet a : g) (ERet a : g') b (RSame r) kb >>=? \kb' ->
+                Just (KPi ok kmp' ka' kb')
+unrelaxKind sig g g' (TCoArr k1 k2 t1 t2 b) r (KCoArr wrk1 wrk2 kt1 kt2 kb) =
+    unrelaxWfResultKind sig g g' k1 r wrk1 >>=? \wrk1' ->
+        unrelaxWfResultKind sig g g' k2 r wrk2 >>=? \wrk2' ->
+            unrelaxKind sig g g' t1 r kt1 >>=? \kt1' ->
+                unrelaxKind sig g g' t2 r kt2 >>=? \kt2' ->
+                    unrelaxKind sig (ECoer t1 t2 : g) (ECoer t1 t2 : g') b (RSame r) kb >>=? \kb' ->
+                        Just (KCoArr wrk1' wrk2' kt1' kt2' kb')
+unrelaxKind sig g g' (TCoArrR t1 t2 b) r (KCoArrR kt1 kt2 kb) =
+    unrelaxKind sig g g' t1 r kt1 >>=? \kt1' ->
+        unrelaxKind sig g g' t2 r kt2 >>=? \kt2' ->
+            unrelaxKind sig (ECoerR t1 t2 : g) (ECoerR t1 t2 : g') b (RSame r) kb >>=? \kb' ->
+                Just (KCoArrR kt1' kt2' kb')
+unrelaxKind _ _ _ _ _ (KCon ld) = Just (KCon ld)
+unrelaxKind sig g g' (TApp f a) r (KApp hf ha trk) =
+    unrelaxKind sig g g' f r hf >>=? \hf' ->
+        unrelaxKind sig g g' a r ha >>=? \ha' ->
+            Just (KApp hf' ha' trk)
+unrelaxKind sig g g' (TCApp f _) r (KCApp hf dco trk) = case relaxRel r of
+    Refl -> unrelaxKind sig g g' f r hf >>=? \hf' -> Just (KCApp hf' dco trk)
+unrelaxKind _ _ _ _ _ (KCast _ _ _) = Nothing
+unrelaxKind sig g g' (TPro _ _ ts fs) r (KPro ld kts lc fo kfs) =
+    unrelaxKArgs sig g g' ts r kts >>=? \kts' ->
+        unrelaxKFields sig g g' fs r kfs >>=? \kfs' ->
+            Just (KPro ld kts' lc fo kfs')
+unrelaxKind _ _ _ _ r (KTm de rt eq) = case relaxRel r of
+    Refl -> Just (KTm de rt eq)
+
+unrelaxKArgs ::
+    foreach (sig :: Sig) (g :: List Entry) (g' :: List Entry) (ts :: List Ty) ->
+    Relax g g' ->
+    KArgs sig g' ts ks env ->
+    Maybe (KArgs sig g ts ks env)
+unrelaxKArgs _ _ _ [] _ KArgsNil = Just KArgsNil
+unrelaxKArgs sig g g' (t : ts) r (KArgsCons kt rest) =
+    unrelaxKind sig g g' t r kt >>=? \kt' ->
+        unrelaxKArgs sig g g' ts r rest >>=? \rest' ->
+            Just (KArgsCons kt' rest')
+
+unrelaxKFields ::
+    foreach (sig :: Sig) (g :: List Entry) (g' :: List Entry) (fs :: List Ty) ->
+    Relax g g' ->
+    KFields sig g' fs fts env ->
+    Maybe (KFields sig g fs fts env)
+unrelaxKFields _ _ _ [] _ KFieldsNil = Just KFieldsNil
+unrelaxKFields sig g g' (f : fs) r (KFieldsCons kf kt rest) = case relaxRel r of
+    Refl ->
+        unrelaxKind sig g g' f r kt >>=? \kt' ->
+            unrelaxKFields sig g g' fs r rest >>=? \rest' ->
+                Just (KFieldsCons kf kt' rest')
+
+unrelaxKRepTys ::
+    foreach (sig :: Sig) (g :: List Entry) (g' :: List Entry) (rs :: List Ty) ->
+    Relax g g' ->
+    KRepTys sig g' rs ->
+    Maybe (KRepTys sig g rs)
+unrelaxKRepTys _ _ _ [] _ KRepTysNil = Just KRepTysNil
+unrelaxKRepTys sig g g' (rep : rs) r (KRepTysCons kr rest) =
+    unrelaxKind sig g g' rep r kr >>=? \kr' ->
+        unrelaxKRepTys sig g g' rs r rest >>=? \rest' ->
+            Just (KRepTysCons kr' rest')
+
+unrelaxKUTupleTys ::
+    foreach (sig :: Sig) (g :: List Entry) (g' :: List Entry) (rs :: List Ty) (ts :: List Ty) ->
+    Relax g g' ->
+    KUTupleTys sig g' rs ts ->
+    Maybe (KUTupleTys sig g rs ts)
+unrelaxKUTupleTys _ _ _ [] [] _ KUTupleTysNil = Just KUTupleTysNil
+unrelaxKUTupleTys sig g g' (rep : rs) (t : ts) r (KUTupleTysCons kr kt rest) =
+    unrelaxKind sig g g' rep r kr >>=? \kr' ->
+        unrelaxKind sig g g' t r kt >>=? \kt' ->
+            unrelaxKUTupleTys sig g g' rs ts r rest >>=? \rest' ->
+                Just (KUTupleTysCons kr' kt' rest')
+
+unrelaxWfKind ::
+    foreach (sig :: Sig) (g :: List Entry) (g' :: List Entry) (k :: Kind) ->
+    Relax g g' ->
+    WfKind sig g' k ->
+    Maybe (WfKind sig g k)
+unrelaxWfKind sig g g' (KTy KClassSort (TTypeHead _ rep)) r (WfKTypeHead kr) =
+    unrelaxKind sig g g' rep r kr >>=? \kr' -> Just (WfKTypeHead kr')
+unrelaxWfKind sig g g' (KTy (KClassVal (TTypeHead _ rep)) a) r (WfKTy kr ka) =
+    unrelaxKind sig g g' rep r kr >>=? \kr' ->
+        unrelaxKind sig g g' a r ka >>=? \ka' ->
+            Just (WfKTy kr' ka')
+unrelaxWfKind sig g g' (KFun m k1 k2) r (WfKFun km wk1 wk2 trk) =
+    unrelaxKind sig g g' m r km >>=? \km' ->
+        unrelaxWfKind sig g g' k1 r wk1 >>=? \wk1' ->
+            unrelaxWfKind sig (EType k1 : g) (EType k1 : g') k2 (RSame r) wk2 >>=? \wk2' ->
+                Just (WfKFun km' wk1' wk2' trk)
+unrelaxWfKind sig g g' (KCoFun t1 t2 k) r (WfKCoFun kt1 kt2 wk trk) =
+    unrelaxKind sig g g' t1 r kt1 >>=? \kt1' ->
+        unrelaxKind sig g g' t2 r kt2 >>=? \kt2' ->
+            unrelaxWfKind sig (ECoer t1 t2 : g) (ECoer t1 t2 : g') k (RSame r) wk >>=? \wk' ->
+                Just (WfKCoFun kt1' kt2' wk' trk)
+
+unrelaxWfResultKind ::
+    foreach (sig :: Sig) (g :: List Entry) (g' :: List Entry) (k :: Kind) ->
+    Relax g g' ->
+    WfResultKind sig g' k ->
+    Maybe (WfResultKind sig g k)
+unrelaxWfResultKind _ _ _ _ _ WRKSort = Just WRKSort
+unrelaxWfResultKind sig g g' k r (WRKBind wk) =
+    unrelaxWfKind sig g g' k r wk >>=? \wk' -> Just (WRKBind wk')
+
+unrelaxRuntime ::
+    foreach (sig :: Sig) (g :: List Entry) (g' :: List Entry) (t :: Ty) ->
+    Relax g g' ->
+    RuntimeType sig g' h t ->
+    Maybe (RuntimeType sig g h t)
+unrelaxRuntime sig g g' t r rt@(RuntimeType kr ka) = case runtimeHead sig g' t rt of
+    Is (TTypeHead _ rep) ->
+        unrelaxKind sig g g' rep r kr >>=? \kr' ->
+            unrelaxKind sig g g' t r ka >>=? \ka' ->
+                Just (RuntimeType kr' ka')
+
 runtimeToWfResultKind :: RuntimeType sig g h a -> WfResultKind sig g (KTy (KClassVal h) a)
 runtimeToWfResultKind (RuntimeType kr ka) = WRKBind (WfKTy kr ka)
 
@@ -414,6 +668,29 @@ wfDeclParamsAt (WfDeclsIdxFamily _ _ _ _ _ rest) (LThere l) = wfDeclParamsAt res
 {- | Recover result-kind well-formedness directly from a kinding derivation in
 the current context without re-entering the mutual checker.
 -}
+
+-- | Constant-time well-formedness for closed sort and built-in value kinds.
+closedWfResultKind :: foreach (sig :: Sig) (g :: List Entry) (k :: Kind) -> Maybe (WfResultKind sig g k)
+closedWfResultKind _ _ (KTy KClassSort (TTypeHead _ (TRepBoxed (TLevVal _)))) =
+    Just (WRKBind (WfKTypeHead (KRepBoxed KLevVal)))
+closedWfResultKind _ _ (KTy KClassSort (TTypeHead _ (TRepScalar _))) =
+    Just (WRKBind (WfKTypeHead KRepScalar))
+closedWfResultKind _ _ (KTy KClassSort TSort) =
+    Just WRKSort
+closedWfResultKind _ _ (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) =
+    Just (WRKBind (wfKTyLifted KMatchability))
+closedWfResultKind _ _ (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) =
+    Just (WRKBind (wfKTyLifted KMultiplicity))
+closedWfResultKind _ _ (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TSize) =
+    Just (WRKBind (wfKTyLifted KSize))
+closedWfResultKind _ _ (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TExtSize) =
+    Just (WRKBind (wfKTyLifted KExtSize))
+closedWfResultKind _ _ (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TLevity) =
+    Just (WRKBind (wfKTyLifted KLevity))
+closedWfResultKind _ _ (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TRuntimeRep) =
+    Just (WRKBind (wfKTyLifted KRuntimeRep))
+closedWfResultKind _ _ _ = Nothing
+
 hasKindWfResultKind ::
     foreach (sig :: Sig) ->
     Entries ->
@@ -422,78 +699,91 @@ hasKindWfResultKind ::
     WfCtx sig g ->
     HasKind sig g t k ->
     Maybe (WfResultKind sig g k)
-hasKindWfResultKind sig _ _ g _ _ wg (KVarT l _) = case lookupEntryWf sig g wg l of
+hasKindWfResultKind sig entries mws g t k wg ht =
+    case closedWfResultKind sig g k of
+        Just wrk -> Just wrk
+        Nothing -> hasKindWfResultKindByDeriv sig entries mws g t k wg ht
+
+hasKindWfResultKindByDeriv ::
+    foreach (sig :: Sig) ->
+    Entries ->
+    Maybe (WfSig sig) ->
+    foreach (g :: List Entry) (t :: Ty) (k :: Kind) ->
+    WfCtx sig g ->
+    HasKind sig g t k ->
+    Maybe (WfResultKind sig g k)
+hasKindWfResultKindByDeriv sig _ _ g _ _ wg (KVarT l _) = case lookupEntryWf sig g wg l of
     TypeEntry wk -> Just (WRKBind wk)
-hasKindWfResultKind sig entries _ g _ k wg (KVarTR l rt) =
+hasKindWfResultKindByDeriv sig entries _ g _ k wg (KVarTR l rt) =
     ( case k of
         KTy (KClassVal h) a -> case lookupEntryWf sig g wg l of
             RelevantEntry (SomeRuntimeType rt') -> case runtimeHead sig g a rt' of
                 Is h' -> eqTy h' h >>=? \Refl -> Just (runtimeToWfResultKind rt')
     )
-        <|> (ctxAlreadyRel g >>=? \Refl -> Just (runtimeToWfResultKind rt))
+        <|> (case k of KTy (KClassVal _) a -> unrelaxRuntime sig g (relCtx g) a (relaxAll g) rt >>=? \rt' -> Just (runtimeToWfResultKind rt'))
         <|> canonicalWfResultKind sig entries g wg k
-hasKindWfResultKind sig entries _ g _ k wg (KVarR l rt) =
+hasKindWfResultKindByDeriv sig entries _ g _ k wg (KVarR l rt) =
     ( case k of
         KTy (KClassVal h) a -> case lookupEntryWf sig g wg l of
             RetEntry (SomeRuntimeType rt') -> case runtimeHead sig g a rt' of
                 Is h' -> eqTy h' h >>=? \Refl -> Just (runtimeToWfResultKind rt')
     )
-        <|> (ctxAlreadyRel g >>=? \Refl -> Just (runtimeToWfResultKind rt))
+        <|> (case k of KTy (KClassVal _) a -> unrelaxRuntime sig g (relCtx g) a (relaxAll g) rt >>=? \rt' -> Just (runtimeToWfResultKind rt'))
         <|> canonicalWfResultKind sig entries g wg k
-hasKindWfResultKind sig entries _ g _ k wg (KVarO l rt) =
+hasKindWfResultKindByDeriv sig entries _ g _ k wg (KVarO l rt) =
     ( case k of
         KTy (KClassVal h) a -> case lookupEntryWf sig g wg l of
             TermEntry (SomeRuntimeType rt') -> case runtimeHead sig g a rt' of
                 Is h' -> eqTy h' h >>=? \Refl -> Just (runtimeToWfResultKind rt')
     )
-        <|> (ctxAlreadyRel g >>=? \Refl -> Just (runtimeToWfResultKind rt))
+        <|> (case k of KTy (KClassVal _) a -> unrelaxRuntime sig g (relCtx g) a (relaxAll g) rt >>=? \rt' -> Just (runtimeToWfResultKind rt'))
         <|> canonicalWfResultKind sig entries g wg k
-hasKindWfResultKind sig entries _ g (THidden pkg) k wg (KHidden _ dp) =
+hasKindWfResultKindByDeriv sig entries _ g (THidden pkg) k wg (KHidden _ dp) =
     ( ctxAlreadyRel g >>=? \Refl -> case Is (sourceResultForm pkg) of
         Is True -> case sourceRuntime sig g pkg wg Refl dp of
             SomeRuntimeType (RuntimeType _ (KExists wk _)) -> Just (WRKBind wk)
         Is False -> Nothing
     )
         <|> canonicalWfResultKind sig entries g wg k
-hasKindWfResultKind _ _ _ _ _ _ _ (KFamily _ _) = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ (KIdxFamily _ _ kr) = Just (WRKBind (wfKTyLifted kr))
-hasKindWfResultKind _ _ _ _ _ _ _ (KTypeHead _) = Just WRKSort
-hasKindWfResultKind _ _ _ _ _ _ _ KLevity = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ KLevVal = Just (WRKBind (wfKTyLifted KLevity))
-hasKindWfResultKind _ _ _ _ _ _ _ KRuntimeRep = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ (KRepBoxed _) = Just (WRKBind (wfKTyLifted KRuntimeRep))
-hasKindWfResultKind _ _ _ _ _ _ _ KRepScalar = Just (WRKBind (wfKTyLifted KRuntimeRep))
-hasKindWfResultKind _ _ _ _ _ _ _ (KRepTuple _) = Just (WRKBind (wfKTyLifted KRuntimeRep))
-hasKindWfResultKind _ _ _ _ _ _ _ (KRepSum _) = Just (WRKBind (wfKTyLifted KRuntimeRep))
-hasKindWfResultKind _ _ _ _ _ _ _ (KStatePrim _) = Just (WRKBind (WfKTypeHead (KRepTuple KRepTysNil)))
-hasKindWfResultKind _ _ _ _ _ _ _ (KUTuple kuts) = Just (WRKBind (WfKTypeHead (KRepTuple (kUTupleReps kuts))))
-hasKindWfResultKind _ _ _ _ _ _ _ (KUSum kuts) = Just (WRKBind (WfKTypeHead (KRepSum (kUTupleReps kuts))))
-hasKindWfResultKind _ _ _ _ (TPrim p) _ _ KPrim = Just (WRKBind (WfKTypeHead (primRepTyKind p)))
-hasKindWfResultKind _ _ _ _ _ _ _ (KSolo _) = Just (WRKBind (WfKTypeHead (KRepTuple (KRepTysCons (KRepBoxed KLevVal) KRepTysNil))))
-hasKindWfResultKind _ _ _ _ _ _ _ KMatchability = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ KMultiplicity = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ KMultOne = Just (WRKBind (wfKTyLifted KMultiplicity))
-hasKindWfResultKind _ _ _ _ _ _ _ KMultMany = Just (WRKBind (wfKTyLifted KMultiplicity))
-hasKindWfResultKind _ _ _ _ _ _ _ (KMultMul _ _) = Just (WRKBind (wfKTyLifted KMultiplicity))
-hasKindWfResultKind _ _ _ _ _ _ _ KSize = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ KExtSize = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ KSize0 = Just (WRKBind (wfKTyLifted KSize))
-hasKindWfResultKind _ _ _ _ _ _ _ (KSizeUp _) = Just (WRKBind (wfKTyLifted KSize))
-hasKindWfResultKind _ _ _ _ _ _ _ (KSizeMax _ _) = Just (WRKBind (wfKTyLifted KSize))
-hasKindWfResultKind _ _ _ _ _ _ _ (KSizeFin _) = Just (WRKBind (wfKTyLifted KExtSize))
-hasKindWfResultKind _ _ _ _ _ _ _ KSizeInfty = Just (WRKBind (wfKTyLifted KExtSize))
-hasKindWfResultKind _ _ _ _ _ _ _ (KSizeLt _ _) = Just (WRKBind (WfKTypeHead (KRepTuple KRepTysNil)))
-hasKindWfResultKind _ _ _ _ _ _ _ (KSizeLe _ _) = Just (WRKBind (WfKTypeHead (KRepTuple KRepTysNil)))
-hasKindWfResultKind _ _ _ _ _ _ _ (KSizeSub _ _) = Just (WRKBind (WfKTypeHead (KRepTuple KRepTysNil)))
-hasKindWfResultKind _ _ _ _ _ _ _ (KDelayed _ _ _) = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ (KSizeArr _ _) = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ (KArr _ _ _ _ _ _) = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ (KAll _ _ _) = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ (KExists _ _) = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ (KPi _ _ _ _) = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ (KCoArr _ _ _ _ _) = Just (WRKBind wfKType)
-hasKindWfResultKind _ _ _ _ _ _ _ (KCoArrR _ _ _) = Just (WRKBind wfKType)
-hasKindWfResultKind sig entries mws g _ k wg (KCon ld) =
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KFamily _ _) = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KIdxFamily _ _ kr) = Just (WRKBind (wfKTyLifted kr))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KTypeHead _) = Just WRKSort
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KLevity = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KLevVal = Just (WRKBind (wfKTyLifted KLevity))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KRuntimeRep = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KRepBoxed _) = Just (WRKBind (wfKTyLifted KRuntimeRep))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KRepScalar = Just (WRKBind (wfKTyLifted KRuntimeRep))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KRepTuple _) = Just (WRKBind (wfKTyLifted KRuntimeRep))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KRepSum _) = Just (WRKBind (wfKTyLifted KRuntimeRep))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KStatePrim _) = Just (WRKBind (WfKTypeHead (KRepTuple KRepTysNil)))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KUTuple kuts) = Just (WRKBind (WfKTypeHead (KRepTuple (kUTupleReps kuts))))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KUSum kuts) = Just (WRKBind (WfKTypeHead (KRepSum (kUTupleReps kuts))))
+hasKindWfResultKindByDeriv _ _ _ _ (TPrim p) _ _ KPrim = Just (WRKBind (WfKTypeHead (primRepTyKind p)))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KSolo _) = Just (WRKBind (WfKTypeHead (KRepTuple (KRepTysCons (KRepBoxed KLevVal) KRepTysNil))))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KMatchability = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KMultiplicity = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KMultOne = Just (WRKBind (wfKTyLifted KMultiplicity))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KMultMany = Just (WRKBind (wfKTyLifted KMultiplicity))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KMultMul _ _) = Just (WRKBind (wfKTyLifted KMultiplicity))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KSize = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KExtSize = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KSize0 = Just (WRKBind (wfKTyLifted KSize))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KSizeUp _) = Just (WRKBind (wfKTyLifted KSize))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KSizeMax _ _) = Just (WRKBind (wfKTyLifted KSize))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KSizeFin _) = Just (WRKBind (wfKTyLifted KExtSize))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ KSizeInfty = Just (WRKBind (wfKTyLifted KExtSize))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KSizeLt _ _) = Just (WRKBind (WfKTypeHead (KRepTuple KRepTysNil)))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KSizeLe _ _) = Just (WRKBind (WfKTypeHead (KRepTuple KRepTysNil)))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KSizeSub _ _) = Just (WRKBind (WfKTypeHead (KRepTuple KRepTysNil)))
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KDelayed _ _ _) = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KSizeArr _ _) = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KArr _ _ _ _ _ _) = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KAll _ _ _) = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KExists _ _) = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KPi _ _ _ _) = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KCoArr _ _ _ _ _) = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv _ _ _ _ _ _ _ (KCoArrR _ _ _) = Just (WRKBind wfKType)
+hasKindWfResultKindByDeriv sig entries mws g _ k wg (KCon ld) =
     ( mws >>=? \ws -> case lookupVal sig ld of
         Is decl ->
             let ks = declParams decl
@@ -503,10 +793,10 @@ hasKindWfResultKind sig entries mws g _ k wg (KCon ld) =
                         Just (WRKBind (weakenClosedWfKind sig g dk (fixedK Zero k0) (declKindWfIn ks (wfDeclParamsAt ws ld))))
     )
         <|> canonicalWfResultKind sig entries g wg k
-hasKindWfResultKind sig entries mws g (TApp f a) k wg (KApp hf ha _) =
+hasKindWfResultKindByDeriv sig entries mws g (TApp f a) k wg (KApp hf ha _) =
     ( case kindOfD sig g f hf of
         Is kf@(KFun _ k1 k2) ->
-            hasKindWfResultKind sig entries mws g f kf wg hf >>=? \case
+            hasKindWfResultKindByDeriv sig entries mws g f kf wg hf >>=? \case
                 WRKBind (WfKFun _ _ wk2 _) -> case kindedCanon a ha of
                     Refl ->
                         Just
@@ -525,23 +815,25 @@ hasKindWfResultKind sig entries mws g (TApp f a) k wg (KApp hf ha _) =
                             )
     )
         <|> canonicalWfResultKind sig entries g wg k
-hasKindWfResultKind sig entries mws g (TCApp f co) k wg (KCApp hf dc _) =
+hasKindWfResultKindByDeriv sig entries mws g (TCApp f co) k wg (KCApp hf dc _) =
     ( case kindOfD sig g f hf of
         Is kf@(KCoFun t1 t2 kb) ->
             ctxAlreadyRel g >>=? \Refl ->
-                hasKindWfResultKind sig entries mws g f kf wg hf >>=? \case
+                hasKindWfResultKindByDeriv sig entries mws g f kf wg hf >>=? \case
                     WRKBind wk@(WfKCoFun _ _ _ _) -> Just (WRKBind (cappKindWf sig g t1 t2 kb co wk dc))
     )
         <|> canonicalWfResultKind sig entries g wg k
-hasKindWfResultKind sig entries mws g (TCast _ kco) k wg (KCast _ _ dkco) =
+hasKindWfResultKindByDeriv sig entries mws g (TCast _ kco) k wg (KCast _ _ dkco) =
     (WRKBind <$> kcoEnd sig entries mws g wg kco dkco RightEnd) <|> canonicalWfResultKind sig entries g wg k
-hasKindWfResultKind sig _ _ _ (TPro d _ ts _) _ _ (KPro ld kts _ _ _) = case ld of
+hasKindWfResultKindByDeriv sig _ _ _ (TPro d _ ts _) _ _ (KPro ld kts _ _ _) = case ld of
     LookupAlg ld0 alg -> case lookupVal sig ld0 of
         Is decl -> case alg of
             AlgInd -> case decl of MkDecl ks _ -> Just (WRKBind (wfKTyLifted (kArgsToKind d ts ks Refl ld0 kts)))
             AlgCo -> case decl of MkCoDecl ks _ -> Just (WRKBind (wfKTyLifted (kArgsToKind d ts ks Refl ld0 kts)))
-hasKindWfResultKind sig entries _ g _ k wg (KTm _ rt Refl) =
-    (ctxAlreadyRel g >>=? \Refl -> Just (runtimeToWfResultKind rt))
+hasKindWfResultKindByDeriv sig entries _ g _ k wg (KTm _ rt Refl) =
+    ( case k of
+        KTy (KClassVal _) a -> unrelaxRuntime sig g (relCtx g) a (relaxAll g) rt >>=? \rt' -> Just (runtimeToWfResultKind rt')
+    )
         <|> canonicalWfResultKind sig entries g wg k
 
 -- | Recover bindable kind well-formedness directly from a kinding derivation.
