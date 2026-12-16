@@ -402,6 +402,25 @@ Next work, in planned priority order (none currently active):
 5. **External Lean formalization corpus to survey first:** [`google-deepmind/formal-papers`](https://github.com/google-deepmind/formal-papers) (Lean formalizations of papers — including Urciuoli 2023 System T SN — check there first before mechanizing new metatheory and see what our dependent Haskell proofs can do better or more cleanly).
 6. **Exploiting `%L` / System T Strong Normalization in GHC's Simplifier:** Investigate widening SN beyond `Nat`-only System T (multi-arg `Nat`, general inductive recursors, or direct `Acc` SN on `%L` + `Size` Core) so GHC's own Simplifier can exploit guaranteed strong normalization for eager evaluation, speculative inlining, and unrestricted `%L` proof/case erasure without risking divergence.
 
+## Parked research for Slice 14
+
+Vihaan Dheer, *Every ∞-topos is a sheaf ∞-topos*, is a preprint submitted on
+14 December 2026. Theorem A presents every Grothendieck (∞,1)-topos as sheaves
+of anima on a small ∞-site. The presentation may change the underlying
+∞-category. A fixed accessible left-exact localization of presheaves can fail
+to arise from a Grothendieck topology on its original ∞-category. The proof
+uses topological flat covers (§3.2) and level sites for sequential colimits of
+presheaf categories (§4.1).
+[arXiv:2612.22604v1](https://arxiv.org/abs/2612.22604) ·
+[Theorem A, pp. 2–3](https://arxiv.org/pdf/2612.22604v1#page=2)
+
+`dependent-math`'s `Data.Category.Sheaf.Dependent` gives ordinary sites and
+set-valued sheaves. Slice 14 develops an ordinary realizability topos. A first
+comparison would express the sheaf condition for an ordinary example of a
+topological flat cover using the existing sieves and matching families.
+Applying Theorem A would require higher categories, anima-valued descent,
+and a proof of the higher Giraud hypotheses for the target.
+
 ## Current checkpoint
 
 - **Compiler:** Live promoted compiler is `f70e121ca1` (`.hi`-free atop `c3eae3df34`, GHC `10.1.20261206`, `hiVersion 89` — unified `SizeSummary`, `%L` totality synergy, `Walk.hs`/`SizeSummary.hs` partial-app fix, and `CoreTidy` `LogicalCheckCache` memoization; `./repros/check-repros.sh`: `47/48 CHANGED`, `1/48 REPRODUCES` `DepMatchApp` / stock GHC `#15450`, `0` regressions).
