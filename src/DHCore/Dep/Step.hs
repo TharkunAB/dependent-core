@@ -1,6 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
-{-# LANGUAGE NoListTuplePuns #-}
 {-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Call-by-name reduction of the second kernel, with values, endpoint
@@ -912,7 +912,7 @@ subMultUniqueAgree ag (SMTrans a1 b1) (SMTrans a2 b2) = case subMultUniqueAgree 
 
 -- | Directed sub-multiplicity coercion endpoints are unique in every context @g@.
 subMultUnique :: SubMultHas sig g sc t1 t2 -> SubMultHas sig g sc u1 u2 -> Eq2 t1 u1 t2 u2
-subMultUnique = subMultUniqueAgree CtxAgreeRefl
+subMultUnique left right = subMultUniqueAgree CtxAgreeRefl left right
 
 {- Note [Size-order comparison]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1155,7 +1155,6 @@ sizeOrdView (SO_ExtLtToUpLe child) = OrderUnaryView child
 sizeOrdView (SO_ExtMaxLubLe left right) = OrderBinaryView left right
 {-# NOINLINE sizeOrdView #-}
 
-
 -- | Size-ordering evidence predicates are unique in every context @g@.
 sizeOrdUnique :: SizeOrdHas sig g ev p1 -> SizeOrdHas sig g ev p2 -> p1 :~: p2
 sizeOrdUnique = sizeOrdUniqueAgree CtxAgreeRefl
@@ -1180,7 +1179,7 @@ sizeSubUniqueAgree _ SSubContra{} SSubContra{} = Eq2 Refl Refl
 
 -- | Size-subtyping evidence endpoints are unique in every context @g@.
 sizeSubUnique :: SizeSubHas sig g sc a1 b1 -> SizeSubHas sig g sc a2 b2 -> Eq2 a1 a2 b1 b2
-sizeSubUnique = sizeSubUniqueAgree CtxAgreeRefl
+sizeSubUnique left right = sizeSubUniqueAgree CtxAgreeRefl left right
 
 -- | A value does not step in any context @g@.
 valueNoStepAgree :: CtxAgree g1 g2 -> Value sig g1 e -> Step sig g2 e e' -> a
