@@ -2028,11 +2028,14 @@ freshFlagSlots x (SSizeOrd _ _ l r : slots) =
 freshFlagSlots x (SField mp f : slots) =
     freshBoth (freshFlagTy x mp) (freshBoth (freshFlagTy x f) (freshFlagSlots (Succ x) slots))
 
+-- | Use a nominal role when the later slots refer to the field.
+freshFieldRole :: Bool -> Role
+freshFieldRole True = RRep
+freshFieldRole False = RNom
+
 -- | Role demand on a constructor field type: 'RRep' if later slots ignore its binder, else 'RNom'.
 fieldSlotRole :: List Slot -> Role
-fieldSlotRole slots = case freshFlagSlots Zero slots of
-    True -> RRep
-    False -> RNom
+fieldSlotRole slots = freshFieldRole (freshFlagSlots Zero slots)
 
 -- | Every constructor field role demand is at least representational.
 fieldSlotRoleGeRep :: foreach (slots :: List Slot) -> RoleGe (fieldSlotRole slots) RRep
