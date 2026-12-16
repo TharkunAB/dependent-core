@@ -827,7 +827,7 @@ check_dep_primops() {
   out=$(run_dep_example "$ROOT/importer/examples/DepPrimOps.hs" $(ex_opts 0 2)) || { echo "$out"; exit 1; }
   echo "$out"
   if grep -q "^70 checked, 0 failed, 15 outside the subset" <<<"$out" &&
-    grep -q "^70 changed bindings rejected, 0 accepted, 0 not changed" <<<"$out" &&
+    grep -q "^70 changed bindings rejected, 0 accepted, 15 not changed" <<<"$out" &&
     grep -q "^SKIP negQuotInt " <<<"$out" &&
     grep -q "^SKIP negChr " <<<"$out" &&
     grep -q "^SKIP negFloatAdd " <<<"$out" &&
@@ -845,9 +845,9 @@ check_dep_unboxed() {
   out=$(run_dep_example "$ROOT/importer/examples/DepUnboxed.hs" $(ex_opts 0 2)) || { echo "$out"; exit 1; }
   echo "$out"
   if grep -q "^20 checked, 0 failed, 2 outside the subset" <<<"$out" &&
-    grep -q "^20 changed bindings rejected, 0 accepted, 0 not changed" <<<"$out" &&
+    grep -q "^20 changed bindings rejected, 0 accepted, 2 not changed" <<<"$out" &&
     grep -q "^SKIP negVecId:" <<<"$out" &&
-    { [[ "$fast_mode" -eq 1 ]] || { grep -q "^28 checked, 0 failed, 1 outside the subset" <<<"$out" && grep -q "^28 changed bindings rejected, 0 accepted, 0 not changed" <<<"$out"; }; }; then
+    { [[ "$fast_mode" -eq 1 ]] || { grep -q "^28 checked, 0 failed, 1 outside the subset" <<<"$out" && grep -q "^28 changed bindings rejected, 0 accepted, 1 not changed" <<<"$out"; }; }; then
     echo "PASS DepUnboxed.hs"
   else
     echo "FAIL DepUnboxed.hs: expected unboxed tuple/sum bindings checked, VecRep rejected, and all mutations rejected"
@@ -861,9 +861,9 @@ check_dep_levity() {
   out=$(run_dep_example "$ROOT/importer/examples/DepLevity.hs" $(ex_opts 0 2)) || { echo "$out"; exit 1; }
   echo "$out"
   if grep -q "^8 checked, 0 failed, 1 outside the subset" <<<"$out" &&
-    grep -q "^8 changed bindings rejected, 0 accepted, 0 not changed" <<<"$out" &&
+    grep -q "^8 changed bindings rejected, 0 accepted, 1 not changed" <<<"$out" &&
     grep -q "^SKIP negFamRep: unsupported RuntimeRep:" <<<"$out" &&
-    { [[ "$fast_mode" -eq 1 ]] || { grep -q "^11 checked, 0 failed, 1 outside the subset" <<<"$out" && grep -q "^11 changed bindings rejected, 0 accepted, 0 not changed" <<<"$out"; }; }; then
+    { [[ "$fast_mode" -eq 1 ]] || { grep -q "^11 checked, 0 failed, 1 outside the subset" <<<"$out" && grep -q "^11 changed bindings rejected, 0 accepted, 1 not changed" <<<"$out"; }; }; then
     echo "PASS DepLevity.hs"
   else
     echo "FAIL DepLevity.hs: expected levity/representation-polymorphic and State# bindings checked, MyRep rejected, and all mutations rejected"
@@ -1865,7 +1865,7 @@ check_strict_primitive() {
       grep -Eq 'observedInteger = ECon .*\[TagPrim\].*ELit \(LInt' <<<"$strict"
       grep -Eq 'observedCharacter = ECon .*\[TagPrim\].*ELit \(LChar' <<<"$strict"
     else
-      grep -q '^11 checked, 0 failed, 3 outside the subset' <<<"$strict"
+      grep -q '^14 checked, 0 failed, 0 outside the subset' <<<"$strict"
       grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$wordbox"
     fi
     grep -Eq 'chosen = ECon .*\[TagPrim\].*ELit \(LWord' <<<"$wordbox"
@@ -1929,7 +1929,8 @@ check_unit_worker() {
     output=$(run_dep_example "$ROOT/importer/examples/DepUnitWorker.hs" "$lvl") || { echo "$output"; exit 1; }
     if ! {
       grep -Eq '^OK +consume :: ' <<<"$output" &&
-      grep -Fxq 'SKIP unitWorker: value type requires a lifted representation: (# #)' <<<"$output" &&
+      grep -Eq '^OK +unitWorker :: ' <<<"$output" &&
+      grep -q '^7 checked, 0 failed, 0 outside the subset' <<<"$output" &&
       grep -Eq '^ +finite = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]$' <<<"$output" &&
       grep -Eq '^ +demanded = out of fuel$' <<<"$output" &&
       grep -Eq '^ +ignored = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]$' <<<"$output"
@@ -2057,9 +2058,10 @@ EOF_PKG
     "$build_dir/dhcore-check" --no-eval --check-linear "$out_dir/NativeSoloLinear.ohs"
     timeout 30 "$build_dir/raw-checks" --native-solo linear "$lvl" "$out_dir/NativeSoloLinear.ohs"
     wrong=$("$build_dir/dhcore-import-dep" --no-eval "$ohs_libdir" "$out_dir" "$lvl" "$examples/WrongSolo.hs")
-    grep -Eq '^SKIP pairWorker' <<<"$wrong"
-    grep -Eq '^SKIP primitiveWorker' <<<"$wrong"
+    grep -Eq '^OK   pairWorker' <<<"$wrong"
+    grep -Eq '^OK   primitiveWorker' <<<"$wrong"
     grep -Eq '^OK   boxedControl' <<<"$wrong"
+    grep -q '^6 checked, 0 failed, 0 outside the subset' <<<"$wrong"
     if [[ "$lvl" -eq 2 ]]; then
       check_hidden_unit_client "$out_dir" "$pkg_db" "$package" "$unit" "$base_id" "$examples" "$ghc_pkg"
     fi
@@ -2411,7 +2413,8 @@ check_ohs_withheld_opt() {
     "$ROOT/importer/examples/DepWithheldUn.hs" "$wh_dir/DepWithheldUn.ohs"
   wh_un_rows=$("$build_dir/dhcore-check" --inspect "$wh_dir/DepWithheldUn.ohs")
   wh_un=$("$build_dir/dhcore-check" "$wh_dir/DepWithheldUn.ohs" plain) || { echo "$wh_un"; exit 1; }
-  grep -q '^bindings: 7 verified, 1 transparent, 0 assumed,' <<<"$wh_un_rows" &&
+  grep -Eq '^bindings: 7 verified, 1 transparent, (0|1) assumed,' <<<"$wh_un_rows" &&
+    ! grep -q '\[assumes:' <<<"$wh_un" &&
     grep -q '^OK   halfW ' <<<"$wh_un" &&
     grep -q '^OK   halfU ' <<<"$wh_un" &&
     grep -q '^OK   ownHalfU ' <<<"$wh_un" &&

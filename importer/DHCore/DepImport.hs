@@ -5927,10 +5927,6 @@ trTy' env t = case t of
         TAll (trTermMode (Var.forAllTermMode fl)) flag k <$> trTy (BVar v : env) body
     R.TyConApp tc [] | Just p <- primitiveType tc -> pure (TPrim p)
     R.TyConApp tc _
-        | tc == tYPETyCon || tc == cONSTRAINTTyCon ->
-            case splitTypeOrConstraintKind t of
-                Left err -> failM err
-                Right (s, r) -> TTypeHead s <$> trRepTerm env r
         | tc == boxedRepDataConTyCon || tc == tupleRepDataConTyCon || tc == sumRepDataConTyCon || tc == vecRepDataConTyCon ->
             case recognizeRuntimeRep t of
                 Left err -> failM err
@@ -11240,6 +11236,9 @@ trUTupleCase env n repTerms valTys scrut binder result alts = do
         wrapUTupleLams _ scope [] rhs = trArm scope rhs
         wrapUTupleLams depth scope ((bnd, t) : rest) rhs =
             ELam ModeP TMultMany (shiftTyN depth t) <$> wrapUTupleLams (depth + 1) (bnd : scope) rest rhs
+    let scrutLinear = any (\v -> isId v && not (isGlobalId v) && not (isManyTy (Var.idMult v))) (nonDetEltsUniqSet (exprFreeVars scrut))
+    when scrutLinear $
+        failM "non-Many unboxed tuple case scrutinee is not yet supported"
     arm <- case alts of
         [Core.Alt (Core.DataAlt dc) bs rhs]
             | Just (UCTupleCon n') <- recognizeUnboxedDataCon dc
@@ -11266,6 +11265,9 @@ trUSumCase env arity repTerms valTys scrut binder result alts = do
     let (mDef, dataAlts) = case alts of
             Core.Alt Core.DEFAULT [] rhs : rest -> (Just rhs, rest)
             _ -> (Nothing, alts)
+    let scrutLinear = any (\v -> isId v && not (isGlobalId v) && not (isManyTy (Var.idMult v))) (nonDetEltsUniqSet (exprFreeVars scrut))
+    when scrutLinear $
+        failM "non-Many unboxed sum case scrutinee is not yet supported"
     tagged <- forM dataAlts $ \case
         Core.Alt (Core.DataAlt dc) [v] rhs
             | Just (UCSumCon ar tag) <- recognizeUnboxedDataCon dc
@@ -14901,6 +14903,14 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                             (intDecl, _) <- tyConInfoMasked (dataConTyCon intDataCon) []
                             pure (Just (nat intDecl))
                         else pure Nothing
+                let endsInNonArrowSlot (MkCon slots) = case reverse slots of
+                        SEx{} : _ -> True
+                        SEq{} : _ -> True
+                        SEqR{} : _ -> True
+                        SSizeOrd{} : _ -> True
+                        _ -> False
+                when (isNothing resultBox && not (isLiftedTypeKind (typeKind resTy)) && any endsInNonArrowSlot cons) $
+                    failM ("unlifted result type in indexed constructor case: " ++ pp resTy)
                 let boxResult = maybe id boxIntResult resultBox
                     trArm scope rhs = boxResult <$> trExprAt scope resTy rhs
                     trDataArm dc slots bs scope rhs
