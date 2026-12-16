@@ -69,7 +69,7 @@ import DHCoreHost.FamilyRegistry.Header (ResolvedHead (..), defaultHeaderPrimiti
 import DHCoreHost.FamilyRegistry.Link (linkRegisteredRegistryWith)
 import DHCoreHost.OHS (DeclKey (..), GlobalKey (..), ModuleName, encodeNamedKind)
 import DHCoreHost.Prim (addrLit, bigNatLit, charLit, doubleBits, floatBits, int16Lit, int32Lit, int64Lit, int8Lit, intLit, word16Lit, word32Lit, word64Lit, word8Lit, wordLit)
-import DHCoreHost.Traverse (kindRefs, toNat, tyRefs)
+import DHCoreHost.Traverse (CollectIntSet (..), kindRefs, toNat, traverseVarsTy, tyRefs)
 import Data.ByteString qualified as BS
 import Data.Char (chr)
 import Data.Graph (SCC (..), stronglyConnComp)
@@ -17920,18 +17920,31 @@ openSlots env = go Map.empty
 
 -- | The de Bruijn indices of the entries of the environment that a type mentions.
 freeIndices :: [Bnd] -> Ty -> [Int]
-freeIndices env t = [i | i <- [0 .. length env - 1], not (freshFlagTy (nat i) t)]
+freeIndices env t = IntSet.toAscList (runCollectIntSet (traverseVarsTy collect 0 t) IntSet.empty)
+  where
+    width = length env
+    collect depth index = CollectIntSet $ \indices ->
+        let slot = natToInt index - depth
+         in if slot >= 0 && slot < width then IntSet.insert slot indices else indices
 
 {- | Remove from a type each entry of the environment that is not in the kept
 set. The kept entries become the innermost variables, in the same order. See
 Note [Groups over slots].
 -}
 strengthenTy :: [Bnd] -> Set.Set Int -> Ty -> M Ty
-strengthenTy env keep t = foldM drop1 t [c | c <- [length env - 1, length env - 2 .. 0], not (Set.member c keep)]
+strengthenTy env keep t = M $ \st -> fmap (\t' -> (t', st)) (traverseVarsTy rename 0 t)
   where
-    drop1 acc c
-        | freshFlagTy (nat c) acc = pure (substTy (nat c) (typeRepl unmatchableTy) acc)
-        | otherwise = failM "strengthenTy: the type mentions a removed entry"
+    oldWidth = length env
+    slots = IntMap.fromDistinctAscList (zip (Set.toAscList keep) [0 ..])
+    newWidth = IntMap.size slots
+    rename depth index
+        | slot < 0 = Right index
+        -- An index outside the old scope stays outside the new scope.
+        | slot >= oldWidth = Right (nat (depth + newWidth + slot - oldWidth))
+        | Just newSlot <- IntMap.lookup slot slots = Right (nat (depth + newSlot))
+        | otherwise = Left "strengthenTy: the type mentions a removed entry"
+      where
+        slot = natToInt index - depth
 
 {- | Translate a local mutually recursive group whose member types mention value
 slots. The declaration of the group takes a parameter for each slot. See Note
