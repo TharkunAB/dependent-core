@@ -97,7 +97,7 @@ import DHCore.Dep.FunExt.TyEq (
  )
 import DHCore.Dep.FunExt.World (CoerWk (..))
 import DHCore.Dep.Logical.FixNatSyntax (natFixN (..), natFixR (..))
-import DHCore.Dep.Par (joinNomRefl, starNomTarget)
+import DHCore.Dep.Par (ParNomStar, joinNomRefl, starNomTarget, stepParNom)
 import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Lookup (..), MultProd (..), Sig, Slot (..), lookupAlgInd)
@@ -148,8 +148,9 @@ import DHCore.Dep.Typing (
     wfKTyLifted,
  )
 import DHCore.Dep.Untyped (U (..))
+import Data.List.Dependent.All (All2 (..))
 import Data.Nat.Dependent (Nat (..), natToInt)
-import Data.Relation.Rewriting.Dependent (Star (..))
+import Data.Relation.Rewriting.Dependent (Star (..), starTrans)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 import GHC.List (List)
@@ -872,6 +873,30 @@ mkBranchCo bExpr dVar dB fVar fB eqUnr eqReflB fCoVar stCase k =
                         )
                         fCoAll
 
+-- | Build a reduction of the case-based identity using beta and the selected arm.
+boolCaseTrace ::
+    foreach (b :: Expr) ->
+    Step sigF [] (ECase TMultMany b (TCon dBool) [boolFalse, boolTrue]) b ->
+    ParNomStar sigF (eraseE (EApp fBoolCaseId b)) (eraseE b)
+boolCaseTrace b branch =
+    starTrans
+        (stepParNom @[] sigF (EApp fBoolCaseId b) SBeta)
+        (stepParNom @[] sigF (ECase TMultMany b (TCon dBool) [boolFalse, boolTrue]) branch)
+
+-- | Decode the constructor of an erased, nullary Bool value.
+erasedBoolTag :: U -> Maybe Int
+erasedBoolTag (UCon d tag []) | natToInt d == natToInt (Succ dBool) = Just (natToInt tag)
+erasedBoolTag _ = Nothing
+
+-- | Force the field relation and replay the matched trace from its source.
+replayBoolMatch ::
+    foreach (source :: U) (tag :: Nat) ->
+    ConstructorMatch sigF Zero (Succ dBool) tag [] source ->
+    Bool
+replayBoolMatch source tag (MatchConstructor _ trace ANil2) =
+    case starNomTarget source trace of
+        Is target -> erasedBoolTag target == Just (natToInt tag)
+
 testFunExtSemStep :: IO Bool
 testFunExtSemStep = do
     let kBool :: HasKind sigF g (TCon dBool) KType
@@ -1010,11 +1035,25 @@ testFunExtSemStep = do
                                                     case declDom of
                                                         GroundBoolDecl (LThere LHere) ->
                                                             let okF = case obsFn boolFalse BoolFalse (Succ Zero) of
-                                                                    ObserveSucc fwd _ -> case fwd (Succ dBool) Zero [] (parNomStarBeta @sigF (UVar Zero) (eraseE boolFalse)) of
-                                                                        MatchConstructor _ _ _ -> True
+                                                                    ObserveSucc fwd rev ->
+                                                                        replayBoolMatch
+                                                                            (eraseE (EApp fBoolCaseId boolFalse))
+                                                                            Zero
+                                                                            (fwd (Succ dBool) Zero [] (parNomStarBeta @sigF (UVar Zero) (eraseE boolFalse)))
+                                                                            && replayBoolMatch
+                                                                                (eraseE (EApp fBoolId boolFalse))
+                                                                                Zero
+                                                                                (rev (Succ dBool) Zero [] (boolCaseTrace boolFalse (SCase ReadyEnd LHere)))
                                                                 okT = case obsFn boolTrue BoolTrue (Succ Zero) of
-                                                                    ObserveSucc fwd _ -> case fwd (Succ dBool) (Succ Zero) [] (parNomStarBeta @sigF (UVar Zero) (eraseE boolTrue)) of
-                                                                        MatchConstructor _ _ _ -> True
+                                                                    ObserveSucc fwd rev ->
+                                                                        replayBoolMatch
+                                                                            (eraseE (EApp fBoolCaseId boolTrue))
+                                                                            (Succ Zero)
+                                                                            (fwd (Succ dBool) (Succ Zero) [] (parNomStarBeta @sigF (UVar Zero) (eraseE boolTrue)))
+                                                                            && replayBoolMatch
+                                                                                (eraseE (EApp fBoolId boolTrue))
+                                                                                (Succ Zero)
+                                                                                (rev (Succ dBool) (Succ Zero) [] (boolCaseTrace boolTrue (SCase ReadyEnd (LThere LHere))))
                                                              in okF && okT
                                                         _ -> False
                                                 _ -> False
