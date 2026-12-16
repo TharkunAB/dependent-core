@@ -148,21 +148,19 @@ import Data.Type.Equality ((:~:) (Refl))
 
 {- Note [Dependent field roles and C.62 part 2]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Unconditional Lemma C.62 part 2 asserts that in a well-formed coercion-free
-context @NoCoer g@, any nominal coercion @CoHas sig g co t1 t2@ between
-@HasKind sig (relCtx g) t1 k1@ and @HasKind sig (relCtx g) t2 k2@ implies
-@JoinNom sig (eraseKind k1) (eraseKind k2)@.
+Eisenberg's Lemma C.62 part 2 requires the coercion to be almost devoid of
+each coercion variable in its context. 'completeCoKindDevoid' uses
+@AllAlmostDevoid g co@ for this premise. It takes 'WfSig', 'LeastRoles',
+@WfCtx sig g@, and a nominal coercion derivation. It concludes joinability of
+the erased kinds of its two endpoints in @relCtx g@. 'coRegularity' supplies
+the endpoint kindings. 'completeCoKind' specializes the result to @NoCoer g@.
 
-"DHCore.Dep.Complete" proves 'completeCoKindDevoid' and 'completeCoKind'
-unconditionally across all 48 'CoHas' rules and all 8 'KCoHas' rules,
-mutually with 'completeNDevoid', 'completeRDevoid', and 'completeKCoDevoid',
-including irreducible kind coercions 'KCKind', dependent field extraction
-'CFieldR', constraint-arrow projections 'CCoArrL'/'CCoArrR', delayed-function
-projection 'CDelayedFn', codomain projection 'CCod', application projections
-'CAppL'/'CAppR', and domain-kind extraction 'CKindDom'.
+"DHCore.Dep.Complete" covers all 87 constructors of 'CoHas' and all nine
+constructors of 'KCoHas' through mutual recursion with 'completeNDevoid',
+'completeRDevoid', and 'completeKCoDevoid'. The coercion syntax also contains
+@CoFunExt@, which has no constructor in 'CoHas'.
 
-Three ingredients close the previously discovered soundness gaps and match
-GHC's role system:
+Three properties account for the field, application, and kind projections:
 
   1. Strengthened 'RSField' ('fieldSlotRole' in "DHCore.Dep.Typing")
      demands 'RNom' on any constructor field whose binder occurs free in a
@@ -170,9 +168,9 @@ GHC's role system:
      ('c62BoxRepUnsound') and receives least role @[RNom]@
      ('c62BoxLeastRoles').
   2. Strengthened 'RoleExpr' (with 'RoleRCo', 'RoleRArgs', 'RoleSubMultCo',
-     'RoleSizeSubEv', and 'RoleCloseCoTarget') demands 'RNom' on every
-     type, kind, representational cast, sub-multiplicity, size-subtyping,
-     and continuity annotation inside type-level expressions. Both
+     'RoleSizeSubEv', and 'RoleCloseCoTarget') checks the types of embedded
+     expressions at 'RNom', including lambda domains and the endpoints of
+     representational casts. Both
      'c62LamBoxSig' (lambda domain annotation) and 'c62CastRBoxSig'
      (representational phantom cast @RCoCon Phant [RAPhant Unit a]@) reject
      @[RPhant]@ and @[RRep]@ ('c62LamBoxPhantUnsound',

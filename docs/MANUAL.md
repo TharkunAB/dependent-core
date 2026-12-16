@@ -57,7 +57,7 @@ The Dependent Core kernel formalizes Dependent GHC Core following Eisenberg's Pi
 
 * **Coercion families:** Nominal coercions (`Co`), representational coercions (`RCo`), and kind coercions (`KCo`), including heterogeneous universal coercions (`CoAllD`, `RCoAllD`), expression binder congruences (`CoLam`..`CoAbsurd`), and irreducible kind coercions (`KCoKind Co`).
 * **Endpoint kinding:** `TCoArr` and `SEq` carry explicit endpoint kinds (`k1`, `k2`).
-* **Appendix C (`DHCore.Dep.AppendixC/`, 19 modules):** Mechanizes unconditional structural strengthening (C.11), full raw variable scoping across all seven judgments (C.12), unconditional kind and proposition regularity (Lemmas C.43, C.44, and C.89), and unconditional kind-joinability completeness (Lemma C.62 part 2).
+* **Appendix C (`DHCore.Dep.AppendixC/`, 19 modules):** Mechanizes unconditional structural strengthening (C.11), raw scoping for the kernel judgments (adapted from C.12), kind and coercion endpoint regularity in the relevance-adjusted context (C.43 and C.44), and kind joinability for almost-devoid nominal coercions (C.62 part 2).
 * **Type safety and erasure (`Complete`, `Preserve`, `Par`, `EraseThm`, `ScopedSelector`):** Proves two-polarity confluence (`ParNom`/`ParRep`), closed and coercion-free open coercion consistency, preservation, progress, forward and converse type-erasure simulation, multi-frame lazy existential progress across all 17 evaluation contexts, and two-way call-by-need adequacy.
 
 ### 2.3 Machine primitives, unboxed aggregates, and `State#`

@@ -6,7 +6,7 @@
 
 {- | Kind regularity (Eisenberg's thesis, Appendix C, Lemma C.43), typing
 regularity, and unconditional proposition regularity for kind, nominal, and
-representational coercions (Appendix C, Lemmas C.44 and C.89).
+representational coercions in the relevance-adjusted context (Lemma C.44).
 
 Every theorem outputs into @Rel(Γ)@ ('relCtx') so that erased term indices
 and relevant binders match Pico's regularity statement in arbitrary open
@@ -276,19 +276,16 @@ import GHC.List (List)
 
 {- Note [Result kinds and regularity]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-'WfKind' classifies binder kinds (kinds allowed on 'EType', 'TAll', 'TExists',
-'KFun', and 'KCoFun'): 'KType', lifted or primitive index kinds 'KTy a', and
-higher kinds 'KFun'/'KCoFun'. 'HasKind' can also produce two non-binder result
-kinds: unboxed representation kinds 'KUnboxed rep' (from 'KPrim', 'KSolo',
-'KSizeLt', 'KSizeLe', 'KSizeSub') and solo-typed term indices 'KTy (TSolo a)'
-(from 'KTm' applied to a solo-typed expression).
+'WfKind' classifies bindable kinds. 'WfKTypeHead' and 'WfKTy' carry
+runtime representation evidence for sort and value kinds. 'WfKFun' and
+'WfKCoFun' carry the evidence for higher kinds. 'WfResultKind' also admits
+the super-sort @KTy KClassSort TSort@, which is the kind of 'TTypeHead'.
 
-'WfResultKind' (defined in "DHCore.Dep.Typing" and re-exported here) captures
-this exact classification so that 'kindRegularity' (Lemma C.43) holds
-unconditionally for every constructor of 'HasKind'. 'typeRegularity' depends
-only on 'WfCtx', 'sizeSubRegularity', and 'closeCoInftyKind'; then
-'(kcoRegularity, coRegularity, rcoRegularity, kindRegularity)' are mutually
-structurally recursive on their derivation argument.
+The regularity functions recurse on typing and kinding derivations.
+'kindRegularity' covers each constructor of 'HasKind' with a well-formed
+signature and context. The coercion regularity functions conclude in
+@relCtx g@, as in C.44. The original-context conclusion of C.89 follows
+when @relCtx g@ equals @g@.
 -}
 
 -- | Existential kinding witness for one type.
@@ -1453,7 +1450,7 @@ typeRegularity sig g wg _ (TyCoerceSize _ dsc) = case sizeSubRegularity sig g wg
     SizeSubEndKinds _ kb -> SomeRuntimeType (liftedResult kb)
 typeRegularity sig g _ _ (TyCloseCo ct _) = SomeRuntimeType (liftedResult (closeCoInftyKind sig g ct))
 
--- | Lemmas C.44 and C.89 (kind coercions): both endpoints of a kind coercion are well formed in @relCtx g@.
+-- | Lemma C.44 (kind coercions): both endpoints of a kind coercion are well formed in @relCtx g@.
 kcoRegularity ::
     foreach (sig :: Sig) (g :: List Entry) (kco :: KCo) ->
     WfSig sig ->
@@ -1534,7 +1531,7 @@ kutupleElemLookup :: Lookup ts k t -> KUTupleTys sig g rs ts -> ExistsKind sig g
 kutupleElemLookup LHere (KUTupleTysCons _ kt _) = ExistsKind kt
 kutupleElemLookup (LThere l) (KUTupleTysCons _ _ rest) = kutupleElemLookup l rest
 
--- | Lemmas C.44 and C.89 (nominal coercions): both endpoints of a nominal coercion are well kinded in @relCtx g@.
+-- | Lemma C.44 (nominal coercions): both endpoints of a nominal coercion are well kinded in @relCtx g@.
 coRegularity ::
     foreach (sig :: Sig) (g :: List Entry) (co :: Co) ->
     WfSig sig ->
@@ -1959,7 +1956,7 @@ rcFunInstEnd _ _ (TArr _ _ _ _ _ _ b) e OrdinaryFun hf _ =
 rcFunInstEnd sig g (TPi _ _ _ a b) e RetainedFun (KPi _ _ _ kb) de =
     ExistsKind (kindSubst sig Zero (ERet a : relCtx g) (relCtx g) (RANom (CoRefl unitBody)) e b (SZ (Is (ERet a)) (HitRet (Is e) de)) kb)
 
--- | Lemmas C.44 and C.89 (representational coercions): both endpoints of an 'RCoHas' derivation are well kinded in @relCtx g@.
+-- | Lemma C.44 (representational coercions): both endpoints of an 'RCoHas' derivation are well kinded in @relCtx g@.
 rcoRegularity ::
     foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) ->
     WfSig sig ->

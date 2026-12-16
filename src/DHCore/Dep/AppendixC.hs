@@ -18,12 +18,13 @@ kernel:
     (C.51), two-sided multi-step parallel substitution (C.52), and
     lambda-head preservation (C.57).
   * "DHCore.Dep.AppendixC.Regularity": kind regularity (C.43), typing
-    regularity, and unconditional proposition regularity (C.44, C.89).
+    regularity, and coercion endpoint regularity in the relevance-adjusted
+    context (C.44).
   * "DHCore.Dep.AppendixC.Strengthen": unconditional structural strengthening
     across all seven judgments (C.11).
   * "DHCore.Dep.AppendixC.Scoping": erased scoping extraction, full raw
-    scoping across all seven judgments ("DHCore.Dep.AppendixC.Scoping.Raw"),
-    and raw signature scoping (C.12).
+    scoping for kernel judgments ("DHCore.Dep.AppendixC.Scoping.Raw"),
+    and raw signature scoping (adapted from C.12).
   * "DHCore.Dep.AppendixC.Determinacy": unconditional syntactic determinacy
     of kinding, typing, and nominal and representational coercions (C.20).
   * "DHCore.Dep.AppendixC.KindComplete": type constant kinds shape (C.60),

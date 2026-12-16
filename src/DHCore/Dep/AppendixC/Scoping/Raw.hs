@@ -4,8 +4,8 @@
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns -Werror=unused-imports #-}
 
-{- | Full raw de Bruijn scoping extraction across all seven judgments of the
-second kernel (Eisenberg's thesis, Appendix C, Lemma C.12).
+{- | Raw de Bruijn scoping for the second kernel. This adapts the scoping
+results of Lemma C.12 in Eisenberg's thesis to the kernel judgments.
 
 See Note [Full raw scoping after Slice 11c].
 -}
@@ -31,7 +31,7 @@ module DHCore.Dep.AppendixC.Scoping.Raw (
     wfCtxRawScoped,
     relCtxRawScoped,
 
-    -- * Derivation raw scoping (Lemma C.12 parts 1 to 5)
+    -- * Derivation raw scoping
     wfKindRawScoped,
     hasKindRawScoped,
     hasTypeRawScoped,
@@ -181,6 +181,12 @@ recursion. Top-level @*BothRawScoped@ wrappers combine these workers with
 unconditional regularity ('kindRegularity', 'kcoRegularity', 'coRegularity',
 'rcoRegularity') outside the recursion to scope output kinds and coercion
 endpoints as well.
+
+C.12(1) concerns Pico's combined type and term judgment. C.12(2) concerns
+coercions and their propositions. The kernel separates term typing, type
+kinding, and three coercion judgments. Separate workers scope constructor
+alternatives and kinded argument prefixes, which correspond to C.12(4)
+and C.12(5). Proposition endpoints use the kinding and coercion witnesses.
 -}
 
 -- | Raw 'I.ImageK' / 'I.ImageTy' scoping for one context entry at scope @n@.
@@ -214,7 +220,7 @@ type WfResultKindRawScoped :: List Entry -> Kind -> Type
 data WfResultKindRawScoped g k where
     WRKRImage :: I.ImageK (I.Bounds (lenCtx g) (lenCtx g)) k -> WfResultKindRawScoped g k
 
--- | Combined raw scoping of a type and its kind (Lemma C.12 part 2 + C.43).
+-- | Combined raw scoping of a type and its kind (C.12(1) and C.43).
 type HasKindBothRawScoped :: List Entry -> Ty -> Kind -> Type
 data HasKindBothRawScoped g t k where
     HasKindBothRawScoped ::
@@ -222,7 +228,7 @@ data HasKindBothRawScoped g t k where
         I.ImageK (I.Bounds (lenCtx g) (lenCtx g)) k ->
         HasKindBothRawScoped g t k
 
--- | Combined raw scoping of a kind coercion and both endpoint kinds (Lemma C.12 part 4 + C.44).
+-- | Combined raw scoping of a kind coercion and both endpoint kinds (C.12(2) and C.44).
 type KCoBothRawScoped :: List Entry -> KCo -> Kind -> Kind -> Type
 data KCoBothRawScoped g kco k1 k2 where
     KCoBothRawScoped ::
@@ -231,7 +237,7 @@ data KCoBothRawScoped g kco k1 k2 where
         I.ImageK (I.Bounds (lenCtx g) (lenCtx g)) k2 ->
         KCoBothRawScoped g kco k1 k2
 
--- | Combined raw scoping of a nominal coercion and both endpoint types (Lemma C.12 part 5 + C.44).
+-- | Combined raw scoping of a nominal coercion and both endpoint types (C.12(2) and C.44).
 type CoBothRawScoped :: List Entry -> Co -> Ty -> Ty -> Type
 data CoBothRawScoped g co t1 t2 where
     CoBothRawScoped ::
@@ -240,7 +246,7 @@ data CoBothRawScoped g co t1 t2 where
         I.ImageTy (I.Bounds (lenCtx g) (lenCtx g)) t2 ->
         CoBothRawScoped g co t1 t2
 
--- | Combined raw scoping of a representational coercion and both endpoint types (Lemma C.12 part 5 + C.44).
+-- | Combined raw scoping of a representational coercion and both endpoint types (C.12(2) and C.44).
 type RCoBothRawScoped :: List Entry -> RCo -> Ty -> Ty -> Type
 data RCoBothRawScoped g rco t1 t2 where
     RCoBothRawScoped ::
@@ -2573,7 +2579,7 @@ wfCtxRawScoped sig (ESizeSub a b : g) (ExtendCtx (SizeSubEntry ha hb) wg) =
     let wgc = wfCtxRawScoped sig g wg
      in WCRExtend (WERSizeSub (hasKindRawScopedWith sig g a wgc ha) (hasKindRawScopedWith sig g b wgc hb)) wgc
 
--- | Lemma C.12 part 3: every well-formed kind is raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
+-- | Every well-formed kind is raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
 wfKindRawScoped ::
     foreach (sig :: Sig) (g :: List Entry) (k :: Kind) ->
     WfCtx sig g ->
@@ -2581,7 +2587,7 @@ wfKindRawScoped ::
     I.ImageK (I.Bounds (lenCtx g) (lenCtx g)) k
 wfKindRawScoped sig g k wg wk = wfKindRawScopedWith sig g k (wfCtxRawScoped sig g wg) wk
 
--- | Lemma C.12 part 2: every well-kinded type is raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
+-- | The type case of C.12(1). Every well-kinded type is raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
 hasKindRawScoped ::
     foreach (sig :: Sig) (g :: List Entry) (t :: Ty) ->
     WfCtx sig g ->
@@ -2589,7 +2595,7 @@ hasKindRawScoped ::
     I.ImageTy (I.Bounds (lenCtx g) (lenCtx g)) t
 hasKindRawScoped sig g t wg ht = hasKindRawScopedWith sig g t (wfCtxRawScoped sig g wg) ht
 
--- | Lemma C.12 part 1: every well-typed expression and its result type are raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
+-- | The term case of C.12(1). Every well-typed expression and its result type are raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
 hasTypeRawScoped ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
     WfCtx sig g ->
@@ -2597,7 +2603,7 @@ hasTypeRawScoped ::
     HasTypeRawScoped g e a
 hasTypeRawScoped sig g e wg de = hasTypeRawScopedWith sig g e (wfCtxRawScoped sig g wg) de
 
--- | Lemma C.12 part 4: every well-typed kind coercion is raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
+-- | Every well-typed kind coercion is raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
 kcoRawScoped ::
     foreach (sig :: Sig) (g :: List Entry) (kco :: KCo) ->
     WfCtx sig g ->
@@ -2605,7 +2611,7 @@ kcoRawScoped ::
     I.ImageKCo (I.Bounds (lenCtx g) (lenCtx g)) kco
 kcoRawScoped sig g kco wg d = kcoRawScopedWith sig g kco (wfCtxRawScoped sig g wg) d
 
--- | Lemma C.12 part 5 (nominal): every well-typed nominal coercion is raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
+-- | The nominal case of C.12(2). Every well-typed nominal coercion is raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
 coRawScoped ::
     foreach (sig :: Sig) (g :: List Entry) (co :: Co) ->
     WfCtx sig g ->
@@ -2613,7 +2619,7 @@ coRawScoped ::
     I.ImageCo (I.Bounds (lenCtx g) (lenCtx g)) co
 coRawScoped sig g co wg d = coRawScopedWith sig g co (wfCtxRawScoped sig g wg) d
 
--- | Lemma C.12 part 5 (representational): every well-typed representational coercion is raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
+-- | The representational case of C.12(2). Every well-typed representational coercion is raw-scoped in @Bounds (lenCtx g) (lenCtx g)@.
 rcoRawScoped ::
     foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) ->
     WfCtx sig g ->

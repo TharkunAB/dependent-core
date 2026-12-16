@@ -38,7 +38,7 @@ module DHCore.Dep.AppendixC.Scoping (
     DeclScoped (..),
     sigDeclScoped (..),
 
-    -- * Full raw scoping across all seven judgments (Lemma C.12 parts 1 to 6)
+    -- * Raw scoping of kernel judgments (adapted from Lemma C.12)
     module DHCore.Dep.AppendixC.Scoping.Raw,
 ) where
 
@@ -168,8 +168,8 @@ syntax. Before it, 'CRefl' did not kind its type, so an empty-context
 derivation could contain an unbound @TVar Zero@ in a 'CoRefl'. That
 derivation cannot be built now, and "DHCore.Dep.AppendixC.Scoping.Raw"
 (re-exported here) proves full raw 'I.ImageK', 'I.ImageTy', 'I.ImageE',
-'I.ImageKCo', 'I.ImageCo', and 'I.ImageRCo' scoping across all seven
-judgments (Lemma C.12 parts 1 to 6).
+'I.ImageKCo', 'I.ImageCo', and 'I.ImageRCo' scoping for the kernel judgments
+(adapted from Lemma C.12).
 
 This module also keeps the unconditional erased scoping proofs and
 signature raw scoping:
