@@ -2,9 +2,8 @@
 # Check real modules from dependent-libraries and this repository with the
 # dependent Core importer, in plain+mutate ("both") and omit modes. Runs
 # independent modules in parallel against disjoint per-job output directories
-# backed by a locked interface cache, starting the two heavy DHCore.Dep.Context
-# checks (both and omit) at T=0 alongside bounded parallel workers for the
-# remaining 88 modules so peak memory stays well below 24G.
+# backed by a locked interface cache. Both DHCore.Dep.Context profiles share
+# one serial lane.
 # These checks count typing and mutation results, so skip evaluation of closed values.
 # Keep issued installed term proofs in the private job directory.
 #
@@ -13,8 +12,8 @@
 # Environment:
 #   DHCORE_GHC              Path to the Dependent Haskell ghc (default: ghc on PATH).
 #   DHCORE_BUILD_DIR        Build output root (default: _build in the checkout).
-#   DHCORE_SELFHOST_JOBS    Total concurrent self-host workers (default: 4;
-#                           2 heavy Context lanes + N-2 parallel workers).
+#   DHCORE_SELFHOST_JOBS    Total concurrent self-host workers (default: 4).
+#                           Both Context profiles share one serial lane.
 #   DEPENDENT_BASE          Path to dependent-base/src (default: sibling checkout).
 #   DEPENDENT_MATH          Path to dependent-math/src (default: sibling checkout).
 #   DHCORE_LIB              Path to dhcore-lib/src (default: in this checkout).
@@ -164,6 +163,16 @@ require_provider_mutations() {
   done
 }
 
+# Context proofs benefit from a larger old-generation growth factor.
+run_numbered_import() {
+  local label=$1 gc_factor=1.25
+  shift
+  if [[ "$label" == DHCore.Dep.Context ]]; then
+    gc_factor=2
+  fi
+  "$selfhost_importer" +RTS -M10500m "-F$gc_factor" -A4m -RTS --no-eval "$@"
+}
+
 # run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF]... [--show-assumptions] [REQUIRED_BINDINGS...] [--check-only BINDINGS...]
 run_check_module() {
   local idx=$1 label=$2 opt=$3 min_checked=$4 file=$5
@@ -185,7 +194,7 @@ run_check_module() {
   full_log="$build_dir/import-selfhost/logs/$tag.log"
   seed_job_cache "$opt" "$jdir"
   rc=0
-  "$selfhost_importer" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+  run_numbered_import "$label" \
     --installed-proof-dir "$jdir/.installed-proofs" \
     "${include_flags[@]}" "${proof_flags[@]}" \
     "$libdir" "$jdir" "$opt" "$file" both >"$full_log" 2>&1 || rc=$?
@@ -260,7 +269,7 @@ run_check_module_omit() {
   full_log="$build_dir/import-selfhost/logs/$tag.log"
   seed_job_cache 0 "$jdir"
   rc=0
-  "$selfhost_importer" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+  run_numbered_import "$label" \
     --installed-proof-dir "$jdir/.installed-proofs" \
     "${include_flags[@]}" \
     "$libdir" "$jdir" 0 "$file" omit >"$full_log" 2>&1 || rc=$?
@@ -321,8 +330,8 @@ run_untyped() {
     '$fShowVisibilityClass_$cshow' '$fShowVisibilityClass_$cshowsPrec' '$fShowVisibilityClass_$cshowList'
 }
 
-# Run the other 88 checks in the worker pool. When there are at least
-# three workers, two workers check the Context profiles separately.
+# Run the other 88 checks in the worker pool. Both Context profiles run
+# sequentially in a separate lane when the pool has another worker.
 run_pool() {
   local max_workers=$1
   local fifo="$WORK/pool.fifo"
