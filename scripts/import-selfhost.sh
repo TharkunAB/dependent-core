@@ -8,7 +8,7 @@
 # These checks count typing and mutation results, so skip evaluation of closed values.
 # Keep issued installed term proofs in the private job directory.
 #
-# Usage: scripts/import-selfhost.sh
+# Usage: scripts/import-selfhost.sh [O2-IMPORTER]
 #
 # Environment:
 #   DHCORE_GHC              Path to the Dependent Haskell ghc (default: ghc on PATH).
@@ -38,11 +38,17 @@ if ! [[ "$SELFHOST_JOBS" =~ ^[1-9][0-9]*$ ]]; then
   exit 1
 fi
 
-# Recursive groups can produce large typing derivations. Optimize the host
-# checker independently of the input module optimization level.
-"$ROOT/scripts/ghc.sh" O2 --make -O2 -rtsopts -v0 \
-  -package ghc -package array -package binary -package bytestring -package containers -package directory \
-  -i"$ROOT/importer" "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-selfhost"
+# Use the O2 importer from the full gate when it supplies one. A standalone
+# run builds its own importer independently of the input optimization level.
+selfhost_importer=${1-$build_dir/dhcore-selfhost}
+if [[ $# -eq 0 ]]; then
+  "$ROOT/scripts/ghc.sh" O2 --make -O2 -rtsopts -v0 \
+    -package ghc -package array -package binary -package bytestring -package containers -package directory \
+    -i"$ROOT/importer" "$ROOT/importer/DepMain.hs" -o "$selfhost_importer"
+elif [[ $# -ne 1 || ! -x "$selfhost_importer" ]]; then
+  echo "FAIL import-selfhost: expected one executable O2 importer" >&2
+  exit 1
+fi
 libdir=$("$GHC" --print-libdir)
 mkdir -p "$build_dir/import-selfhost/O0" "$build_dir/import-selfhost/O1" \
   "$build_dir/import-selfhost/.tmp-O0" "$build_dir/import-selfhost/.tmp-O1" "$build_dir/import-selfhost/logs"
@@ -132,7 +138,7 @@ stage_provider() {
   fi
   seed_job_cache "$opt" "$native"
   mkdir -p "$proofs"
-  if ! "$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+  if ! "$selfhost_importer" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
       --show-assumptions --installed-proof-dir "$proofs" "${emit[@]}" \
       "${include_flags[@]}" "$@" "$libdir" "$native" "$opt" "$source" both >"$log" 2>&1 \
     || { [[ -n "$proof" ]] && [[ ! -s "$proof" ]]; } \
@@ -179,7 +185,7 @@ run_check_module() {
   full_log="$build_dir/import-selfhost/logs/$tag.log"
   seed_job_cache "$opt" "$jdir"
   rc=0
-  "$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+  "$selfhost_importer" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
     --installed-proof-dir "$jdir/.installed-proofs" \
     "${include_flags[@]}" "${proof_flags[@]}" \
     "$libdir" "$jdir" "$opt" "$file" both >"$full_log" 2>&1 || rc=$?
@@ -254,7 +260,7 @@ run_check_module_omit() {
   full_log="$build_dir/import-selfhost/logs/$tag.log"
   seed_job_cache 0 "$jdir"
   rc=0
-  "$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+  "$selfhost_importer" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
     --installed-proof-dir "$jdir/.installed-proofs" \
     "${include_flags[@]}" \
     "$libdir" "$jdir" 0 "$file" omit >"$full_log" 2>&1 || rc=$?

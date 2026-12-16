@@ -4113,7 +4113,11 @@ fi
 t_selfhost=0
 if [[ "$fast_mode" -eq 0 ]]; then
   t_sh_start=$SECONDS
-  "$ROOT/scripts/import-selfhost.sh"
+  selfhost_args=()
+  if [[ "$tool_tag" == O2 ]]; then
+    selfhost_args+=("$build_dir/dhcore-import-dep")
+  fi
+  "$ROOT/scripts/import-selfhost.sh" "${selfhost_args[@]}"
   t_selfhost=$((SECONDS - t_sh_start))
 fi
 
