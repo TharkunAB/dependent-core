@@ -782,6 +782,17 @@ _build/test-comb --only-boot --lfdag-boot _build/lfdag-boot/checkLFDag.blc \
 
 **Trust boundary:** The host miner (`DHCoreHost.BLC.mineHoistPlan`) searches bottom-up for repeated closed or shifted subterms and proposes an untrusted `HoistPlan`. The kernel function `verifySuperoptBLCWithPlan` checks every step of the plan and rejects any candidate that fails to reduce strictly in `blcBitLen` or breaks `LStepStar`. `--superopt --cert=lf` runs `exportAndVerifySuperoptOhsEntry`, exporting the superoptimized `HasType` derivation to `.lfdag` (falling back to `superoptClosedCoreLF` when Pass B3 emits `RCCon` outside `LFReflectSig`), running `checkLFDag`, and reflecting the result live back into `HasType` via `reflectLFDagHasType`.
 
+The combinator and BLC superoptimizer checks `PureRTerm` on the closed, erased
+entry before lowering, with or without `--verified`. This excludes literals,
+literal cases, primitive operations and primitive constructor fields. The
+ordinary host combinator compiler can still handle primitive inputs.
+
+`VerifiedSuperoptBLC` certifies beta joinability to the supplied lowered
+lambda term after eliminating the fixpoint combinator. It also checks the
+bit-length bound and the BLC codec round-trip. The type-directed Core lowering
+precedes that certificate. The optional property suite compares results across
+the full executable path for a bounded, terminating Boolean fragment.
+
 Measured before/after sizes on real exported `.ohs` artifacts (`--verified` baseline vs `--verified --superopt`):
 
 | Exported `.ohs` binding | Baseline `BLC-opt` | `--superopt` `BLC-opt` | Baseline Barker `ι` | `--superopt` Barker `ι` |

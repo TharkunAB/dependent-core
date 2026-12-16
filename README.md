@@ -80,6 +80,22 @@ scripts/import-dep.sh importer/examples/DepTag.hs 0 2
 scripts/import-selfhost.sh
 ```
 
+The optional property suite compares checked Boolean programs with an independent
+interpreter. It runs the compiled MicroHs combinators and the serialized,
+superoptimized BLC. The suite also checks which CLI modes accept a primitive
+literal case. It enforces coverage for both Boolean results, ordinary cases,
+let bindings, lambda applications and pair elimination.
+
+Install `tasty` and `tasty-quickcheck` with the same compiler, using a separate
+GHC package database. Then run the suite against the
+same build directory as the kernel checks. Use `O0` or `O2` to select the
+build, and pass `--quickcheck-replay` to repeat a seed.
+
+```sh
+DHCORE_PROPERTY_PACKAGE_DB=/path/to/test-package-db \
+  scripts/check-properties.sh O2 --quickcheck-replay=1605
+```
+
 Running the decoupled `.ohs`, `.dhs`, and combinator pipeline directly after building the host tools:
 
 ```sh

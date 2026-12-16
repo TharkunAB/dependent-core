@@ -196,6 +196,7 @@ defaultOpts =
 usage :: String
 usage =
     "usage: dhcore-comb [--verified] [--superopt] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto|auto-tier|auto-size] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
+        ++ "\nChecked combinator and BLC compilation with --verified or --superopt requires the literal-free PureRTerm fragment."
 
 parseArgs :: [String] -> Either String CombOpts
 parseArgs = go defaultOpts

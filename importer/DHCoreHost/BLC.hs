@@ -77,6 +77,7 @@ module DHCoreHost.BLC (
 
 import Control.Monad.ST (ST, runST)
 import DHCore.Dep.Check (CheckRoles, Checked (..), checkedRolesOf, wfSig)
+import DHCore.Dep.Comb (decidePureRTerm)
 import DHCore.Dep.Comb.BLC qualified as KBLCProof
 import DHCore.Dep.Comb.BLCSyntax qualified as KBLC
 import DHCore.Dep.Comb.IotaSyntax qualified as KIota
@@ -1546,7 +1547,11 @@ finishSuperopt ::
     Either String SuperoptEntryResult
 finishSuperopt sig ws g defs body ty de =
     case closeCheckedDefs sig (IC.forgetContext g) defs body ty de of
-        ClosedTerm (Is closedE) _ closedDe ->
+        ClosedTerm (Is closedE) _ closedDe -> do
+            -- Check before lowering. The lambda encoding has no primitive operations.
+            case decidePureRTerm (eraseTerm closedE) of
+                Nothing -> Left "--superopt requires the literal-free PureRTerm fragment"
+                Just _ -> Right ()
             let n4 = Succ (Succ (Succ (Succ Zero)))
                 origBaseK = KBLC.hoistDup (KBLC.optLamIter n4 (KBLC.elimYLam (KLam.rtermToLam sig (eraseTerm closedE))))
                 origBaseBits = natToInt (KBLC.blcBitLen origBaseK)
