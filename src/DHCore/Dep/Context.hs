@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE TypeAbstractions #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
@@ -666,19 +667,47 @@ data RelaxLookup g' x en where
     RLSame :: LookupEntry g' x en -> RelaxLookup g' x en
     RLRel :: LookupEntry g' x (ETypeR a) -> RelaxLookup g' x (EType (KTy (KClassVal h) a))
 
+{- Note [Shifted entries in relaxed lookup]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Check the compatibility of shifting and promoting an entry once. At the
+head and successor, the lookup uses this same witness with the selected
+entry indices. The witness does not depend on a run-time argument.
+-}
+
+-- | Relate a type entry to its relevant form.
+type EntryPromotion :: Entry -> Entry -> Type
+data EntryPromotion before after where
+    EntryPromotion :: EntryPromotion (EType (KTy (KClassVal h) a)) (ETypeR a)
+
+-- | The relation is preserved by shifting both entries at zero.
+shiftEntryPromotion :: EntryPromotion before after -> EntryPromotion (shiftEntry Zero before) (shiftEntry Zero after)
+shiftEntryPromotion EntryPromotion = EntryPromotion
+{-# NOINLINE shiftEntryPromotion #-}
+
+-- | Turn a lookup of the relevant entry into a relaxed lookup.
+promotedLookup :: EntryPromotion before after -> LookupEntry g x after -> RelaxLookup g x before
+promotedLookup EntryPromotion l = RLRel l
+{-# NOINLINE promotedLookup #-}
+
 -- | A lookup moves to a relaxed context.
 lookupRelax :: Relax g g' -> LookupEntry g x en -> RelaxLookup g' x en
 lookupRelax r EHere = case r of
     RSame _ -> RLSame EHere
-    RRel _ -> RLRel EHere
+    RRel @_ @_ @h @a _ ->
+        promotedLookup
+            (shiftEntryPromotion (EntryPromotion :: EntryPromotion (EType (KTy (KClassVal h) a)) (ETypeR a)))
+            EHere
 lookupRelax r (EThere l) = case r of
     RSame r' -> there (lookupRelax r' l)
     RRel r' -> there (lookupRelax r' l)
 
--- | 'lookupRelax' past one more entry.
+-- | Move a relaxed lookup past one more entry.
 there :: RelaxLookup g' x en -> RelaxLookup (b : g') (Succ x) (shiftEntry Zero en)
 there (RLSame l) = RLSame (EThere l)
-there (RLRel l) = RLRel (EThere l)
+there (RLRel @_ @_ @a @h l) =
+    promotedLookup
+        (shiftEntryPromotion (EntryPromotion :: EntryPromotion (EType (KTy (KClassVal h) a)) (ETypeR a)))
+        (EThere l)
 
 -- | The type of a term variable, as a retained value.
 termTypeAt :: forall x a. foreach (g :: List Entry) -> LookupEntry g x (ETerm a) -> Is a
