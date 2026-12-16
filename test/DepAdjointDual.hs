@@ -18,16 +18,6 @@ module DepAdjointDual (
 
 import Control.Monad (unless)
 import DHCore.Dep.Check (Checked (..), checkClosed, wfSig)
-import DHCore.Dep.Logical (
-    CanonicalData (..),
-    Level (..),
-    LogicalNF (..),
-    NeedNormalizes (..),
-    NormalizesTo (..),
-    RNormalizes (..),
-    checkLogicalSig,
-    mkLogicalWfSig,
- )
 import DHCore.Dep.Logical.ModeCheck (
     noFixInErasedTAppLogicalMode,
     noPackKTypeInLogicalMode,
@@ -45,7 +35,17 @@ import DHCore.Dep.Logical.ModeFundamental (
     modeNormalizeRuntime,
     modeReifyClosed,
  )
+import DHCore.Dep.Logical.NbE (
+    CanonicalData (..),
+    LogicalNF (..),
+    NeedNormalizes (..),
+    NormalizesTo (..),
+    RNormalizes (..),
+ )
+import DHCore.Dep.Logical.Positivity (checkLogicalSig)
 import DHCore.Dep.Logical.Universe (
+    Level (..),
+    mkLogicalWfSig,
     noExistsInLogicalKind0,
     noExistsTypeAtL0,
  )
