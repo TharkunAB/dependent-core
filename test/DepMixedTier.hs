@@ -18,7 +18,7 @@ import DHCore.Dep.Hilbert.Substructural (
     whnfStepsPSound,
  )
 import Data.Kind (Type)
-import Data.Logic.Hilbert.Dependent (PTerm (..), Tier (..), substP)
+import Data.Logic.Hilbert.Dependent (PTerm (..), Tier (..), substP (..))
 import Data.Logic.Hilbert.OnePoint.Dependent (BetaTree, Bit, basisLeaf, decodeBetaBits, expandBetaTree)
 import Data.Logic.Hilbert.Substructural.Dependent (appVarsP, lowerPTermToOnePoint, lowerPTermToOnePointBits, tierBasis, whnfStepsP)
 import Data.Nat.Dependent (Nat (..))

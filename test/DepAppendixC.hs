@@ -2107,7 +2107,6 @@ testKindComplete =
                                 okKindDom = case completeCoKind c62BoxSig [[], [], [RNom]] [] (CoKindDom (KCoKind c62BoxUnitFieldCoTerm)) c62BoxWfSig c62BoxLeastRoles EmptyCtx NCNil (CKindDom dKCoKind) (KCon LHere) ka of
                                     MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
                              in okField && okKCoKind && okKindDom
-                        _ -> False
         hkHetCoArr :: HasKind c62BoxSig [] (TCoArr (KVal (TCon Zero)) KType (TPro Zero Zero [] []) (TCon Zero) (TCon Zero)) KType
         hkHetCoArr = KCoArr (WRKBind (WfKTy (KRepBoxed KLevVal) (KCon LHere))) (WRKBind wfKType) c62BoxUnitKind (KCon LHere) (KCon LHere)
         c62CoArrLROk =

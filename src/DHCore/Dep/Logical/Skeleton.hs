@@ -233,6 +233,7 @@ import DHCore.Dep.Logical.Universe (
     LogicalKArgs (..),
     LogicalKind (..),
     LogicalWfSig (..),
+    logicalDecl (..),
  )
 import DHCore.Dep.Meta (kindToKArgs)
 import DHCore.Dep.Par (
@@ -2412,18 +2413,30 @@ logicalKindToValidU sig rt rsig (TCoArrR _ _ b) ntv (LKCoArrR _ _ kb) =
     VUCoArrR (Is (eraseTy b)) (logicalKindToValidU sig rt rsig b (NTVCoerR ntv) kb)
 logicalKindToValidU sig rt rsig _ ntv (LKConApp (Is d) (Is ts) ld lka) =
     case eraseTConApp d ts of
-        Refl -> case lookupVal sig ld of
-            Is (MkDecl ks _) -> case rolesDeclAt rsig ld of
-                RolesDeclAt lr rk _ -> case rolesOfLookup rt lr of
-                    Refl ->
-                        VUDecl (Is d) (Is (eraseTys ts)) ld (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) ntv rk lka)
-            Is (MkNewDecl ks _) -> case rolesNewAt rsig ld of
-                RolesNewAt lr rk _ -> case rolesOfLookup rt lr of
-                    Refl ->
-                        VUNew (Is d) (Is (eraseTys ts)) ld (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) ntv rk lka)
-            Is (MkFamilyDecl _ _ _) -> case (Refl :: False :~: True) of {}
-            Is (MkIdxFamilyDecl _ _ _ _) -> case (Refl :: False :~: True) of {}
-            Is (MkCoDecl _ _) -> case (Refl :: False :~: True) of {}
+        Refl -> logicalConAppToValidU sig rt d ts rsig ntv ld lka Refl
+
+-- | Use the declaration evidence from 'LKConApp' to rule out families and codata.
+logicalConAppToValidU ::
+    foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (ts :: List Ty) ->
+    RolesSig sig rt ->
+    NoTypeVarCtx g ->
+    Lookup sig d decl ->
+    LogicalKArgs sig g ts (declParams decl) [] ->
+    logicalDecl decl :~: True ->
+    ValidU sig rt (uConApp d (eraseTys ts))
+logicalConAppToValidU sig rt d ts rsig ntv ld lka allowed =
+    case lookupVal sig ld of
+        Is (MkDecl ks _) -> case rolesDeclAt rsig ld of
+            RolesDeclAt lr rk _ -> case rolesOfLookup rt lr of
+                Refl ->
+                    VUDecl (Is d) (Is (eraseTys ts)) ld (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) ntv rk lka)
+        Is (MkNewDecl ks _) -> case rolesNewAt rsig ld of
+            RolesNewAt lr rk _ -> case rolesOfLookup rt lr of
+                Refl ->
+                    VUNew (Is d) (Is (eraseTys ts)) ld (logicalKArgsToValidU sig rt rsig ts ks (rolesOf rt d) ntv rk lka)
+        Is (MkFamilyDecl _ _ _) -> case allowed of {}
+        Is (MkIdxFamilyDecl _ _ _ _) -> case allowed of {}
+        Is (MkCoDecl _ _) -> case allowed of {}
 
 -- | Shifting an 'L0' type in a 'NoTypeVarCtx' preserves 'skel0'.
 skelShift ::

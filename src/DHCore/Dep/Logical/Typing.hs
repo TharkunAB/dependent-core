@@ -44,10 +44,6 @@ module DHCore.Dep.Logical.Typing (
     SomeLogicalRuntimeTypeH (..),
     forgetRuntimeH (..),
     toRuntimeTypeH (..),
-    LogicalRuntimeTypeH (..),
-    SomeLogicalRuntimeTypeH (..),
-    forgetRuntimeH (..),
-    toRuntimeTypeH (..),
 
     -- * Standalone logical typing
     LogicalLitBranches (..),
@@ -63,7 +59,6 @@ module DHCore.Dep.Logical.Typing (
     logicalKArgsToKArgs (..),
     logicalToHasKind (..),
     logicalToRuntimeType (..),
-    logicalToRuntimeTypeH (..),
     logicalToRuntimeTypeH (..),
     logicalToLitBranches (..),
     logicalToSlotsOk (..),
