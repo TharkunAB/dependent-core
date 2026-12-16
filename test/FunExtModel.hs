@@ -97,7 +97,7 @@ import DHCore.Dep.FunExt.TyEq (
  )
 import DHCore.Dep.FunExt.World (CoerWk (..))
 import DHCore.Dep.Logical.FixNatSyntax (natFixN (..), natFixR (..))
-import DHCore.Dep.Par (joinNomRefl)
+import DHCore.Dep.Par (joinNomRefl, starNomTarget)
 import DHCore.Dep.Prim.RuntimeRep (LevityVal (..), SortTyCon (..))
 import DHCore.Dep.Rel (toIrrel)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), FieldsOf (..), Lookup (..), MultProd (..), Sig, Slot (..), lookupAlgInd)
@@ -118,7 +118,7 @@ import DHCore.Dep.Syntax (
     Ty (..),
     TypeHeadLifted,
     kType,
-    kVal,
+    kVal (..),
     reflect (..),
     tArrLifted,
     tConApp (..),
@@ -126,8 +126,11 @@ import DHCore.Dep.Syntax (
  )
 import DHCore.Dep.Typing (
     AltsOkM (..),
+    AltsROkM (..),
     Apart (..),
+    CoHas (..),
     Entry (..),
+    FieldMultsOk (..),
     HasKind (..),
     HasType,
     HasTypeM (..),
@@ -137,10 +140,12 @@ import DHCore.Dep.Typing (
     SlotMultsOk (..),
     SlotsOkM (..),
     TypeRetKind (..),
+    WfResultKind (..),
     icrLifted,
     kArrLifted,
     liftedResult,
     relCtx (..),
+    wfKTyLifted,
  )
 import DHCore.Dep.Untyped (U (..))
 import Data.Nat.Dependent (Nat (..), natToInt)
@@ -485,6 +490,193 @@ fIdNatTwo =
         (FTyConNatSucc (LThere (LThere LHere)) (FTyConNatSucc (LThere (LThere LHere)) (FTyConNatZero (LThere (LThere LHere)))))
         (AppFiniteL Refl)
 
+-- | The retained arrow of the Nat recursor.
+retNatArrow :: Ty
+retNatArrow = TPi ModeL Specified TMultMany (TCon dNat) (TCon dNat)
+
+-- | Retained Nat recursion with base one and successor of the recursive result.
+retNatFix :: Expr
+retNatFix =
+    EFix
+        retNatArrow
+        ( ELamR
+            ModeL
+            Specified
+            TMultMany
+            (TCon dNat)
+            ( ECaseR
+                TMultMany
+                (TVar Zero)
+                (EVar Zero)
+                (CoRefl (TVar Zero))
+                (TCon dNat)
+                [ ECoLam (TVar Zero) (TPro dNat Zero [] []) natOne
+                , ELamR
+                    ModeP
+                    Required
+                    TMultMany
+                    (TCon dNat)
+                    ( ECoLam
+                        (TVar (Succ Zero))
+                        (TPro dNat (Succ Zero) [] [TVar Zero])
+                        (ECon dNat (Succ Zero) [] [TagTm] [] [] [EApp (EVar (Succ (Succ (Succ Zero)))) (EVar (Succ Zero))])
+                    )
+                ]
+            )
+        )
+
+-- | Kind the Nat declaration in any context.
+kNat :: HasKind sigF g (TCon dNat) KType
+kNat = KCon (LThere (LThere LHere))
+
+-- | Kind the index of the most recent retained Nat binder.
+kRetNat :: HasKind sigF (ERet (TCon dNat) : g) (TVar Zero) (kVal (TCon dNat))
+kRetNat = KVarR EHere (liftedResult kNat)
+
+-- | Kind the original scrutinee below the retained predecessor.
+kOuterNat :: HasKind sigF (ERet (TCon dNat) : ERet (TCon dNat) : g) (TVar (Succ Zero)) (kVal (TCon dNat))
+kOuterNat = KVarR (EThere EHere) (liftedResult kNat)
+
+-- | Kind the promoted zero used in the branch equation.
+kPromNatZero :: HasKind sigF g (TPro dNat Zero [] []) (kVal (TCon dNat))
+kPromNatZero = KPro (lookupAlgInd (LThere (LThere LHere))) KArgsNil LHere FieldsOfNil KFieldsNil
+
+-- | Kind the promoted successor of the retained predecessor.
+kPromNatSucc :: HasKind sigF (ERet (TCon dNat) : g) (TPro dNat (Succ Zero) [] [TVar Zero]) (kVal (TCon dNat))
+kPromNatSucc =
+    KPro
+        (lookupAlgInd (LThere (LThere LHere)))
+        KArgsNil
+        (LThere LHere)
+        (FieldsOfCons FieldsOfNil)
+        (KFieldsCons kNat kRetNat KFieldsNil)
+
+-- | The kind used on each side of the retained case equations.
+wfNatResult :: WfResultKind sigF g (kVal (TCon dNat))
+wfNatResult = WRKBind (wfKTyLifted kNat)
+
+-- | The kernel typing of the actual retained fixed point.
+kRetNatFix :: HasType sigF [] retNatFix retNatArrow
+kRetNatFix =
+    TyFix
+        (KPi Refl KMultMany kNat kNat)
+        ( TyLamR
+            KMultMany
+            kNat
+            kNat
+            ( TyCaseR
+                KMultMany
+                (TyVarR EHere)
+                kRetNat
+                (CRefl kRetNat)
+                (lookupAlgInd (LThere (LThere LHere)))
+                KArgsNil
+                kNat
+                ( AltsRCons
+                    FieldsOfNil
+                    FieldMultsNil
+                    ( TyCoLam
+                        wfNatResult
+                        wfNatResult
+                        kRetNat
+                        kPromNatZero
+                        kNat
+                        ( TyCon
+                            (lookupAlgInd (LThere (LThere LHere)))
+                            (LThere LHere)
+                            KArgsNil
+                            (SlotsField kNat (TyCon (lookupAlgInd (LThere (LThere LHere))) LHere KArgsNil SlotsNil) SlotsNil)
+                        )
+                    )
+                    ( AltsRCons
+                        (FieldsOfCons FieldsOfNil)
+                        (FieldMultsCons MPManyL FieldMultsNil)
+                        ( TyLamR
+                            KMultMany
+                            kNat
+                            (KCoArr wfNatResult wfNatResult kOuterNat kPromNatSucc kNat)
+                            ( TyCoLam
+                                wfNatResult
+                                wfNatResult
+                                kOuterNat
+                                kPromNatSucc
+                                kNat
+                                ( TyCon
+                                    (lookupAlgInd (LThere (LThere LHere)))
+                                    (LThere LHere)
+                                    KArgsNil
+                                    ( SlotsField
+                                        kNat
+                                        (TyAppR (TyVar (EThere (EThere (EThere EHere)))) (TyVarR (EThere EHere)))
+                                        SlotsNil
+                                    )
+                                )
+                            )
+                        )
+                        AltsRNil
+                    )
+                )
+            )
+        )
+
+-- | The retained recursor with the case equation and induction hypothesis.
+fRetNatFix :: FHasType sigF [] [] retNatFix retNatArrow
+fRetNatFix =
+    FTyFixNatR
+        (Is dNat)
+        (Is TMultMany)
+        (Is retNatArrow)
+        (Is ModeL)
+        (Is Specified)
+        (Is TMultMany)
+        (Is [])
+        (Is (TCon dNat))
+        (Is TMultMany)
+        (Is (TVar Zero))
+        (Is (CoRefl (TVar Zero)))
+        (Is (TCon dNat))
+        (Is natOne)
+        (Is ModeP)
+        (Is Required)
+        (Is TMultMany)
+        (Is (TCon dNat))
+        (Is (ECon dNat (Succ Zero) [] [TagTm] [] [] [EVar Zero]))
+        (Is TMultMany)
+        (LThere (LThere LHere))
+        kRetNatFix
+        FTelNil
+        (TBKProgGround natDecl)
+        (FKGroundCon natDecl kNat)
+        Refl
+        (FKPi Refl natDecl kNat FKMultMany (FKGroundCon natDecl kNat))
+        (FKVarR EHere (IKFData natDecl) (MFTrue MFNil))
+        (FCRefl kRetNat)
+        (FTyConNatSucc (LThere (LThere LHere)) (FTyConNatZero (LThere (LThere LHere))))
+        (FTyConNatSucc (LThere (LThere LHere)) (FTyVar EHere))
+
+-- | Observe an erased Peano constructor tree.
+erasedNat :: U -> Maybe Int
+erasedNat (UCon d Zero []) | natToInt d == natToInt (Succ dNat) = Just 0
+erasedNat (UCon d (Succ Zero) [p])
+    | natToInt d == natToInt (Succ dNat) =
+        fmap (+ 1) (erasedNat p)
+erasedNat _ = Nothing
+
+-- | Run the retained recursor on two and replay both reductions to three.
+retainedNatSettles :: Bool
+retainedNatSettles =
+    let fApplied =
+            FTyAppR
+                natDecl
+                fRetNatFix
+                (FTyConNatSucc (LThere (LThere LHere)) (FTyConNatSucc (LThere (LThere LHere)) (FTyConNatZero (LThere (LThere LHere)))))
+                (AppFiniteL Refl)
+                (FKGroundCon natDecl kNat)
+     in case funExtNatErasedCanonical sigF dNat (EApp retNatFix natTwo) natDecl fApplied of
+            GroundSettlement _ _ (NatValue n) left right ->
+                case (starNomTarget (eraseE (EApp retNatFix natTwo)) left, starNomTarget (eraseE (EApp retNatFix natTwo)) right) of
+                    (Is l, Is r) -> erasedNat l == Just 3 && erasedNat r == Just 3 && natToInt n == 3
+
 testCorollaries :: IO Bool
 testCorollaries =
     let okBool :: Bool
@@ -512,7 +704,7 @@ testCorollaries =
         checkApartRCo rco t1 t2 fr ap = funExtRefutesClosedApartR sigF rco t1 t2 fr ap
         -- GHC checks these refutations during compilation.
         _ = (checkApartCo, checkApartRCo)
-     in pure (okBool && okNat && okCo)
+     in pure (okBool && okNat && retainedNatSettles && okCo)
 
 --------------------------------------------------------------------------------
 -- Test 7: Stage B CFunExt semantic hook (funExtSemStep) on distinct Bool ->L Bool
@@ -850,7 +1042,7 @@ funExtModelTests = do
             , runCheck "SemRel arrow from Empty to Bool" testSemRelAndEmpty
             , runCheck "Overlay controls (G1-R, R7, Q1=(B), R-Dep)" testOverlayControls
             , runCheck "FixUnfold open identities (natFixN, natFixR)" testFixUnfold
-            , runCheck "Corollaries 2-3 (Bool, FTyFixNat Nat, Co/RCo soundness)" testCorollaries
+            , runCheck "Corollaries 2-3 (Bool, ordinary and retained Nat, Co/RCo soundness)" testCorollaries
             , runCheck "Stage B funExtSemStep (fBoolId ~ fBoolCaseId)" testFunExtSemStep
             ]
     unless (andList results) exitFailure
