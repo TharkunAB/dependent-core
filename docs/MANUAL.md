@@ -173,13 +173,13 @@ dhcore-import LIBDIR OUTDIR OPTLEVEL FILE [mutate]
 
 ## 6. Function extensionality semantic model (`src/DHCore/Dep/FunExt/`)
 
-`DHCore.Dep.FunExt/` (17 modules) builds a consistency-free semantic model of function extensionality over Dependent Core without postulating axioms in the kernel:
+`DHCore.Dep.FunExt.Fundamental` proves consistency, erased Bool and Nat canonicity, and coercion soundness for closed derivations in fragment F. The proof uses the semantic relation in place of the kernel's nominal completeness theorem.
 
-* **`ClosedErase`, `IdxEq`, `World`, `TyEq`:** Thinning-indexed closing substitutions, index equality, coercion worlds, and syntactic type equality with apartness refutation.
-* **`SemRel`:** Logical relation over ground datatypes (`Empty`, `Bool`, `Nat`), nominal equality types (`ErasedRefl` using `uBullet`), and function spaces.
-* **`Overlay` and `FixUnfold`:** Fragment F syntactic overlay enforcing finite variables at logical positions, non-finite induction hypotheses, and open fixed-point unfolding (`natFixN`, `natFixR`).
-* **`Fundamental`:** Proves the fundamental lemma (`fundTerm`, `fundCo`, `fundRCo`), Corollaries 1 through 3, and the standalone Stage B `funExtSemStep` witness.
-* **Standalone suite:** `test/FunExtModel.hs` exercises all seven model components at runtime (`ALL 7 FUNEXT MODEL TESTS PASSED`).
+* **`ClosedErase`, `IdxEq`, `World`, `TyEq`** define closing substitutions, observational equality at closed index kinds, coercion worlds, and semantic equality with apartness refutation.
+* **`SemRel`** relates erased terms at `Empty`, `Bool`, `Nat`, nominal equality types, and the supported arrow types.
+* **`Overlay` and `FixUnfold`** restrict logical applications to finite arguments. The ordinary and retained Peano recursors use programmatic induction hypotheses.
+* **`funExtSemStep`** derives semantic equality of two logical functions from a checked pointwise witness over a ground datatype. This is a separate theorem. The ordinary kernel checker rejects raw `CoFunExt`.
+* **`test/FunExtModel.hs`** runs seven assertions in the ordinary kernel test runner. Its empty-type and apartness refutations are checked during compilation.
 
 ## 7. Companion verified libraries
 
