@@ -1070,15 +1070,58 @@ fieldReductionUniqueAgree _ (FieldReduces s) (FieldDropsCast _) = valueNoStep (V
 fieldReductionUniqueAgree _ (FieldDropsCast _) (FieldReduces s) = valueNoStep (VCastR CRVLit) s
 fieldReductionUniqueAgree _ (FieldDropsCast _) (FieldDropsCast _) = Refl
 
--- | A lambda value does not step.
+{- Note [Check lambda cases separately]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Use a separate contradiction for each possible lambda head. At -O0 the
+simplifier can inline these private, single-use helpers into 'lamNoStep'.
+Keep each body as a separate binding so that the importer can check its
+derivation independently before checking 'lamNoStep'.
+-}
+
+-- | A lambda value does not step. See Note [Check lambda cases separately].
 lamNoStep :: LamValue e -> Step sig g e e' -> a
-lamNoStep LVLam s = case s of {}
-lamNoStep LVLamR s = case s of {}
-lamNoStep LVTLam s = case s of {}
-lamNoStep LVCoLam s = case s of {}
-lamNoStep LVCoLamR s = case s of {}
-lamNoStep LVSizeOrdLam s = case s of {}
-lamNoStep LVSizeSubLam s = case s of {}
+lamNoStep LVLam s = plainLamNoStep s
+lamNoStep LVLamR s = retainedLamNoStep s
+lamNoStep LVTLam s = typeLamNoStep s
+lamNoStep LVCoLam s = nominalCoLamNoStep s
+lamNoStep LVCoLamR s = representationalCoLamNoStep s
+lamNoStep LVSizeOrdLam s = sizeOrdLamNoStep s
+lamNoStep LVSizeSubLam s = sizeSubLamNoStep s
+
+-- | An ordinary term lambda does not step.
+plainLamNoStep :: Step sig g (ELam tm mp a b) e' -> r
+plainLamNoStep s = case s of {}
+{-# NOINLINE plainLamNoStep #-}
+
+-- | A retained term lambda does not step.
+retainedLamNoStep :: Step sig g (ELamR tm vis mp a b) e' -> r
+retainedLamNoStep s = case s of {}
+{-# NOINLINE retainedLamNoStep #-}
+
+-- | A type lambda does not step.
+typeLamNoStep :: Step sig g (ETLam tm k b) e' -> r
+typeLamNoStep s = case s of {}
+{-# NOINLINE typeLamNoStep #-}
+
+-- | A nominal coercion lambda does not step.
+nominalCoLamNoStep :: Step sig g (ECoLam t1 t2 b) e' -> r
+nominalCoLamNoStep s = case s of {}
+{-# NOINLINE nominalCoLamNoStep #-}
+
+-- | A representational coercion lambda does not step.
+representationalCoLamNoStep :: Step sig g (ECoLamR t1 t2 b) e' -> r
+representationalCoLamNoStep s = case s of {}
+{-# NOINLINE representationalCoLamNoStep #-}
+
+-- | A size order lambda does not step.
+sizeOrdLamNoStep :: Step sig g (ESizeOrdLam p b) e' -> r
+sizeOrdLamNoStep s = case s of {}
+{-# NOINLINE sizeOrdLamNoStep #-}
+
+-- | A size subtyping lambda does not step.
+sizeSubLamNoStep :: Step sig g (ESizeSubLam a b e) e' -> r
+sizeSubLamNoStep s = case s of {}
+{-# NOINLINE sizeSubLamNoStep #-}
 
 -- | A delayed value inside a representational cast does not step.
 castRDelayNoStepAgree :: CtxAgree g1 g2 -> DelayValue sig g1 v -> Step sig g2 (ECastR v rco) e' -> a
