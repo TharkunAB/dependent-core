@@ -2149,9 +2149,7 @@ withSharedWrapper env tys exprs buildBody = do
             let axiomCounts = Map.fromListWith (+) [(idName f, 1 :: Int) | Just f <- axiomFunsRaw]
                 axiomNames = Map.keysSet axiomCounts
             if null depMbs && null epgs
-                then do
-                    (envT, wrapT) <- pushTransparentAppliedEqs env env axiomCounts
-                    wrapT <$> buildBody envT
+                then buildBody env
                 else do
                     st1 <- M (\s -> Right (s, s))
                     let allTcs = concatMap (nonDetEltsUniqSet . tyConsOfType) tys ++ concatMap exprTyCons exprs
@@ -2223,9 +2221,7 @@ withSharedWrapper env tys exprs buildBody = do
                                 _ -> isClosedTy (sdTy sd)
                             ]
                     if null ordered && null epgs
-                        then do
-                            (envT, wrapT) <- pushTransparentAppliedEqs env env axiomCounts
-                            wrapT <$> buildBody envT
+                        then buildBody env
                         else do
                             let directMembers =
                                     Set.fromList
@@ -2236,8 +2232,7 @@ withSharedWrapper env tys exprs buildBody = do
                             (env1, wrap1) <- if null ordered then pure (env, id) else buildWrapperLayers env blocked axiomNames directMembers ordered
                             (env2, wrap2) <- bindExtProofGroups env1 epgs
                             (env3, wrap3) <- bindBridgedVars env env2 tys exprs
-                            (env4, wrap4) <- pushTransparentAppliedEqs env env3 axiomCounts
-                            wrap1 . wrap2 . wrap3 . wrap4 <$> buildBody env4
+                            wrap1 . wrap2 . wrap3 <$> buildBody env3
 
 -- | Build a flat sharing wrapper around a local mutually recursive group body.
 withSharedGroupWrapper :: [Bnd] -> Int -> [SharedDef] -> [Ty] -> [Id] -> [(Id, Core.CoreExpr)] -> M Expr
@@ -2922,49 +2917,6 @@ pushBlockedClosedEqs env2c blockedSet neededAxioms dFlat flatRecipes
                     | nm `Set.member` blockedSet && nm `Set.member` neededAxioms ->
                         pushOne nm fTy closedE
                 _ -> pure st
-
-{- | Pre-apply repeatedly reduced local transparent rows once in the wrapper
-prefix so multi-branch proofs do not repeat beta/let steps on every branch.
--}
-pushTransparentAppliedEqs :: [Bnd] -> [Bnd] -> Map.Map Name Int -> M ([Bnd], Expr -> Expr)
-pushTransparentAppliedEqs envBase envW axiomCounts = do
-    let dBase = length envBase
-        dW = length envW
-        shiftBase = dW - dBase
-        alreadyApplied nm = any (\case BSharedApplied k _ _ _ -> k == nm; _ -> False) envW
-        cands =
-            [ (iBase + shiftBase, nm, fTy0, body0)
-            | (iBase, BTransparent (Just nm) fTy0 body0) <- zip [0 ..] envBase
-            , Map.findWithDefault 0 nm axiomCounts >= 4
-            , not (hasSharedWrapperSpine body0)
-            , not (alreadyApplied nm)
-            ]
-    if null cands
-        then pure (envW, id)
-        else do
-            sig <- currentSig
-            (envOut, lamOut, appOut) <- foldM (addTrans sig) (envW, id, id) cands
-            if length envOut == length envW
-                then pure (envW, id)
-                else pure (envOut, appOut . lamOut)
-  where
-    addTrans sig st@(curEnv, curLam, curApp) (ieqW, nm, fTy0, body0) = do
-        let shiftAmt = ieqW + 2
-            fIdxW = ieqW + 1
-            fTy = shiftTyN shiftAmt fTy0
-            body = shiftEN shiftAmt body0
-            fVar = EVar (nat fIdxW)
-        (fTy', rhsW, cUnfoldW) <- resolveTransparent sig envW fTy fVar fIdxW body (CoVar (nat ieqW))
-        mEq <- mkAppliedEq fIdxW fTy' rhsW cUnfoldW
-        case mEq of
-            Nothing -> pure st
-            Just (t1, t2, proof, argSpecs, finalBody) ->
-                let m = length argSpecs
-                    r = length curEnv - length envW
-                    fLvl = length envW - 1 - fIdxW
-                    lam' inner = curLam (ECoLam (shiftTyN r t1) (shiftTyN r t2) inner)
-                    app' fn = ECoApp (curApp fn) proof
-                 in pure (BSharedApplied nm fLvl argSpecs (shiftByE r m finalBody) : curEnv, lam', app')
 
 -- | Prove @v_h ~ sdClosed h@ from the flat 'BSharedEq' binders in scope.
 sharedToClosedCo :: [Bnd] -> Int -> SharedEqRecipe -> M Co
