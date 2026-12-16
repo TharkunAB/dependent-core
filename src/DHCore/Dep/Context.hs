@@ -157,6 +157,7 @@ import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
+import GHC.Tuple (Tuple2)
 
 {- Note [Type reconstruction]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -280,36 +281,37 @@ sizeOnlyNoTypeR [] SCNil l = case l of {}
 sizeOnlyNoTypeR (_ : g') (SCCons sc) (EThere l') = case entryAt g' l' of
     Is (ETypeR _) -> sizeOnlyNoTypeR g' sc l'
 
+-- | Split a coercion-free context into its shifted head and its tail.
+shiftNoCoerCons :: NoCoer (en : g) -> Tuple2 (NoCoer [shiftEntry Zero en]) (NoCoer g)
+shiftNoCoerCons (NCType nc) = (NCType NCNil, nc)
+shiftNoCoerCons (NCTerm nc) = (NCTerm NCNil, nc)
+shiftNoCoerCons (NCRet nc) = (NCRet NCNil, nc)
+shiftNoCoerCons (NCTypeR nc) = (NCTypeR NCNil, nc)
+
+-- | A lookup in a coercion-free context gives a coercion-free entry.
+noCoerEntryAt :: foreach (g :: List Entry) -> NoCoer g -> LookupEntry g x en -> NoCoer [en]
+noCoerEntryAt [] NCNil l = case l of {}
+noCoerEntryAt (_ : g) nc l = case shiftNoCoerCons nc of
+    (here, rest) -> case l of
+        EHere -> here
+        EThere below -> case entryAt g below of
+            Is !_ -> case shiftNoCoerCons (noCoerEntryAt g rest below) of
+                (shifted, _) -> shifted
+
 -- | A context with no 'ECoer' entries cannot satisfy a coercion lookup.
 noCoerLookup ::
     foreach (g :: List Entry) ->
     NoCoer g ->
     LookupEntry g x (ECoer t1 t2) ->
     a
-noCoerLookup [] NCNil l = case l of {}
-noCoerLookup (_ : g') (NCType nc) (EThere l') = case entryAt g' l' of
-    Is (ECoer _ _) -> noCoerLookup g' nc l'
-noCoerLookup (_ : g') (NCTerm nc) (EThere l') = case entryAt g' l' of
-    Is (ECoer _ _) -> noCoerLookup g' nc l'
-noCoerLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
-    Is (ECoer _ _) -> noCoerLookup g' nc l'
-noCoerLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
-    Is (ECoer _ _) -> noCoerLookup g' nc l'
+noCoerLookup g nc l = case noCoerEntryAt g nc l of {}
 
 noRCoerLookup ::
     foreach (g :: List Entry) ->
     NoCoer g ->
     LookupEntry g x (ECoerR t1 t2) ->
     a
-noRCoerLookup [] NCNil l = case l of {}
-noRCoerLookup (_ : g') (NCType nc) (EThere l') = case entryAt g' l' of
-    Is (ECoerR _ _) -> noRCoerLookup g' nc l'
-noRCoerLookup (_ : g') (NCTerm nc) (EThere l') = case entryAt g' l' of
-    Is (ECoerR _ _) -> noRCoerLookup g' nc l'
-noRCoerLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
-    Is (ECoerR _ _) -> noRCoerLookup g' nc l'
-noRCoerLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
-    Is (ECoerR _ _) -> noRCoerLookup g' nc l'
+noRCoerLookup g nc l = case noCoerEntryAt g nc l of {}
 
 -- | A coercion-free context cannot satisfy a size-order evidence lookup.
 noSizeOrdLookup ::
@@ -317,15 +319,7 @@ noSizeOrdLookup ::
     NoCoer g ->
     LookupEntry g x (ESizeOrd p) ->
     a
-noSizeOrdLookup [] NCNil l = case l of {}
-noSizeOrdLookup (_ : g') (NCType nc) (EThere l') = case entryAt g' l' of
-    Is (ESizeOrd _) -> noSizeOrdLookup g' nc l'
-noSizeOrdLookup (_ : g') (NCTerm nc) (EThere l') = case entryAt g' l' of
-    Is (ESizeOrd _) -> noSizeOrdLookup g' nc l'
-noSizeOrdLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
-    Is (ESizeOrd _) -> noSizeOrdLookup g' nc l'
-noSizeOrdLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
-    Is (ESizeOrd _) -> noSizeOrdLookup g' nc l'
+noSizeOrdLookup g nc l = case noCoerEntryAt g nc l of {}
 
 -- | A coercion-free context cannot satisfy a size-subtyping evidence lookup.
 noSizeSubLookup ::
@@ -333,15 +327,7 @@ noSizeSubLookup ::
     NoCoer g ->
     LookupEntry g x (ESizeSub t1 t2) ->
     a
-noSizeSubLookup [] NCNil l = case l of {}
-noSizeSubLookup (_ : g') (NCType nc) (EThere l') = case entryAt g' l' of
-    Is (ESizeSub _ _) -> noSizeSubLookup g' nc l'
-noSizeSubLookup (_ : g') (NCTerm nc) (EThere l') = case entryAt g' l' of
-    Is (ESizeSub _ _) -> noSizeSubLookup g' nc l'
-noSizeSubLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
-    Is (ESizeSub _ _) -> noSizeSubLookup g' nc l'
-noSizeSubLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
-    Is (ESizeSub _ _) -> noSizeSubLookup g' nc l'
+noSizeSubLookup g nc l = case noCoerEntryAt g nc l of {}
 
 -- | Boolean mask marking 'ECoer' and 'ECoerR' entries of a context.
 coerMask :: List Entry -> List Bool
