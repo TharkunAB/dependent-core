@@ -493,6 +493,24 @@ check_dep_reject() {
   fi
 }
 
+check_dep_nominal_default() {
+  local result
+  echo "=== DepNominalDefault.hs at -O0 ==="
+  result=$("$build_dir/dhcore-import-dep" --no-eval --show-assumptions "$ohs_libdir" \
+    "$build_dir/import-dep-out/DepNominalDefault-O0" 0 "$ROOT/importer/examples/DepNominalDefault.hs" both)
+  if grep -q '^OK   sameEndpoint ::' <<<"$result" &&
+    grep -q '^LOCAL ASSUMPTIONS sameEndpoint: none$' <<<"$result" &&
+    grep -q '^OK   sameEndpoint: the kernel rejects the changed binding$' <<<"$result" &&
+    grep -q '^SKIP missingEndpoint .*free or imported variable: patError' <<<"$result" &&
+    grep -q '^1 checked, 0 failed, 1 outside the subset$' <<<"$result"; then
+    echo "PASS DepNominalDefault.hs"
+  else
+    echo "FAIL DepNominalDefault.hs"
+    echo "$result"
+    exit 1
+  fi
+}
+
 check_omit_default() {
   local lvl dir importer_log
   for lvl in $(ex_opts 0 2); do
@@ -4015,6 +4033,7 @@ batch_add "DepTag" check_dep_tag
 batch_add "DepLazy" check_dep_lazy
 batch_add "DepTele" check_dep_tele
 batch_add "DepReject" check_dep_reject
+batch_add "DepNominalDefault" check_dep_nominal_default
 batch_add "DepInstCo" check_dep_instco
 batch_add "DepExists" check_dep_exists
 batch_add "DepLinear" check_dep_linear

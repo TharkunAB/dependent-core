@@ -12352,14 +12352,14 @@ trExpr env expr = case expr of
         | Just (tc, []) <- splitTyConApp_maybe (idType b)
         , Just p <- primitiveType tc ->
             trCaseLit env scrut b resTy alts p
-        | Just (inner@(Core.Var v), innerBinder, innerResult) <- ordinaryFailureCase expr
+        | Just (v, innerBinder, innerResult, []) <- ordinaryFailureCase expr
         , Just (_, BVar bound) <- bndOf v env
         , idType bound `eqType` idType v
         , isNothing (indexOf innerBinder env)
         , not (innerBinder `elemVarSet` tyCoVarsOfType innerResult)
         , isLiftedTypeKind (typeKind innerResult)
         , any isRetainedCaseEvidence env -> do
-            checked <- tryM (trCaseWithApartness RetainedFailureDefault env inner innerBinder innerResult [])
+            checked <- tryM (trCaseWithApartness RetainedFailureDefault env (Core.Var v) innerBinder innerResult [])
             either (const (trCase env scrut b resTy alts)) pure checked
         | let alts' = map stripDeadNonVanillaProof alts ->
             if any retainedAlt alts'
@@ -14801,11 +14801,11 @@ specialiseCaseDefault _ _ _ _ = Nothing
 
 {- Note [Failure defaults in ordinary constructor arms]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-GHC can implement an empty match as a strict case with a wired match
-failure default. In a direct constructor arm, the live nominal
-coercion binders can rule out every constructor of the inner scrutinee.
-Keep both scrutinies. Give each omitted constructor its full live
-telescope and check a contradiction in that telescope.
+GHC can put a wired match failure at the default of a strict case.
+In a direct constructor arm, the live nominal coercion binders can
+rule out the constructors listed only in that default. Keep both
+scrutinies and all explicit alternatives. Give each omitted constructor
+its full live telescope and check a contradiction in that telescope.
 
 Both case declarations must have been translated from live GHC in
 this import. A seeded ordinary declaration can have an obsolete
@@ -14814,19 +14814,25 @@ actual nominal coercions and the omitted constructor's nominal slots.
 It does not use a lifted equality field or a call equation.
 -}
 
--- | Recognize the direct default used by a programmatic empty case.
-ordinaryFailureCase :: Core.CoreExpr -> Maybe (Core.CoreExpr, Id, R.Type)
-ordinaryFailureCase (Core.Case scrut@(Core.Var v) b result [Core.Alt Core.DEFAULT [] rhs])
+-- | Separate the exact wired failure from the explicit constructor arms.
+ordinaryFailureCase :: Core.CoreExpr -> Maybe (Id, Id, R.Type, [Core.CoreAlt])
+ordinaryFailureCase (Core.Case (Core.Var v) b result (Core.Alt Core.DEFAULT [] rhs : kept))
     | all ordinaryCaseValue [v, b]
     , idType v `eqType` idType b
     , isLiftedTypeKind (typeKind (idType v))
     , isWiredCaseFailure result rhs =
-        Just (scrut, b, result)
+        Just (v, b, result, kept)
 ordinaryFailureCase _ = Nothing
 
 -- | An ordinary value binder or occurrence in a case.
 ordinaryCaseValue :: Id -> Bool
 ordinaryCaseValue v = Var.isNonCoVarId v && not (isJoinId v)
+
+-- | Check the scoped variable and the fresh case binder of an inner case.
+ordinaryFailureScrutinee :: [Bnd] -> Id -> Id -> Bool
+ordinaryFailureScrutinee env v b = case bndOf v env of
+    Just (_, BVar bound) -> bound == v && idType bound `eqType` idType v && isNothing (indexOf b env)
+    _ -> False
 
 -- | A wired match failure with the native unit argument and result kind.
 isWiredCaseFailure :: R.Type -> Core.CoreExpr -> Bool
@@ -15151,7 +15157,11 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                 pure ()
         case apartness of
             InferApartness -> pure ()
-            FailureDefault _ -> checkLiveDefault tc d
+            FailureDefault _ -> do
+                native <- liveCaseConstructors tc d
+                let explicit = [dc | Core.Alt (Core.DataAlt dc) _ _ <- originalAlts]
+                unless (length explicit == length originalAlts && explicit == filter (`elem` explicit) native) $
+                    failM "failure default has an alternative outside the live constructor table"
             RetainedFailureDefault -> do
                 checkLiveDefault tc d
                 mapM_ checkRetainedCaseTable (nub [(owner, i) | BRetainedCase owner i _ _ _ <- env])
@@ -15199,7 +15209,7 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                         | FailureJoin slots arms <- apartness
                         , Just (co, inner, innerBinder, selected) <- lookup dc arms =
                             trCaseWithApartness (FailureJoinInner co slots) scope inner innerBinder resTy [selected]
-                        | Just (inner, innerBinder, innerResult) <- ordinaryFailureCase rhs
+                        | Just (inner, innerBinder, innerResult, kept) <- ordinaryFailureCase rhs
                         , innerResult `eqType` resTy
                         , isLiftedTypeKind (typeKind resTy)
                         , let nominal = [v | v <- bs, isCoVar v, isJust (eqSides (varType v))]
@@ -15208,7 +15218,17 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                                 native <- liveCaseConstructors tc d
                                 unless ([dc | Core.Alt (Core.DataAlt dc) _ _ <- originalAlts] == native && length originalAlts == length native) $
                                     failM "failure default requires a complete enclosing constructor table"
-                                trCaseWithApartness (FailureDefault nominal) scope inner innerBinder innerResult []
+                                evidence <-
+                                    if null kept
+                                        then pure nominal
+                                        else do
+                                            unless (ordinaryFailureScrutinee scope inner innerBinder && exprType scrut `eqType` idType b) $
+                                                failM "failure default does not scrutinize the exact local value"
+                                            let (_, exs, specs, _, _, _) = dataConFullSig dc
+                                            maybe (failM "failure default uses a non-native nominal slot") pure $
+                                                zipWithM (\pos spec -> exactNominalCaseCo b dc pos spec bs) [length exs ..] specs
+                                when (null evidence) $ failM "failure default lacks a native nominal slot"
+                                trCaseWithApartness (FailureDefault evidence) scope (Core.Var inner) innerBinder innerResult kept
                             either (const (trArm scope rhs)) pure checked
                         | otherwise = trArm scope rhs
                     trMissing scope dc slots ty = case (apartness, [rhs | Core.Alt Core.DEFAULT [] rhs <- alts]) of
