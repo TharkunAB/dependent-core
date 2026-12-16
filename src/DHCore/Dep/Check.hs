@@ -3601,10 +3601,23 @@ coInstSynth ::
     Maybe (CoSynth sig g (CoInst co (I.forgetCo arg)))
 coInstSynth sig cr g wg arg (TAll _ _ k1 b1) (TAll _ _ k2 b2) a1 a2 d darg = case arg of
     I.CoRefl raw -> case darg of
-        CRefl _ -> case eqKind k1 k2 of
+        CRefl hk -> case eqKind k1 k2 of
             Just Refl ->
-                checkFiniteKind sig cr g wg raw k1 >>=? \kt ->
-                    Just (CoSynth (instTy b1 a1) (instTy b2 a2) (CInst d darg kt kt))
+                -- These term forms use synthesis in checkFiniteWithRuntime.
+                let reuse = case raw of
+                        I.TTm (I.EApp _ _) -> True
+                        I.TTm (I.EFix _ _) -> True
+                        _ -> False
+                    checked = checkFiniteKind sig cr g wg raw k1
+                    kindAt =
+                        if reuse
+                            then case kindOfD sig g (I.forgetTy raw) hk of
+                                Is k -> case eqKind k1 k of
+                                    Just Refl -> Just hk
+                                    Nothing -> checked
+                            else checked
+                 in kindAt >>=? \kt ->
+                        Just (CoSynth (instTy b1 a1) (instTy b2 a2) (CInst d darg kt kt))
             Nothing ->
                 bindMaybeDep2
                     (checkFiniteKind sig cr g wg raw k1)
@@ -4865,6 +4878,9 @@ endTerm ::
     CoHas sig g (I.forgetCo co) a b ->
     End a b t ->
     Maybe (SynthM Irrel sig (relCtx g) (unreflect t))
+endTerm sig _ g _ (I.CoRefl (I.TTm e)) _ (CRefl (KTm de _ _)) side = case sameEndpoint side of
+    Refl -> case typeOfD sig (relCtx g) (I.forgetE e) de of
+        Is a -> Just (SynthM a de)
 endTerm sig cr g wg (I.CoRefl raw) _ (CRefl _) side = case sameEndpoint side of
     Refl -> unreflectedTerm sig cr g wg raw
 endTerm sig cr g wg (I.CoSym c) t (CSym d) LeftEnd = endTerm sig cr g wg c t d RightEnd
