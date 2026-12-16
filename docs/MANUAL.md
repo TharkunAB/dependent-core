@@ -226,8 +226,20 @@ import "dependent-math" Data.Algebra.Combinatory.Term.Dependent
 
 ### 7.4 Session types and choreographies (`dhcore-lib`)
 
-* **`Data.Session.Dependent`:** Five-mode involutive session mode theory (`u >= a >= l >= a^perp >= c`) unifying shared persistent services, affine cancellable channels, and strictly linear channels; dependent value-indexed session types (`End`, `Send`, `Recv`, `Select`, `Offer`, mode shifts); dual mode homomorphisms from linear adjoint logic and Ghost Doubling.
-* **`Data.Choreo.Dependent`:** Dependent choreographic programming over explicit locations (`CPU`, `GPU`), HasChor-style located values (`At`), static endpoint projection (EPP), Kalas-style lockstep simulation, deadlock-freedom by construction, pure linear (`%1 ->`) length-preserving GPU kernels, and a session-type trace bridge to `Data.Session.Dependent`.
+* **`Data.Session.Dependent`** defines an involutive five-mode theory,
+  value-indexed send and receive, choice, and mode shifts. It includes
+  dual mode homomorphisms from linear adjoint logic and Ghost Doubling.
+  `dualProgress` steps a paired configuration. `stepPreservesDual`
+  extracts the continuation duality stored in its `StepRel`.
+* **`Data.Choreo.Dependent`** projects finite choreographies to two
+  endpoints, `CPU` and `GPU`. `stepMatched` pairs one selected source
+  step with a projected step that has the same label, residual
+  choreography, and length environment. The caller supplies the
+  length environment at the declared depth. `choreoDeadlockFree`
+  gives progress at well-typed projected states. `eppSoundStar`
+  constructs one complete schedule. The static trace bridge proves
+  duality for a shared length and branch choice. The pure linear GPU
+  maps preserve vector length.
 
 ## 8. Verification workflows
 
@@ -283,5 +295,5 @@ cabal-gild --mode check dhcore-lib/dhcore-lib.cabal
 * **Adjoint logic, classical HOL, and proof irrelevance:** P. N. Benton, *A Mixed Linear and Non-Linear Logic: Proofs, Terms and Models* (CSL 1994); Hugo Herbelin, *A Lambda-Calculus Structure Isomorphic to Gentzen-Style Sequent Calculus Structure* (CSL 1994); Yves Lafont, *Interaction Nets* (POPL 1990) and *Interaction Combinators* (Information and Computation 1997); Jason Reed, *A Judgmental Deconstruction of Modal Logic* (2009); Daniel R. Licata and Michael Shulman, *Adjoint Logic with a 2-Category of Modes* (LFCS 2016); Klaas Pruiksma, William Chargin, Frank Pfenning, and Jason Reed, *Adjoint Logic* (2018); Junyoung Jang, Sophia Roshal, Frank Pfenning, and Brigitte Pientka, *Adjoint Natural Deduction* (FSCD 2024); Alonzo Church, *A Formulation of the Simple Theory of Types* (JSL 1940); Michael J. C. Gordon and Thomas F. Melham, *Introduction to HOL* (Cambridge University Press, 1993). See also Aram Hăvărneanu, *Adjoint Logic* (manuscript, December 2026) for the involutive dual-mode packaging.
 * **Geometry of Interaction and combinators:** Jean-Yves Girard, *Geometry of Interaction I* (1989); Ian Mackie, *The Geometry of Interaction Machine* (POPL 1995); J. Barkley Rosser (Ann. Math. 1935); Kurt Gödel (Dialectica 1958); J. Roger Hindley (TCS 1989); Robert Harper, Furio Honsell, and Gordon Plotkin (JACM 1993); Chris Barker (*Iota and Jot*, 2001); John Tromp (*Binary Lambda Calculus and Combinatory Logic*, 2008); Lennart Augustsson (*MicroHs*).
 * **Transformers, RASP, Tracr, and DeltaNet:** Gail Weiss, Yoav Goldberg, and Eran Yahav, *Thinking Like Transformers* (ICML 2021); David Lindner, János Kramár, Sebastian Farquhar, Matthew Rahtz, Tom McGrath, and Vladimir Mikulik, *Tracr: Compiled Transformers as a Laboratory for Interpretability* (NeurIPS 2023); Songlin Yang, Bailin Wang, Yu Zhang, Yikang Shen, and Yoon Kim, *Parallelizing Linear Transformers with the Delta Rule over Sequence Length* (NeurIPS 2024).
-* **Session types and choreographies:** Kohei Honda, *Types for Dyadic Interaction* (CONCUR 1993); Philip Wadler, *Propositions as Sessions* (ICFP 2012); Klaas Pruiksma and Frank Pfenning, *A Message-Passing Interpretation of Adjoint Logic* (ESOP 2021); Fabrizio Montesi, *Choreographic Programming* (PhD thesis, 2013); Gan Shen, Shun Kashiwa, and Lindsey Kuper, *HasChor: Functional Choreographic Programming for All* (ICFP 2023); Johannes Åman Pohjola, Alejandro Gómez-Londoño, James Shaker, and Michael Norrish, *Kalas: A Verified, End-to-End Compiler for a Choreographic Language* (OOPSLA 2022).
+* **Session types and choreographies:** Kohei Honda, *Types for Dyadic Interaction* (CONCUR 1993); Philip Wadler, *Propositions as Sessions* (ICFP 2012); Klaas Pruiksma and Frank Pfenning, *A Message-Passing Interpretation of Adjoint Logic* (ESOP 2021); Fabrizio Montesi, *Choreographic Programming* (PhD thesis, 2013); Gan Shen, Shun Kashiwa, and Lindsey Kuper, *HasChor: Functional Choreographic Programming for All* (ICFP 2023); Johannes Åman Pohjola, Alejandro Gómez-Londoño, James Shaker, and Michael Norrish, *Kalas: A Verified, End-to-End Compiler for a Choreographic Language* (ITP 2022).
 * **Verified kernels and call-by-need:** Mario Carneiro, *Lean4Lean* (2024) and *Metamath Zero* (CICM 2020); Matthieu Sozeau et al., *Coq Coq Correct!* (POPL 2020); Zena M. Ariola and Matthias Felleisen (JFP 1997); John Maraist, Martin Odersky, and Philip Wadler (JFP 1998); Joachim Breitner (JFP 2018).
