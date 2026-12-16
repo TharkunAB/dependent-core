@@ -254,15 +254,17 @@ export DHCORE_SKIP_BUILD=1
 echo "=== building host tools ($tool_tag) ==="
 # shellcheck source=scripts/import-dep.sh
 source "$ROOT/scripts/import-dep.sh"
-build_dep_importer
 
 # Host tools are untrusted wrappers around the kernel modules already compiled
 # and Core/STG-linted in Phase 1; skip redundant Core/STG lint on importer/*.hs.
-"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
-  -package ghc -i"$ROOT/importer" "$ROOT/importer/Main.hs" -o "$build_dir/dhcore-import"
+# RawChecks requires bytecode for more dependencies than DepMain. Build it
+# first so DepMain can reuse that compiler output.
 "$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
   -package ghc -package array -package binary -package bytestring -package containers \
   -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
+build_dep_importer
+"$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
+  -package ghc -i"$ROOT/importer" "$ROOT/importer/Main.hs" -o "$build_dir/dhcore-import"
 "$ROOT/scripts/ghc.sh" "$tool_tag" --make "${tool_opts[@]}" -v0 \
   -package ghc -package array -package binary -package bytestring -package containers -package directory \
   -i"$ROOT/importer" -main-is TestPrimOpsRecognize "$ROOT/importer/TestPrimOpsRecognize.hs" -o "$build_dir/test-prim-ops-recognize"
