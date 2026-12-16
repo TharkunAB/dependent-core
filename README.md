@@ -80,6 +80,34 @@ scripts/import-dep.sh importer/examples/DepTag.hs 0 2
 scripts/import-selfhost.sh
 ```
 
+### Kernel feedback at `-O0`
+
+Run these commands from the repository root with the sibling source paths
+configured as above. The three builds share the same `O0` object directory.
+This subset runs the kernel, FunExt and primitive operation tests with Core and
+STG lint and compiles the three compile-time checks. Use `scripts/check.sh full`
+for release qualification, including `-O2`, importer checks and self-hosting.
+
+```sh
+export DHCORE_BUILD_DIR=${DHCORE_BUILD_DIR:-"$PWD/_build"}
+unset DHCORE_PACKAGE_DB
+scripts/ghc.sh O0 --make -O0 -dynamic-too -dcore-lint -dstg-lint -rtsopts \
+  test/Main.hs src/DHCore/Lemmas.hs \
+  src/DHCore/Dep/Logical/MobileEnum.hs src/DHCore/Dep/Logical/MapNullObservation.hs \
+  src/DHCore/Dep/Logical/UnitWorker.hs src/DHCore/Dep/Logical/ValidateMap.hs \
+  src/DHCore/Dep/Logical/ValidateRows.hs src/DHCore/Dep/Logical/SequenceOrder.hs \
+  src/DHCore/Dep/Prim/StateReturn.hs src/DHCore/Dep/Prim/SequentialIO.hs \
+  -o "$DHCORE_BUILD_DIR/quick-kernel"
+timeout 30 "$DHCORE_BUILD_DIR/quick-kernel" +RTS -M1G -RTS
+scripts/ghc.sh O0 --make -O0 -dynamic-too -dcore-lint -dstg-lint -rtsopts \
+  test/DepPrimOps.hs -o "$DHCORE_BUILD_DIR/quick-prim-ops"
+timeout 30 "$DHCORE_BUILD_DIR/quick-prim-ops" +RTS -M1G -RTS
+scripts/ghc.sh O0 --make -O0 -dynamic-too \
+  test/CompileTime.hs test/FamilySelect.hs test/FunExtObservation.hs
+```
+
+### Property tests
+
 The optional property suite compares checked Boolean programs with an independent
 interpreter. It runs the compiled MicroHs combinators and the serialized,
 superoptimized BLC. The suite also checks which CLI modes accept a primitive
