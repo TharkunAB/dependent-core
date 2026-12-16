@@ -15,6 +15,7 @@ import DepOpen ()
 import DepStatic ()
 import DepTestSuite (depTests)
 import Examples
+import FunExtModel (funExtModelTests)
 import Static ()
 import System.Exit (exitFailure)
 
@@ -149,3 +150,4 @@ main = do
     let failures = length (filter not results)
     putStrLn (show (length results - failures) ++ "/" ++ show (length results) ++ " passed")
     unless (failures == 0) exitFailure
+    funExtModelTests
