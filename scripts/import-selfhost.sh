@@ -362,8 +362,22 @@ run_pool() {
     spawn_job run_context
   fi
 
-  # Start Typing early when its interface is cached.
-  if [[ "$typing_cached" -eq 1 ]]; then
+  spawn_sig_untyped_ends() {
+    spawn_job run_check_module 63 "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs" shiftKindTRK substKindTRK \
+      '$fShowRole_$cshowsPrec' '$fEqSlot_$c==' '$fEqSlot_$c==1' '$fEqDecl_$c=='
+    spawn_job run_untyped
+    spawn_job run_check_module 65 "DHCore.Dep.Ends" 0 19 "$ROOT/src/DHCore/Dep/Ends.hs"
+  }
+
+  local cold_four=0
+  if [[ "$max_workers" -eq 4 && "$typing_cached" -eq 0 ]]; then
+    # Give the four longest checks a slot before queuing the other checks.
+    cold_four=1
+    spawn_job run_roles
+    spawn_job run_typing
+    spawn_job run_step
+    spawn_sig_untyped_ends
+  elif [[ "$typing_cached" -eq 1 ]]; then
     spawn_job run_typing
   fi
 
@@ -482,15 +496,14 @@ run_pool() {
   spawn_job run_check_module 62 "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs" \
     '$fEqMatchFlag_$c==' '$fEqMatchFlag_$c/=' '$fEqArg_$c==' \
     '$fEqExpr_$c==' '$fEqRArg_$c==' '$fShowMatchFlag_$cshowList' '$fShowMatchFlag_$cshowsPrec'
-  spawn_job run_check_module 63 "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs" shiftKindTRK substKindTRK \
-    '$fShowRole_$cshowsPrec' '$fEqSlot_$c==' '$fEqSlot_$c==1' '$fEqDecl_$c=='
-  spawn_job run_untyped
-  spawn_job run_check_module 65 "DHCore.Dep.Ends" 0 19 "$ROOT/src/DHCore/Dep/Ends.hs"
-  if [[ "$typing_cached" -eq 0 ]]; then
-    spawn_job run_typing
+  if [[ "$cold_four" -eq 0 ]]; then
+    spawn_sig_untyped_ends
+    if [[ "$typing_cached" -eq 0 ]]; then
+      spawn_job run_typing
+    fi
+    spawn_job run_roles
+    spawn_job run_step
   fi
-  spawn_job run_roles
-  spawn_job run_step
 
   # Base, math, containers, and transformers modules at -O1.
   spawn_job run_check_module 71 "Data.Ord.Dependent" 1 1 "$DEPENDENT_BASE/Data/Ord/Dependent.hs"
