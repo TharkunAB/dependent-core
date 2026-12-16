@@ -1,5 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Call-by-name reduction of the second kernel, with values, endpoint
@@ -913,53 +914,247 @@ subMultUniqueAgree ag (SMTrans a1 b1) (SMTrans a2 b2) = case subMultUniqueAgree 
 subMultUnique :: SubMultHas sig g sc t1 t2 -> SubMultHas sig g sc u1 u2 -> Eq2 t1 u1 t2 u2
 subMultUnique = subMultUniqueAgree CtxAgreeRefl
 
+{- Note [Size-order comparison]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Match the left witness before inspecting the right witness. The right view
+keeps only the premises needed for the comparison and leaves their fields
+lazy. Its class index lets each comparison match the permitted view
+constructors without repeating the full SizeOrdHas case.
+
+For a cast, compare the child predicates first. Distinct predicate
+constructors give the empty case. When the predicate constructors agree,
+compare the left endpoints before the right endpoints.
+-}
+
 -- | Size-ordering evidence predicates are unique across agreeing contexts.
 sizeOrdUniqueAgree :: CtxAgree g1 g2 -> SizeOrdHas sig g1 ev p1 -> SizeOrdHas sig g2 ev p2 -> p1 :~: p2
-sizeOrdUniqueAgree ag (SO_Var l1) (SO_Var l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_CastLt d1 a1 b1 _ _) (SO_CastLt d2 a2 b2 _ _) = case sizeOrdUniqueAgree ag d1 d2 of
-    Refl -> case coUniqueAgree ag a1 a2 of
-        Eq2 _ Refl -> case coUniqueAgree ag b1 b2 of
-            Eq2 _ Refl -> Refl
-sizeOrdUniqueAgree ag (SO_CastLt d1 _ _ _ _) (SO_CastLe d2 _ _ _ _) = case sizeOrdUniqueAgree ag d1 d2 of {}
-sizeOrdUniqueAgree ag (SO_CastLe d1 _ _ _ _) (SO_CastLt d2 _ _ _ _) = case sizeOrdUniqueAgree ag d1 d2 of {}
-sizeOrdUniqueAgree ag (SO_CastLe d1 a1 b1 _ _) (SO_CastLe d2 a2 b2 _ _) = case sizeOrdUniqueAgree ag d1 d2 of
-    Refl -> case coUniqueAgree ag a1 a2 of
-        Eq2 _ Refl -> case coUniqueAgree ag b1 b2 of
-            Eq2 _ Refl -> Refl
-sizeOrdUniqueAgree _ (SO_ReflLe _) (SO_ReflLe _) = Refl
-sizeOrdUniqueAgree _ (SO_ZeroLe _) (SO_ZeroLe _) = Refl
-sizeOrdUniqueAgree _ (SO_UpLt _) (SO_UpLt _) = Refl
-sizeOrdUniqueAgree ag (SO_TransLe a1 b1) (SO_TransLe a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
-    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_TransLt a1 b1) (SO_TransLt a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
-    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_TransLtLe a1 b1) (SO_TransLtLe a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
-    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_TransLeLt a1 b1) (SO_TransLeLt a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
-    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_LtToLe d1) (SO_LtToLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_UpMonoLe d1) (SO_UpMonoLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_UpMonoLt d1) (SO_UpMonoLt d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_LtUp d1) (SO_LtUp d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_UpLe d1) (SO_UpLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree _ (SO_MaxL _ _) (SO_MaxL _ _) = Refl
-sizeOrdUniqueAgree _ (SO_MaxR _ _) (SO_MaxR _ _) = Refl
-sizeOrdUniqueAgree ag (SO_MaxLubLe a1 b1) (SO_MaxLubLe a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
-    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_MaxLubLt a1 b1) (SO_MaxLubLt a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
-    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
-sizeOrdUniqueAgree _ (SO_FinInf _) (SO_FinInf _) = Refl
-sizeOrdUniqueAgree _ (SO_LeInf _) (SO_LeInf _) = Refl
-sizeOrdUniqueAgree _ (SO_ExtZeroLe _) (SO_ExtZeroLe _) = Refl
-sizeOrdUniqueAgree ag (SO_FinMonoLe d1) (SO_FinMonoLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_FinUnpackLe d1) (SO_FinUnpackLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_FinLt d1) (SO_FinLt d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_FinUnpackLt d1) (SO_FinUnpackLt d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_ExtLtToLe d1) (SO_ExtLtToLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_ExtUpLe d1) (SO_ExtUpLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_ExtLtToUpLe d1) (SO_ExtLtToUpLe d2) = case sizeOrdUniqueAgree ag d1 d2 of Refl -> Refl
-sizeOrdUniqueAgree ag (SO_ExtMaxLubLe a1 b1) (SO_ExtMaxLubLe a2 b2) = case sizeOrdUniqueAgree ag a1 a2 of
-    Refl -> case sizeOrdUniqueAgree ag b1 b2 of Refl -> Refl
+sizeOrdUniqueAgree ag (SO_Var l1) right = sizeOrdLookupCompare ag l1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_CastLt d1 a1 b1 _ _) right = sizeOrdLtCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) (\ctx l r -> coUniqueAgree ctx l r) ag d1 a1 b1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_CastLe d1 a1 b1 _ _) right = sizeOrdLeCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) (\ctx l r -> coUniqueAgree ctx l r) ag d1 a1 b1 (sizeOrdView right)
+sizeOrdUniqueAgree _ (SO_ReflLe _) right = sizeOrdLeafCompare (sizeOrdView right)
+sizeOrdUniqueAgree _ (SO_ZeroLe _) right = sizeOrdLeafCompare (sizeOrdView right)
+sizeOrdUniqueAgree _ (SO_UpLt _) right = sizeOrdLeafCompare (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_TransLe a1 b1) right = sizeOrdBinaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag a1 b1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_TransLt a1 b1) right = sizeOrdBinaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag a1 b1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_TransLtLe a1 b1) right = sizeOrdBinaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag a1 b1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_TransLeLt a1 b1) right = sizeOrdBinaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag a1 b1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_LtToLe d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_UpMonoLe d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_UpMonoLt d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_LtUp d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_UpLe d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree _ (SO_MaxL _ _) right = sizeOrdLeafCompare (sizeOrdView right)
+sizeOrdUniqueAgree _ (SO_MaxR _ _) right = sizeOrdLeafCompare (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_MaxLubLe a1 b1) right = sizeOrdBinaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag a1 b1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_MaxLubLt a1 b1) right = sizeOrdBinaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag a1 b1 (sizeOrdView right)
+sizeOrdUniqueAgree _ (SO_FinInf _) right = sizeOrdLeafCompare (sizeOrdView right)
+sizeOrdUniqueAgree _ (SO_LeInf _) right = sizeOrdLeafCompare (sizeOrdView right)
+sizeOrdUniqueAgree _ (SO_ExtZeroLe _) right = sizeOrdLeafCompare (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_FinMonoLe d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_FinUnpackLe d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_FinLt d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_FinUnpackLt d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_ExtLtToLe d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_ExtUpLe d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_ExtLtToUpLe d1) right = sizeOrdUnaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag d1 (sizeOrdView right)
+sizeOrdUniqueAgree ag (SO_ExtMaxLubLe a1 b1) right = sizeOrdBinaryCompare (\ctx l r -> sizeOrdUniqueAgree ctx l r) ag a1 b1 (sizeOrdView right)
+
+type SizeOrdComparison sig =
+    forall g1 g2 ev p q. CtxAgree g1 g2 -> SizeOrdHas sig g1 ev p -> SizeOrdHas sig g2 ev q -> p :~: q
+
+type SizeOrdNominalComparison sig =
+    forall g1 g2 co a b c d. CtxAgree g1 g2 -> CoHas sig g1 co a b -> CoHas sig g2 co c d -> Eq2 a c b d
+
+-- | Compare the type of the same size-order variable.
+sizeOrdLookupCompare ::
+    CtxAgree g1 g2 ->
+    LookupEntry g1 x (ESizeOrd p) ->
+    SizeOrdView sig g2 ev q (OrderLookup x) ->
+    p :~: q
+sizeOrdLookupCompare ag l1 (OrderLookupView l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+{-# NOINLINE sizeOrdLookupCompare #-}
+
+-- | Use the result fixed by a size-order expression.
+sizeOrdLeafCompare :: SizeOrdView sig g ev q (OrderLeaf p) -> p :~: q
+sizeOrdLeafCompare OrderLeafView = Refl
+{-# NOINLINE sizeOrdLeafCompare #-}
+
+-- | Compare a unary proof by comparing its child.
+sizeOrdUnaryCompare ::
+    SizeOrdComparison sig ->
+    CtxAgree g1 g2 ->
+    SizeOrdHas sig g1 child p ->
+    SizeOrdView sig g2 ev q (OrderUnary child) ->
+    OrderUnaryResult ev p :~: q
+sizeOrdUnaryCompare compareOrd ag left (OrderUnaryView right) =
+    case compareOrd ag left right of Refl -> Refl
+{-# NOINLINE sizeOrdUnaryCompare #-}
+
+-- | Compare a binary proof by comparing its two children in order.
+sizeOrdBinaryCompare ::
+    SizeOrdComparison sig ->
+    CtxAgree g1 g2 ->
+    SizeOrdHas sig g1 e1 p1 ->
+    SizeOrdHas sig g1 e2 p2 ->
+    SizeOrdView sig g2 ev q (OrderBinary e1 e2) ->
+    OrderBinaryResult ev p1 p2 :~: q
+sizeOrdBinaryCompare compareOrd ag left1 left2 (OrderBinaryView right1 right2) =
+    case compareOrd ag left1 right1 of
+        Refl -> case compareOrd ag left2 right2 of Refl -> Refl
+{-# NOINLINE sizeOrdBinaryCompare #-}
+
+-- | Compare a strict cast with the two possible right casts.
+sizeOrdLtCompare ::
+    SizeOrdComparison sig ->
+    SizeOrdNominalComparison sig ->
+    CtxAgree g1 g2 ->
+    SizeOrdHas sig g1 e (TSizeLt s i j) ->
+    CoHas sig g1 a i i2 ->
+    CoHas sig g1 b j j2 ->
+    SizeOrdView sig g2 ev q (OrderCast e a b) ->
+    TSizeLt s i2 j2 :~: q
+sizeOrdLtCompare compareOrd compareCo ag d1 a1 b1 right = case right of
+    OrderLtView d2 a2 b2 -> case compareOrd ag d1 d2 of
+        Refl -> case compareCo ag a1 a2 of
+            Eq2 _ Refl -> case compareCo ag b1 b2 of
+                Eq2 _ Refl -> Refl
+    OrderLeView d2 _ _ -> case compareOrd ag d1 d2 of {}
+{-# NOINLINE sizeOrdLtCompare #-}
+
+-- | Compare a non-strict cast with the two possible right casts.
+sizeOrdLeCompare ::
+    SizeOrdComparison sig ->
+    SizeOrdNominalComparison sig ->
+    CtxAgree g1 g2 ->
+    SizeOrdHas sig g1 e (TSizeLe s i j) ->
+    CoHas sig g1 a i i2 ->
+    CoHas sig g1 b j j2 ->
+    SizeOrdView sig g2 ev q (OrderCast e a b) ->
+    TSizeLe s i2 j2 :~: q
+sizeOrdLeCompare compareOrd compareCo ag d1 a1 b1 right = case right of
+    OrderLtView d2 _ _ -> case compareOrd ag d1 d2 of {}
+    OrderLeView d2 a2 b2 -> case compareOrd ag d1 d2 of
+        Refl -> case compareCo ag a1 a2 of
+            Eq2 _ Refl -> case compareCo ag b1 b2 of
+                Eq2 _ Refl -> Refl
+{-# NOINLINE sizeOrdLeCompare #-}
+
+-- | Categorize the premises needed to compare a size-order proof.
+data OrderShape
+    = OrderLookup Nat
+    | OrderLeaf Ty
+    | OrderUnary SizeOrdEv
+    | OrderBinary SizeOrdEv SizeOrdEv
+    | OrderCast SizeOrdEv Co Co
+
+type family OrderClass (ev :: SizeOrdEv) :: OrderShape where
+    OrderClass (SOrdVar x) = OrderLookup x
+    OrderClass (SOrdCast ev c1 c2) = OrderCast ev c1 c2
+    OrderClass (SOrdReflLe s i) = OrderLeaf (TSizeLe s i i)
+    OrderClass (SOrdZeroLe i) = OrderLeaf (TSizeLe SortSize TSize0 i)
+    OrderClass (SOrdUpLt i) = OrderLeaf (TSizeLt SortSize i (TSizeUp i))
+    OrderClass (SOrdTransLe _ e1 e2) = OrderBinary e1 e2
+    OrderClass (SOrdTransLt _ e1 e2) = OrderBinary e1 e2
+    OrderClass (SOrdTransLtLe _ e1 e2) = OrderBinary e1 e2
+    OrderClass (SOrdTransLeLt _ e1 e2) = OrderBinary e1 e2
+    OrderClass (SOrdLtToLe e) = OrderUnary e
+    OrderClass (SOrdUpMonoLe e) = OrderUnary e
+    OrderClass (SOrdUpMonoLt e) = OrderUnary e
+    OrderClass (SOrdLtUp e) = OrderUnary e
+    OrderClass (SOrdUpLe e) = OrderUnary e
+    OrderClass (SOrdMaxL i j) = OrderLeaf (TSizeLe SortSize i (TSizeMax i j))
+    OrderClass (SOrdMaxR i j) = OrderLeaf (TSizeLe SortSize j (TSizeMax i j))
+    OrderClass (SOrdMaxLubLe e1 e2) = OrderBinary e1 e2
+    OrderClass (SOrdMaxLubLt _ e1 e2) = OrderBinary e1 e2
+    OrderClass (SOrdFinInf i) = OrderLeaf (TSizeLt SortExtSize i TSizeInfty)
+    OrderClass (SOrdLeInf x) = OrderLeaf (TSizeLe SortExtSize x TSizeInfty)
+    OrderClass (SOrdExtZeroLe x) = OrderLeaf (TSizeLe SortExtSize (TSizeFin TSize0) x)
+    OrderClass (SOrdFinMonoLe e) = OrderUnary e
+    OrderClass (SOrdFinUnpackLe e) = OrderUnary e
+    OrderClass (SOrdFinLt e) = OrderUnary e
+    OrderClass (SOrdFinUnpackLt e) = OrderUnary e
+    OrderClass (SOrdExtLtToLe e) = OrderUnary e
+    OrderClass (SOrdExtUpLe e) = OrderUnary e
+    OrderClass (SOrdExtLtToUpLe e) = OrderUnary e
+    OrderClass (SOrdExtMaxLubLe e1 e2) = OrderBinary e1 e2
+
+type family OrderUnaryResult (ev :: SizeOrdEv) (p :: Ty) :: Ty where
+    OrderUnaryResult (SOrdLtToLe e) (TSizeLt SortSize i j) = (TSizeLe SortSize i j)
+    OrderUnaryResult (SOrdUpMonoLe e) (TSizeLe SortSize i j) = (TSizeLe SortSize (TSizeUp i) (TSizeUp j))
+    OrderUnaryResult (SOrdUpMonoLt e) (TSizeLt SortSize i j) = (TSizeLt SortSize (TSizeUp i) (TSizeUp j))
+    OrderUnaryResult (SOrdLtUp e) (TSizeLt SortSize i (TSizeUp j)) = (TSizeLe SortSize i j)
+    OrderUnaryResult (SOrdUpLe e) (TSizeLe SortSize (TSizeUp i) j) = (TSizeLt SortSize i j)
+    OrderUnaryResult (SOrdFinMonoLe e) (TSizeLe SortSize i j) = (TSizeLe SortExtSize (TSizeFin i) (TSizeFin j))
+    OrderUnaryResult (SOrdFinUnpackLe e) (TSizeLe SortExtSize (TSizeFin i) (TSizeFin j)) = (TSizeLe SortSize i j)
+    OrderUnaryResult (SOrdFinLt e) (TSizeLt SortSize i j) = (TSizeLt SortExtSize i (TSizeFin j))
+    OrderUnaryResult (SOrdFinUnpackLt e) (TSizeLt SortExtSize i (TSizeFin j)) = (TSizeLt SortSize i j)
+    OrderUnaryResult (SOrdExtLtToLe e) (TSizeLt SortExtSize i x) = (TSizeLe SortExtSize (TSizeFin i) x)
+    OrderUnaryResult (SOrdExtUpLe e) (TSizeLe SortExtSize (TSizeFin (TSizeUp i)) x) = (TSizeLt SortExtSize i x)
+    OrderUnaryResult (SOrdExtLtToUpLe e) (TSizeLt SortExtSize i x) = (TSizeLe SortExtSize (TSizeFin (TSizeUp i)) x)
+
+type family OrderBinaryResult (ev :: SizeOrdEv) (p :: Ty) (q :: Ty) :: Ty where
+    OrderBinaryResult (SOrdTransLe s e1 e2) (TSizeLe s i j) (TSizeLe s j m) = (TSizeLe s i m)
+    OrderBinaryResult (SOrdTransLt s e1 e2) (TSizeLt SortSize i j) (TSizeLt s j m) = (TSizeLt s i m)
+    OrderBinaryResult (SOrdTransLtLe s e1 e2) (TSizeLt s i j) (TSizeLe s j m) = (TSizeLt s i m)
+    OrderBinaryResult (SOrdTransLeLt s e1 e2) (TSizeLe SortSize i j) (TSizeLt s j m) = (TSizeLt s i m)
+    OrderBinaryResult (SOrdMaxLubLe e1 e2) (TSizeLe SortSize i m) (TSizeLe SortSize j m) = (TSizeLe SortSize (TSizeMax i j) m)
+    OrderBinaryResult (SOrdMaxLubLt s e1 e2) (TSizeLt s i m) (TSizeLt s j m) = (TSizeLt s (TSizeMax i j) m)
+    OrderBinaryResult (SOrdExtMaxLubLe e1 e2) (TSizeLe SortExtSize (TSizeFin i) x) (TSizeLe SortExtSize (TSizeFin j) x) = (TSizeLe SortExtSize (TSizeFin (TSizeMax i j)) x)
+
+-- | Get the premises needed for the right side without demanding any field.
+data SizeOrdView (sig :: Sig) (g :: List Entry) (ev :: SizeOrdEv) (p :: Ty) (shape :: OrderShape) where
+    OrderLookupView :: LookupEntry g x (ESizeOrd p) -> SizeOrdView sig g ev p (OrderLookup x)
+    OrderLeafView :: SizeOrdView sig g ev p (OrderLeaf p)
+    OrderUnaryView :: SizeOrdHas sig g e p -> SizeOrdView sig g ev (OrderUnaryResult ev p) (OrderUnary e)
+    OrderBinaryView ::
+        SizeOrdHas sig g e1 p ->
+        SizeOrdHas sig g e2 q ->
+        SizeOrdView sig g ev (OrderBinaryResult ev p q) (OrderBinary e1 e2)
+    OrderLtView ::
+        SizeOrdHas sig g e (TSizeLt s i j) ->
+        CoHas sig g a i i2 ->
+        CoHas sig g b j j2 ->
+        SizeOrdView sig g ev (TSizeLt s i2 j2) (OrderCast e a b)
+    OrderLeView ::
+        SizeOrdHas sig g e (TSizeLe s i j) ->
+        CoHas sig g a i i2 ->
+        CoHas sig g b j j2 ->
+        SizeOrdView sig g ev (TSizeLe s i2 j2) (OrderCast e a b)
+
+-- | Match the right evidence once.
+sizeOrdView :: SizeOrdHas sig g ev p -> SizeOrdView sig g ev p (OrderClass ev)
+sizeOrdView (SO_Var lookup) = OrderLookupView lookup
+sizeOrdView (SO_CastLt child left right _ _) = OrderLtView child left right
+sizeOrdView (SO_CastLe child left right _ _) = OrderLeView child left right
+sizeOrdView (SO_ReflLe _) = OrderLeafView
+sizeOrdView (SO_ZeroLe _) = OrderLeafView
+sizeOrdView (SO_UpLt _) = OrderLeafView
+sizeOrdView (SO_TransLe left right) = OrderBinaryView left right
+sizeOrdView (SO_TransLt left right) = OrderBinaryView left right
+sizeOrdView (SO_TransLtLe left right) = OrderBinaryView left right
+sizeOrdView (SO_TransLeLt left right) = OrderBinaryView left right
+sizeOrdView (SO_LtToLe child) = OrderUnaryView child
+sizeOrdView (SO_UpMonoLe child) = OrderUnaryView child
+sizeOrdView (SO_UpMonoLt child) = OrderUnaryView child
+sizeOrdView (SO_LtUp child) = OrderUnaryView child
+sizeOrdView (SO_UpLe child) = OrderUnaryView child
+sizeOrdView (SO_MaxL _ _) = OrderLeafView
+sizeOrdView (SO_MaxR _ _) = OrderLeafView
+sizeOrdView (SO_MaxLubLe left right) = OrderBinaryView left right
+sizeOrdView (SO_MaxLubLt left right) = OrderBinaryView left right
+sizeOrdView (SO_FinInf _) = OrderLeafView
+sizeOrdView (SO_LeInf _) = OrderLeafView
+sizeOrdView (SO_ExtZeroLe _) = OrderLeafView
+sizeOrdView (SO_FinMonoLe child) = OrderUnaryView child
+sizeOrdView (SO_FinUnpackLe child) = OrderUnaryView child
+sizeOrdView (SO_FinLt child) = OrderUnaryView child
+sizeOrdView (SO_FinUnpackLt child) = OrderUnaryView child
+sizeOrdView (SO_ExtLtToLe child) = OrderUnaryView child
+sizeOrdView (SO_ExtUpLe child) = OrderUnaryView child
+sizeOrdView (SO_ExtLtToUpLe child) = OrderUnaryView child
+sizeOrdView (SO_ExtMaxLubLe left right) = OrderBinaryView left right
+{-# NOINLINE sizeOrdView #-}
+
 
 -- | Size-ordering evidence predicates are unique in every context @g@.
 sizeOrdUnique :: SizeOrdHas sig g ev p1 -> SizeOrdHas sig g ev p2 -> p1 :~: p2
