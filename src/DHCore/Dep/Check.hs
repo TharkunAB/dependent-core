@@ -4590,8 +4590,20 @@ decFieldMults q (fieldPi : mpis) env (altPi : pis) =
             Just (FieldMultsCons mp rest)
 decFieldMults _ _ _ _ = Nothing
 
+{- Note [Share ordinary alternative synthesis]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The canonical check for a non-cast arm synthesizes the arm and compares its
+type with the canonical alternative type. Reuse that derivation when the
+canonical comparison fails and we check the inferred multiplicities.
+If synthesis fails, trying it again can repeat work at each enclosing case.
+
+For a nominal or representational cast, keep checkFinite's expected-endpoint
+check before computing the runtime kind of the result.
+-}
+
 -- | Check each ordinary alternative at its canonical or inferred product multiplicities.
 checkAltsFinite ::
+    forall {m}.
     SMode m ->
     foreach (sig :: Sig) ->
     CheckRoles sig ->
@@ -4605,16 +4617,25 @@ checkAltsFinite mode sig cr g wg q (alt : alts) (MkCon slots : cs) ts hr r =
      in checkAltsFinite mode sig cr g wg q alts cs ts hr r >>=? \rest ->
             case slotMultsCanonical q slots env of
                 SlotMultsCanon canonPis smCanon ->
-                    case checkFinite mode sig cr g wg alt (galtTyH slots canonPis env hr r) of
-                        Just d -> Just (AltsCons smCanon d rest)
-                        Nothing ->
-                            synthFinite mode sig cr g wg alt >>=? \(SynthM altT d) ->
-                                case Is (extractSlotPis slots altT) of
-                                    Is (Just pis) ->
-                                        decSlotMults q slots env pis >>=? \sm ->
-                                            eqTy altT (galtTyH slots pis env hr r) >>=? \Refl ->
-                                                Just (AltsCons sm d rest)
-                                    Is Nothing -> Nothing
+                    let synthesized = synthFinite mode sig cr g wg alt
+                        fallback :: SynthM m sig g (I.forgetE alt) -> Maybe (AltsOkM m sig g q (I.forgetE alt : I.forgetEs alts) (MkCon slots : cs) ts hr r)
+                        fallback (SynthM altT d) = case Is (extractSlotPis slots altT) of
+                            Is (Just pis) ->
+                                decSlotMults q slots env pis >>=? \sm ->
+                                    eqTy altT (galtTyH slots pis env hr r) >>=? \Refl ->
+                                        Just (AltsCons sm d rest)
+                            Is Nothing -> Nothing
+                        checkCast = case checkFinite mode sig cr g wg alt (galtTyH slots canonPis env hr r) of
+                            Just d -> Just (AltsCons smCanon d rest)
+                            Nothing -> synthesized >>=? fallback
+                     in case alt of
+                            I.ECast{} -> checkCast
+                            I.ECastR{} -> checkCast
+                            _ ->
+                                synthesized >>=? \inferred@(SynthM altT d) ->
+                                    case eqTy (galtTyH slots canonPis env hr r) altT of
+                                        Just Refl -> Just (AltsCons smCanon d rest)
+                                        Nothing -> fallback inferred
 checkAltsFinite _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | Check each retained alternative with the constructor number and scrutinee index.
