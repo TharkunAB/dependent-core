@@ -529,19 +529,23 @@ run_roles() {
   run_check_module 69 "DHCore.Dep.Roles" 0 83 "$ROOT/src/DHCore/Dep/Roles.hs" \
     --dep "$thinning_proof" --dep "$syntax_proof" roleGeTrans notPhantGe rolesLeTrans inferLeastRoles1 \
     paramCtxAccLen belowNominal inferLeastRoles2 \
-    bumpAt bumpVar 'bumpTy+bumpTyAct+bumpApp+bumpKind+bumpTys+bumpExpr+bumpExprs+bumpAppStep' \
+    bumpAt bumpVar 'bumpTy+bumpTyAct+bumpApp+bumpTys+bumpKind+bumpExpr+bumpExprs+bumpRCo+bumpRArgs+bumpSizeSub+bumpRCos+bumpSubMult+bumpCloseCo+bumpAppStep' \
     bumpTy bumpTyAct bumpApp bumpKind bumpTys bumpExpr bumpExprs bumpAppStep \
     bumpAtMono bumpVarMono lookupBumpAt lookupBumpVar \
-    'bumpTyMono+bumpTyActMono+bumpKindMono+bumpTysMono+bumpExprMono+bumpExprsMono' \
+    'bumpTyMono+bumpTyActMono+bumpTysMono+bumpKindMono+bumpExprMono+bumpExprsMono+bumpRCoMono+bumpRArgsMono+bumpSizeSubMono+bumpRCosMono+bumpSubMultMono+bumpCloseCoMono' \
     bumpTyMono bumpTyActMono bumpKindMono bumpTysMono bumpExprMono bumpExprsMono \
     bumpAtLe bumpVarLe stepDeclsMono \
-    bumpCon bumpCons bumpConsMono bumpKinds bumpKindsMono bumpSlots stepDecl stepDecls
+    bumpCon bumpCons bumpConsMono bumpKinds bumpKindsMono bumpSlots stepDecl stepDecls \
+    bumpRCo bumpRArgs bumpSizeSub bumpRCos bumpSubMult bumpCloseCo \
+    bumpRCoMono bumpRArgsMono bumpSizeSubMono bumpRCosMono bumpSubMultMono bumpCloseCoMono \
+    peelApplyKind splitApplyKindsByTys splitApplyKindsByRArgsL splitApplyKindsByRArgsR
   [[ ! -e "$WORK/failed/069" ]] || return 0
   local log="$build_dir/import-selfhost/logs/069.log" name allowed
-  for name in bumpSlotsLe bumpConsLe bumpTyActOk; do
+  for name in bumpSlotsLe bumpConsLe bumpTyActOk bumpTyPairLe bumpEqSlotLe bumpFieldSlotLe; do
     case "$name" in
-      bumpSlotsLe|bumpConsLe) allowed='bumpKindLe@[0-9]+(, bumpTyLe@[0-9]+)?|bumpTyLe@[0-9]+' ;;
+      bumpSlotsLe|bumpConsLe|bumpEqSlotLe) allowed='bumpKindLe@[0-9]+(, bumpTyLe@[0-9]+)?|bumpTyLe@[0-9]+' ;;
       bumpTyActOk) allowed='bumpAppOk@[0-9]+' ;;
+      bumpTyPairLe|bumpFieldSlotLe) allowed='bumpTyLe@[0-9]+' ;;
     esac
     if ! grep -Fq "OK   $name ::" "$log" ||
       ! grep -Fxq "OK   $name: the kernel rejects the changed binding" "$log" ||
