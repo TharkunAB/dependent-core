@@ -145,10 +145,10 @@ import DHCore.Dep.Linear.Usage (
     zeroCtxLen,
  )
 import DHCore.Dep.LocalContext (WfCtx (ExtendCtx), WfEntry (NomEntry, RepEntry, RetEntry, SizeOrdEntry, TermEntry, TypeEntry))
-import DHCore.Dep.Logical.WkInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm)
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), Signed)
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (lowerFresh)
+import DHCore.Dep.ShiftInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm)
 import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Is (Is), LookupAlg, Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), fieldsOfDisjointNonVanilla, lookupAlgUnique, lookupUnique, lookupVal)
 import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftWitnessInst)
 import DHCore.Dep.Syntax (Arg (ArgCo, ArgTy), Co, Expr (..), KTyClass (KClassSort), KType, KVal, Kind (KTy), LevityVal (LevLifted), MatchFlag (Unmatchable), RArg (RANom, RARep, RASizeOrd), RCo, SizeOrdEv, SortTyCon (SortType), TermMode (ModeP), Ty (..), TypeHeadLifted, appendTys (..), applyTyArgs (..), instCo (..), instRCo (..), instTm (..), instTy (..), lowerTy (..), reflect (..), revTys (..), shiftCo (..), shiftE (..), shiftEs (..), shiftRCo (..), shiftSizeOrd (..), shiftTy (..), shiftTys (..), substParamsD (..), tConApp (..), tConSpineAcc (..), tyArgs (..), unmatchableTy (..))

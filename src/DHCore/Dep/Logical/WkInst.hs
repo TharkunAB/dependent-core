@@ -46,10 +46,8 @@ module DHCore.Dep.Logical.WkInst (
     skelWkOk,
 ) where
 
-import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Fresh (FreshTy, freshShiftTy)
-import DHCore.Dep.Lemmas (shiftInstTy)
 import DHCore.Dep.Logical.Skeleton (NoTypeVarCtx (..), skel0 (..), skelShift)
 import DHCore.Dep.Logical.Typing (Level (..), LogicalKind)
 import DHCore.Dep.Logical.Wk (
@@ -66,13 +64,14 @@ import DHCore.Dep.Logical.Wk (
  )
 import DHCore.Dep.Logical.WkTyping (logicalKindWkChain)
 import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs)
-import DHCore.Dep.Reflect (shiftCohRepl, shiftReflect)
+import DHCore.Dep.Reflect (shiftReflect)
 import DHCore.Dep.Retained (mkRetFun (..), shiftRetFun)
+import DHCore.Dep.ShiftInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Sig (RoleTable, Sig, Slot, galtTy (..), galtTyH (..), shiftFieldPis (..), shiftSlotPis (..))
 import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftRevTys, shiftWitnessInst)
 import DHCore.Dep.Syntax (
     Arg (..),
-    Co (..),
+    Co,
     Expr (..),
     KTyClass (..),
     Kind (..),
@@ -80,26 +79,18 @@ import DHCore.Dep.Syntax (
     RCo,
     RetVis,
     TermMode (..),
-    Ty (..),
+    Ty (TCon),
     altTy (..),
-    coerRepl (..),
     instCo (..),
     instRCo (..),
     instTm (..),
     instTy (..),
     lowerTy (..),
     reflect (..),
-    repRepl (..),
     revTys (..),
-    shiftCo (..),
-    shiftE (..),
-    shiftRCo (..),
-    shiftTy (..),
     substParamsD (..),
     tConApp (..),
-    termRepl (..),
     tyArgs (..),
-    unitBody (..),
  )
 import DHCore.Dep.Typing (Entry (..), RolesSig)
 import DHCore.Dep.Weaken (shiftAltTy, shiftGAltTy, shiftGAltTyH)
@@ -126,10 +117,8 @@ Each lemma is an induction on the weakening over one shift equation:
 The shift equations for 'instTy' ('shiftWitnessInst'), 'mkRetFun'
 ('shiftRetFun'), 'tConApp' ('shiftApplyTyArgs'), 'reflect',
 'galtTy', 'altTy', 'substParamsD', 'tyArgs' and 'revTys' exist. The
-equations for 'instTm', 'instCo', 'instRCo' and 'lowerTy' are inline in
-'DHCore.Dep.Weaken.tyWk' and 'DHCore.Dep.Logical.Weaken.logicalHasTypeWk'
-as calls of 'shiftInstTy' at cutoff 'Zero'. This module names them
-('shiftTyInstTm', 'shiftTyInstCo', 'shiftTyInstRCo', 'shiftTyLower').
+equations for 'instTm', 'instCo', 'instRCo' and 'lowerTy' come from
+"DHCore.Dep.ShiftInst".
 
 'wkSlotPisAt' and 'wkFieldPisAt' are the actions of a weakening on the
 field multiplicities of a match alternative. They iterate 'shiftSlotPis'
@@ -141,29 +130,6 @@ clause has the target context @g'@. 'noTypeVarUnInsert' moves
 'NoTypeVarCtx' from the target of an 'Insert' to its source, so 'skelWk'
 takes 'NoTypeVarCtx' of the target only.
 -}
-
--- ---------------------------------------------------------------------------
--- Shift equations of the typing rules
--- ---------------------------------------------------------------------------
-
--- | 'shiftTy' moves into 'instTm'.
-shiftTyInstTm :: foreach (c :: Nat) (b :: Ty) (e :: Expr) -> shiftTy c (instTm b e) :~: instTm (shiftTy (Succ c) b) (shiftE c e)
-shiftTyInstTm c b e = case shiftInstTy Zero c LEZero (termRepl e) b of
-    Refl -> case shiftCohRepl c (CoRefl unitBody) e of Refl -> Refl
-
--- | 'shiftTy' moves into 'instCo'.
-shiftTyInstCo :: foreach (c :: Nat) (b :: Ty) (co :: Co) -> shiftTy c (instCo b co) :~: instCo (shiftTy (Succ c) b) (shiftCo c co)
-shiftTyInstCo c b co = case shiftInstTy Zero c LEZero (coerRepl co) b of Refl -> Refl
-
--- | 'shiftTy' moves into 'instRCo'.
-shiftTyInstRCo :: foreach (c :: Nat) (b :: Ty) (rco :: RCo) -> shiftTy c (instRCo b rco) :~: instRCo (shiftTy (Succ c) b) (shiftRCo c rco)
-shiftTyInstRCo c b rco = case shiftInstTy Zero c LEZero (repRepl rco) b of Refl -> Refl
-
--- | 'shiftTy' moves into 'lowerTy'.
-shiftTyLower :: foreach (c :: Nat) (b :: Ty) -> shiftTy c (lowerTy b) :~: lowerTy (shiftTy (Succ c) b)
-shiftTyLower c b =
-    case shiftInstTy Zero c LEZero (coerRepl (CoRefl TMatchability)) b of
-        Refl -> Refl
 
 -- ---------------------------------------------------------------------------
 -- Weakening against instantiation

@@ -184,11 +184,11 @@ import DHCore.Dep.Linear.Usage (
     zeroCtx (..),
     zeroCtxLen,
  )
-import DHCore.Dep.Logical.WkInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Params (shiftParamsDTy, shiftTyArgs)
 import DHCore.Dep.Prim (PrimLit (LInt), PrimTy (PInt), litType (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained (lowerFresh, shiftRetFun)
+import DHCore.Dep.ShiftInst (shiftTyInstCo, shiftTyInstRCo, shiftTyInstTm, shiftTyLower)
 import DHCore.Dep.Sig (AlgEq (AlgEq), Con (MkCon), Eqn (MkEqn), Is (Is), Is2 (Is2), Lookup, LookupAlg, Sig, Slot (SEq, SEqR, SEx, SField, SPrimField, SSizeOrd), lookupAlgUnique, lookupUnique, lookupVal, slotOrder (..))
 import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftFieldMultsOk, shiftReflect, shiftRevTys, shiftSlotMultsOk, shiftWitnessInst)
 import DHCore.Dep.StrictFields (ErasedSlot (EraseCo, EraseTy, EraseTyArr, EraseTyK), LazySlot (LazyTm))
