@@ -164,13 +164,16 @@ require_provider_mutations() {
 }
 
 # Context and Roles use a larger old-generation growth factor.
+# Typing and Step benefit from delaying compaction of the old generation.
 run_numbered_import() {
   local label=$1 gc_factor=1.25
+  local compact=()
   shift
-  if [[ "$label" == DHCore.Dep.Context || "$label" == DHCore.Dep.Roles ]]; then
-    gc_factor=2
-  fi
-  "$selfhost_importer" +RTS -M10500m "-F$gc_factor" -A4m -RTS --no-eval "$@"
+  case "$label" in
+    DHCore.Dep.Context|DHCore.Dep.Roles) gc_factor=2 ;;
+    DHCore.Dep.Typing|DHCore.Dep.Step) compact=(-c43) ;;
+  esac
+  "$selfhost_importer" +RTS -M10500m "-F$gc_factor" -A4m "${compact[@]}" -RTS --no-eval "$@"
 }
 
 # run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF]... [--show-assumptions] [REQUIRED_BINDINGS...] [--check-only BINDINGS...]
