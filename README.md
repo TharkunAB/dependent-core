@@ -97,7 +97,10 @@ The optional property suite compares checked Boolean programs with an independen
 interpreter. It runs the compiled MicroHs combinators and the serialized,
 superoptimized BLC. The suite also checks which CLI modes accept a primitive
 literal case. It enforces coverage for both Boolean results, ordinary cases,
-let bindings, lambda applications and pair elimination.
+let bindings, lambda applications and pair elimination. It also compares host
+combinators and BLC to the source interpreter and runtime erasure for unboxed
+sums of arity two to five, including nested payload captures and each arity's
+last constructor.
 
 The test packages must use the same compiler as the kernel. If you already
 have a package database with `tasty` and `tasty-quickcheck`, set

@@ -6,19 +6,21 @@ module TestCombProperties (main) where
 import Control.Exception (bracket)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Comb (compileMhs)
+import DHCore.Dep.EraseThm.Step (RTerm (..), evalRTerm)
 import DHCore.Dep.Force (derivSize)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), Signed (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Expr (..), IntWidth (..), SlotTag (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), IntWidth (..), SlotTag (..), TermMode (..), Ty (..), liftedRepTy)
 import DHCoreHost.BLC (
     SuperoptEntryResult (serSuperoptBLC),
     encodeBLCString,
     parseBLCString,
     readBLCBool,
+    rtermToBLC,
     superoptCheckedEntry,
  )
 import DHCoreHost.CheckedEnv (CheckOutcome (..), CheckedEnv, checkAndExtendEnv, initCheckedEnv)
-import DHCoreHost.Combinators (CombModule (..), compileCheckedEntry, fromKernelCombTerm, readCombBool)
+import DHCoreHost.Combinators (CombModule (..), compileCheckedEntry, compileCheckedEntryWithLowering, fromKernelCombTerm, readCombBool)
 import DHCoreHost.OHS (
     DeclKey (..),
     GlobalKey (..),
@@ -51,6 +53,7 @@ data Term
     | Let Int Term Term
     | Apply Int Term Term -- Apply an anonymous function to one argument.
     | Split Int Int Term Term Term -- Bind the two fields of a pair.
+    | SumCase Int Term [(Int, Term)] -- Tag, payload and branches with one binder each.
     deriving (Show)
 
 -- | Evaluate terms with ordinary lexical bindings. Use Nothing for a free name.
@@ -68,6 +71,11 @@ interpret env (Split x y left right body) = do
     a <- interpret env left
     b <- interpret env right
     interpret ((x, a) : (y, b) : env) body
+interpret env (SumCase tag payload arms) = do
+    v <- interpret env payload
+    case drop tag arms of
+        (name, body) : _ -> interpret ((name, v) : env) body
+        [] -> Nothing
 
 sig :: Sig
 sig = [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [SField TMultMany boolTy, SField TMultMany boolTy]]]
@@ -98,6 +106,12 @@ toCore scope (Split x y left right body) = do
     let pair = ECon (Succ Zero) Zero [] [TagTm, TagTm] [] [] [a, b]
         bindFields = ELam ModeP TMultMany boolTy (ELam ModeP TMultMany boolTy arm)
     pure (ECase TMultMany pair boolTy [bindFields])
+toCore scope (SumCase tag payload arms) = do
+    field <- toCore scope payload
+    handlers <- traverse (\(name, body) -> ELam ModeP TMultMany boolTy <$> toCore (name : scope) body) arms
+    let n = length arms
+        injected = EUSum (replicate n liftedRepTy) (replicate n boolTy) (toNat tag) field
+    pure (ECaseUSum injected boolTy handlers)
 
 -- | Generate closed terms. Divide the budget before adding subterms.
 genTerm :: [Int] -> Int -> Gen Term
@@ -142,6 +156,28 @@ shrinkTerm (Split x y left right body) =
         ++ [Split x y t right body | t <- shrinkTerm left]
         ++ [Split x y left t body | t <- shrinkTerm right]
         ++ [Split x y left right t | t <- shrinkTerm body]
+shrinkTerm (SumCase tag payload arms) =
+    [SumCase tag field arms | field <- shrinkTerm payload]
+        ++ [ SumCase tag payload (take i arms ++ ((name, arm) : drop (i + 1) arms))
+           | (i, (name, body)) <- zip [0 ..] arms
+           , arm <- shrinkTerm body
+           ]
+
+-- | Generate a sum case with several well-typed branches and room for captures.
+genSumCase :: [Int] -> Int -> Gen Term
+genSumCase scope budget = do
+    arity <- chooseInt (2, 5)
+    tag <- chooseInt (0, arity - 1)
+    payload <- subterm scope
+    arms <- vectorOf arity ((,) binder <$> subterm (binder : scope))
+    pure (SumCase tag payload arms)
+  where
+    binder = length scope
+    subterm names =
+        frequency $
+            [(3, genTerm names (budget `div` 3))]
+                ++ [(3, elements (map Use names)) | not (null names)]
+                ++ [(2, genSumCase names (budget `div` 3)) | budget > 2]
 
 -- | Admit the exact expression to the checked environment used by the tools.
 checkedEntry :: Expr -> Either String CheckedEnv
@@ -204,6 +240,61 @@ checkResult term expected =
         result <- superoptCheckedEntry env "entry"
         blc <- parseBLCString (encodeBLCString (serSuperoptBLC result))
         fst <$> readBLCBool fuel blc
+
+-- | Compare the unchanged runtime erasure and both host encoders with named evaluation.
+propUnboxedSums :: Property
+propUnboxedSums =
+    checkCoverage $
+        forAllShrink genProbe shrinkCase $ \(outer, sumCase) ->
+            let env = [(0, outer)]
+                term = Let 0 (Boolean outer) sumCase
+             in case (sumCase, interpret [] term) of
+                    (SumCase tag payload arms, Just expected) ->
+                        let arity = length arms
+                            nestedCapture = captures payload || any (captures . snd) arms
+                            distinguishes = case interpret env payload of
+                                Nothing -> False
+                                Just v ->
+                                    or
+                                        [ interpret ((name, v) : env) body == Just (not expected)
+                                        | (i, (name, body)) <- zip [0 ..] arms
+                                        , i /= tag
+                                        ]
+                         in foldr (coverArity arity tag) id [2 .. 5]
+                                . cover 22 expected "True"
+                                . cover 22 (not expected) "False"
+                                . cover 18 (tag == arity - 1) "last constructor"
+                                . cover 20 (case payload of Use 0 -> True; _ -> False) "captured payload"
+                                . cover 12 nestedCapture "nested sum with captured payload"
+                                . cover 28 distinguishes "different alternative result"
+                                $ execute term expected
+                    _ -> counterexample "generated an invalid sum case" False
+  where
+    genProbe = sized (\size -> (,) <$> arbitrary <*> genSumCase [0] (max 3 (min 12 size)))
+    shrinkCase (outer, term) = [(b, term) | b <- shrink outer] ++ [(outer, t) | t <- shrinkTerm term]
+    coverArity arity tag n rest =
+        cover 14 (arity == n) ("arity " ++ show n)
+            . cover 3 (arity == n && tag == n - 1) ("last tag at arity " ++ show n)
+            . rest
+    captures (SumCase _ (Use _) _) = True
+    captures _ = False
+    execute term expected = case compileCase term of
+        Left why -> counterexample why False
+        Right (comb, reference, lowering) ->
+            let expectedRuntime = RCon (Succ Zero) (if expected then Succ Zero else Zero) [] []
+             in conjoin
+                    [ counterexample "original erased reference" $ evalRTerm (toNat fuel) reference === Just expectedRuntime
+                    , counterexample "host combinators" $ (fst <$> readCombBool fuel comb) === Right (Just expected)
+                    , counterexample "serialized BLC" $ readBLC lowering === Right (Just expected)
+                    ]
+    compileCase term = do
+        expr <- maybe (Left "generated an open term") Right (toCore [] term)
+        checked <- checkedEntry expr
+        compileCheckedEntryWithLowering checked "entry"
+    readBLC lowering = do
+        code <- rtermToBLC sig lowering
+        decoded <- parseBLCString (encodeBLCString code)
+        fst <$> readBLCBool fuel decoded
 
 {- | The literal-free backends must reject a checked literal case. The host
 combinator backend supports the same input and must select the correct arm.
@@ -285,6 +376,7 @@ main = do
             "Checked executable translation"
             [ testProperty "independent Boolean interpretation" propCompilation
             , testProperty "field and lexical binder order" propBindingOrder
+            , testProperty "unboxed sum arity and captures" propUnboxedSums
             , testProperty "literal case boundary" (once (conjoin (map propLiteralBoundary [False, True])))
             , testProperty "literal case CLI flags" (propCliBoundary (takeDirectory self </> "dhcore-comb"))
             ]
