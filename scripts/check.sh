@@ -482,6 +482,23 @@ check_dep_reject() {
   fi
 }
 
+check_omit_default() {
+  local lvl dir importer_log
+  for lvl in $(ex_opts 0 2); do
+    dir="$build_dir/omit-default-O$lvl"
+    mkdir -p "$dir"
+    importer_log=$(timeout 30 "$build_dir/dhcore-import-dep" "$ohs_libdir" "$dir/import" "$lvl" \
+      "$ROOT/importer/examples/DepOmitDefault.hs" omit)
+    grep -q '^SKIP choose (assumed ' <<<"$importer_log" || { echo "$importer_log"; return 1; }
+    timeout 30 "$build_dir/dhcore-export" --omit "$ohs_libdir" "$dir/export" "$lvl" \
+      "$ROOT/importer/examples/DepOmitDefault.hs" "$dir/input.ohs"
+    timeout 30 "$build_dir/dhcore-check" --write-checked "$dir/checked.ohs" "$dir/input.ohs" both
+    expect_ohs_reject "$dir/reject.log" 'depends on assumed binding: DepOmitDefault.choose' \
+      timeout 30 "$build_dir/dhcore-comb" --format eval --entry plainA "$dir/checked.ohs"
+  done
+  echo "PASS DepOmitDefault.hs"
+}
+
 check_dep_eq() {
   local depeq
   # shellcheck disable=SC2046
@@ -1429,6 +1446,7 @@ check_index_selector() {
 }
 
 check_raw_checks() {
+  timeout 30 "$build_dir/raw-checks" --omit
   "$build_dir/raw-checks" "$ohs_libdir" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs" "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$ROOT/importer/examples/LocalGroups.hs" "$build_dir/scoped-selector-import" "$ROOT/importer/examples/IndexSelector.hs" "$build_dir/withheld-raw-input" "$ROOT/importer/examples/DepWithheldUp.hs" "$ROOT/importer/examples/DepWithheldUn.hs" "$ROOT/importer/examples/DepWithheldUnClient.hs" "$build_dir/raw11g-input" "$ROOT/importer/examples/DepIndexAlias.hs" "$ROOT/importer/examples/DepInlineHelperAxiom.hs" "$ROOT/importer/examples/DepGlobalTermVar.hs"
 }
 
@@ -3878,6 +3896,7 @@ batch_add "surface-rt-export-DepPrimOps" export_surface_rt_one DepPrimOps
 batch_add "surface-rt-export-DepUnboxed" export_surface_rt_one DepUnboxed
 batch_add "surface-rt-export-DepLevity" export_surface_rt_one DepLevity
 batch_add "raw-checks" check_raw_checks
+batch_add "omit-default" check_omit_default
 batch_add "primops-recognize" check_primops_recognize
 batch_add "unboxed-recognize" check_unboxed_recognize
 batch_add "iota-emit" check_iota_emit

@@ -41,6 +41,8 @@ import GHC.Core (noUnfolding)
 import qualified GHC.Core as Core
 import GHC.Core.Coercion (Role (Nominal))
 import GHC.Core.Coercion.Axiom (coAxiomName, coAxiomRole)
+import GHC.Core.FVs (exprFreeVars)
+import GHC.Core.Make (pAT_ERROR_ID)
 import GHC.Core.TyCo.Compare (eqType)
 import GHC.Core.TyCon (closedFamilyTyConCoAxiom_maybe, tyConName)
 import qualified GHC.Data.OsPath as OsPath
@@ -80,6 +82,7 @@ import GHC.Types.SourceFile (HscSource (HsSrcFile))
 import GHC.Types.TyThing (TyThing (..))
 import GHC.Types.TypeEnv (lookupTypeEnv, plusTypeEnv, typeEnvFromEntities, typeEnvIds)
 import GHC.Types.Var (Var, setIdDetails, setVarType, varType)
+import GHC.Types.Var.Set (elemVarSet)
 import GHC.Unit.External (eps_PTE)
 import GHC.Unit.Home.ModInfo (hm_details)
 import GHC.Unit.Home.PackageTable (concatHpt)
@@ -532,9 +535,9 @@ staleUpstreamIds deps cc =
     , not (null missing)
     ]
 
-{- | Drop the alternatives whose right-hand side is a pattern-match failure
-(@patError@ or a join point wrapping @patError@), as GHC drops the
-alternatives that it proves impossible.
+{- | Present pattern-match failure alternatives as absent for the importer's
+contradiction checks. Keep explicit alternatives if a surviving default would
+cover them after deletion.
 -}
 omitBind :: [Var] -> Core.CoreBind -> Core.CoreBind
 omitBind fvs (Core.NonRec b e) = Core.NonRec b (omitFailing fvs e)
@@ -545,17 +548,24 @@ omitFailing :: [Var] -> Core.CoreExpr -> Core.CoreExpr
 omitFailing fvs expr = case expr of
     Core.App f a -> Core.App (omitFailing fvs f) (omitFailing fvs a)
     Core.Lam b e -> Core.Lam b (omitFailing fvs e)
-    Core.Let (Core.NonRec b rhs) e
-        | isPatErrorJoin rhs -> omitFailing (b : fvs) e
+    Core.Let bind@(Core.NonRec b rhs) e
+        | isPatErrorJoin rhs ->
+            let e' = omitFailing (b : fvs) e
+             in if b `elemVarSet` exprFreeVars e' then Core.Let bind e' else e'
     Core.Let bind e -> Core.Let (omitBind fvs bind) (omitFailing fvs e)
     Core.Case s b t alts ->
-        Core.Case (omitFailing fvs s) b t [Core.Alt c bs (omitFailing fvs rhs) | Core.Alt c bs rhs <- alts, not (failing rhs)]
+        Core.Case (omitFailing fvs s) b t [Core.Alt c bs (omitFailing fvs rhs) | Core.Alt c bs rhs <- alts, keep c rhs]
+      where
+        liveDefault = case alts of
+            Core.Alt Core.DEFAULT _ rhs : _ -> not (failing rhs)
+            _ -> False
+        keep c rhs = (liveDefault && c /= Core.DEFAULT) || not (failing rhs)
     Core.Cast e co -> Core.Cast (omitFailing fvs e) co
     Core.Tick t e -> Core.Tick t (omitFailing fvs e)
     _ -> expr
   where
     isPatError (Core.Case s _ _ []) = case Core.collectArgs s of
-        (Core.Var v, _) -> getOccString v == "patError"
+        (Core.Var v, _) -> v == pAT_ERROR_ID
         _ -> False
     isPatError _ = False
     isPatErrorJoin (Core.Lam _ rhs) = isPatErrorJoin rhs

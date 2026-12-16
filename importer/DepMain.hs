@@ -19,8 +19,9 @@ With @mutate@, the program changes each binding before the check
 binding with the GHC type. This mode tests that the kernel finds errors in
 real dependent Core.
 
-With @omit@, the program drops failing (@patError@) alternatives before
-translation to exercise omitted-alternative checking.
+With @omit@, the program drops recognized pattern-match failures before
+translation to exercise omitted-alternative checking. It keeps explicit
+failing alternatives when a surviving default would cover them.
 
 With @--check-logical@, the program also runs the recognizer of the logical
 fragment ('recognizeLogicalBinding') on each checked binding. It marks the

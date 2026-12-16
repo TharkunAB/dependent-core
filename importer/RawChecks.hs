@@ -13,6 +13,7 @@ import qualified RawFunCoherence
 import qualified RawLocalGroup
 import qualified RawMatch
 import qualified RawNativeSolo
+import qualified RawOmit
 import qualified RawPrimitiveCast
 import qualified RawPrimitiveIndex
 import qualified RawRetainedFix
@@ -33,6 +34,7 @@ main :: IO ()
 main = do
     args <- getArgs
     case args of
+        ["--omit"] -> RawOmit.run
         ("--native-solo" : rest) -> TestNativeSolo.run rest
         ("--native-solo-core" : rest) -> RawNativeSolo.run rest
         ("--native-state-return" : rest) -> RawStateReturn.run rest
