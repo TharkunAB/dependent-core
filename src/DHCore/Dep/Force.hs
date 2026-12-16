@@ -20,6 +20,8 @@ module DHCore.Dep.Force (
     subMultSize (..),
     kindSize (..),
     runtimeTypeSize (..),
+    sizeOrdSize,
+    sizeSubSize,
     rolesOkSize (..),
 ) where
 
@@ -478,6 +480,7 @@ isSizeOrdPredSize :: IsSizeOrdPred p -> Int
 isSizeOrdPredSize ISOPLt = 1
 isSizeOrdPredSize ISOPLe = 1
 
+-- | Force a size ordering derivation and return its rule count.
 sizeOrdSize :: SizeOrdHas sig g ev p -> Int
 sizeOrdSize (SO_Var l) = 1 + entrySize l
 sizeOrdSize (SO_CastLt d c1 c2 k1 k2) = 1 + sizeOrdSize d + coSize c1 + coSize c2 + kindSize k1 + kindSize k2
@@ -510,6 +513,7 @@ sizeOrdSize (SO_ExtUpLe d) = 1 + sizeOrdSize d
 sizeOrdSize (SO_ExtLtToUpLe d) = 1 + sizeOrdSize d
 sizeOrdSize (SO_ExtMaxLubLe d1 d2) = 1 + sizeOrdSize d1 + sizeOrdSize d2
 
+-- | Force a size subtyping derivation and return its rule count.
 sizeSubSize :: SizeSubHas sig g sc a b -> Int
 sizeSubSize (SSubVarEv l) = 1 + entrySize l
 sizeSubSize (SSubCast d c ka1 ka2 kb2) = 1 + sizeSubSize d + coSize c + kindSize ka1 + kindSize ka2 + kindSize kb2

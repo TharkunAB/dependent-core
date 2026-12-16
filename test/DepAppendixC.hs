@@ -13,7 +13,7 @@ import DHCore.Dep.Complete (ClosedFunSpine (..), completeKCo)
 import DHCore.Dep.Context (Insert (..), Is (..), NoCoer (..), Relax (..))
 import DHCore.Dep.EraseThm.Step (RStep (..), RTerm (RApp, RLam), eraseTerm)
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
-import DHCore.Dep.Force (coSize, derivSize, kindSize, rcoSize, runtimeTypeSize)
+import DHCore.Dep.Force (coSize, derivSize, kindSize, rcoSize, runtimeTypeSize, sizeOrdSize, sizeSubSize)
 import DHCore.Dep.Fresh (Neq (..), fCoCoRefl, fEEMatch, fEETApp, fEETLam, fKKTy, fKKType, fRCoRCoNew, fTyTCon, fTyTMatchability, fTyTMultMany, fTyTTm, fTyTypeHeadLifted, fTyVar, fTysNil)
 import DHCore.Dep.Indexed qualified as I
 import DHCore.Dep.Linear.TypedUsage (checkTypedUsageClosed)
@@ -40,6 +40,7 @@ import DHCore.Dep.Syntax (
     RArg (..),
     RCo (..),
     RetVis (..),
+    SizeOrdEv (SOrdReflLe),
     SizeSort (..),
     SortTyCon (..),
     TermMode (..),
@@ -50,8 +51,10 @@ import DHCore.Dep.Syntax (
     reflect,
     shiftE,
     tArrLifted,
+    unitBody,
     unreflect,
  )
+import qualified DHCore.Dep.Syntax as Syntax (SizeSubEv (SubRefl, SubTrans))
 import DHCore.Dep.Typing (
     Apart (..),
     CoArgs (..),
@@ -74,6 +77,8 @@ import DHCore.Dep.Typing (
     RolesSig,
     RuntimeType (..),
     SameKindTag (..),
+    SizeOrdHas (SO_ReflLe),
+    SizeSubHas (SSubRefl, SSubTrans),
     Slot (..),
     SlotsOkM (..),
     SomeRuntimeType (..),
@@ -1535,6 +1540,8 @@ vecSubstSize (VSCons _ hit rest) =
             HitCoer _ hc -> coSize hc
             HitRep _ hr -> rcoSize hr
             HitTypeR _ hk hd -> kindSize hk + derivSize hd
+            HitSizeOrd _ d -> sizeOrdSize d
+            HitSizeSub _ d -> sizeSubSize d
      in 1 + h + vecSubstSize rest
 
 -- | Force Lemmas C.21–C.23, C.27, and C.28 on snoc-ordered 'TeleCevOk' and lengths.
@@ -1949,7 +1956,32 @@ testVecSubst =
                 (EVar (Succ (Succ Zero)))
                 exprBridge
                 (TyVarR (EThere (EThere EHere)))
+        sizeOrdVec ::
+            VecSubstOk [] []
+                [MkSubItem (RASizeOrd (SOrdReflLe SortSize TSize0)) (ETy unitBody)]
+                [ESizeOrd (TSizeLe SortSize TSize0 TSize0)]
+        sizeOrdVec =
+            VSCons
+                (Is (ESizeOrd (TSizeLe SortSize TSize0 TSize0)))
+                (HitSizeOrd (Is (SOrdReflLe SortSize TSize0)) (SO_ReflLe KSize0))
+                VSNil
+        sizeSubVec ::
+            VecSubstOk [] []
+                [ MkSubItem (RASizeSub (Syntax.SubTrans (Syntax.SubRefl TMatchability) (Syntax.SubRefl TMatchability))) (ETy unitBody)
+                , MkSubItem (RASizeOrd (SOrdReflLe SortSize TSize0)) (ETy unitBody)
+                ]
+                [ESizeSub TMatchability TMatchability, ESizeOrd (TSizeLe SortSize TSize0 TSize0)]
+        sizeSubVec =
+            VSCons
+                (Is (ESizeSub TMatchability TMatchability))
+                ( HitSizeSub
+                    (Is (Syntax.SubTrans (Syntax.SubRefl TMatchability) (Syntax.SubRefl TMatchability)))
+                    (SSubTrans (SSubRefl KMatchability) (SSubRefl KMatchability))
+                )
+                sizeOrdVec
      in lenOk
+            && vecSubstSize sizeOrdVec == 4
+            && vecSubstSize sizeSubVec == 10
             && wfKindSize wkRes > 0
             && kindSize hkRes > 0
             && derivSize htRes > 0
