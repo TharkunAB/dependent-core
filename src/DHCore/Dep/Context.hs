@@ -216,12 +216,63 @@ sizeOnlyNoRet [] SCNil l = case l of {}
 sizeOnlyNoRet (_ : g') (SCCons sc) (EThere l') = case entryAt g' l' of
     Is (ERet _) -> sizeOnlyNoRet g' sc l'
 
+{- Note [Lookup in a size-only context]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Check the shift equation for the concrete size entry once. The lookup
+induction uses a variable entry and a proof that shifting it is the identity.
+StableEntry keeps the concrete shift out of the type at the specialization.
+Keep the adapters separate so the simplifier does not copy the proof into
+both branches. The successor branch still inspects the selected entry.
+-}
+
+-- | A context with the same entry at every position.
+type Uniform :: Entry -> List Entry -> Type
+data Uniform e g where
+    UNil :: Uniform e []
+    UCons :: Uniform e g -> Uniform e (e : g)
+
+-- | An entry with an explicit proof that a shift preserves it.
+type StableEntry :: Entry -> Type
+data StableEntry e where
+    StableEntry :: (shiftEntry Zero e :~: e) -> StableEntry e
+
+-- | Identify the lookup result using the given equality for a shift.
+uniformLookup :: StableEntry e -> Uniform e g -> LookupEntry g x a -> a :~: e
+uniformLookup _ UNil l = case l of {}
+uniformLookup stable (UCons _) EHere = case stable of
+    StableEntry shiftEq -> shiftEq
+uniformLookup stable (UCons tailUniform) (EThere below) =
+    case uniformLookup stable tailUniform below of
+        Refl -> case stable of
+            StableEntry shiftEq -> shiftEq
+
+-- | Convert a size-only context to a uniform context.
+sizeOnlyUniform :: foreach (g :: List Entry) -> SizeOnlyCtx g -> Uniform (EType (KVal TSize)) g
+sizeOnlyUniform [] SCNil = UNil
+sizeOnlyUniform (_ : g) (SCCons below) = UCons (sizeOnlyUniform g below)
+
+-- | Shifting the size-only entry leaves that entry unchanged.
+shiftSizeEntry :: shiftEntry Zero (EType (KVal TSize)) :~: EType (KVal TSize)
+shiftSizeEntry = Refl
+{-# NOINLINE shiftSizeEntry #-}
+
+-- | The stability proof with the concrete shift hidden from consumers.
+sizeStable :: StableEntry (EType (KVal TSize))
+sizeStable = StableEntry shiftSizeEntry
+{-# NOINLINE sizeStable #-}
+
+-- | Recover the kind of a size-only context entry.
+uniformSizeLookupKind :: foreach (g :: List Entry) -> SizeOnlyCtx g -> LookupEntry g x (EType k) -> k :~: KVal TSize
+uniformSizeLookupKind g sc l = case uniformLookup sizeStable (sizeOnlyUniform g sc) l of
+    Refl -> Refl
+{-# NOINLINE uniformSizeLookupKind #-}
+
 -- | Every type variable in a size-only context has kind @KVal TSize@.
 sizeOnlyTypeLookup :: foreach (g :: List Entry) -> SizeOnlyCtx g -> LookupEntry g x (EType k) -> k :~: KVal TSize
 sizeOnlyTypeLookup [] SCNil l = case l of {}
-sizeOnlyTypeLookup (_ : _) (SCCons _) EHere = Refl
-sizeOnlyTypeLookup (_ : g') (SCCons sc) (EThere l') = case entryAt g' l' of
-    Is (EType _) -> case sizeOnlyTypeLookup g' sc l' of Refl -> Refl
+sizeOnlyTypeLookup g@(_ : _) sc@(SCCons _) l@EHere = uniformSizeLookupKind g sc l
+sizeOnlyTypeLookup g@(_ : g') sc@(SCCons _) l@(EThere below) = case entryAt g' below of
+    Is (EType _) -> uniformSizeLookupKind g sc l
 
 -- | A size-only context has no relevant type variable entries.
 sizeOnlyNoTypeR :: foreach (g :: List Entry) -> SizeOnlyCtx g -> LookupEntry g x (ETypeR a) -> b
