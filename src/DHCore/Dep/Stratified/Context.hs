@@ -16,6 +16,7 @@ module DHCore.Dep.Stratified.Context (
     substLevelGivens (..),
     evalSubstLevel,
     instantiateLevelLe,
+    instantiateContextLevelLe,
     instantiateModeContext,
     substStratCode,
     CodeAtBound (..),
@@ -27,7 +28,7 @@ import Data.Kind (Type)
 import Data.Logic.Adjoint.Level.Dependent (
     LevelEnv (..),
     LevelExpr (..),
-    LevelLe,
+    LevelLe (..),
     StratCode (..),
     evalLevel (..),
     leMaxL,
@@ -134,6 +135,60 @@ substLevelGivens :: LevelExpr -> [ModeAnn mode LevelBound] -> [ModeAnn mode Leve
 substLevelGivens _ [] = []
 substLevelGivens t (MkModeAnn m (LevelBound u v) : gs) =
     MkModeAnn m (LevelBound (substLevel t u) (substLevel t v)) : substLevelGivens t gs
+
+-- | Keep the position of a Given when instantiating the level context.
+substLevelGiven ::
+    foreach (t :: LevelExpr) (gs :: [ModeAnn mode LevelBound]) ->
+    LevelGiven gs u v ->
+    LevelGiven (substLevelGivens t gs) (substLevel t u) (substLevel t v)
+substLevelGiven _ (MkModeAnn _ (LevelBound _ _) : _) LevelHere = LevelHere
+substLevelGiven t (MkModeAnn _ (LevelBound _ _) : gs) (LevelThere g) =
+    LevelThere (substLevelGiven t gs g)
+
+-- | Substitute in an unconditional bound by preserving its derivation rules.
+substLevelLe ::
+    foreach (t :: LevelExpr) (u :: LevelExpr) (v :: LevelExpr) ->
+    LevelLe u v -> LevelLe (substLevel t u) (substLevel t v)
+substLevelLe t u v proof = case proof of
+    LLRefl -> LLRefl
+    LLZero -> LLZero
+    LLUp -> LLUp
+    LLTrans mid p q ->
+        LLTrans (substLevel t mid) (substLevelLe t u mid p) (substLevelLe t mid v q)
+    LLUpMono p -> case u of
+        LUp u' -> case v of
+            LUp v' -> LLUpMono (substLevelLe t u' v' p)
+    LLUpCancel p -> LLUpCancel (substLevelLe t (LUp u) (LUp v) p)
+    LLMaxL -> case v of
+        LMax _ _ -> LLMaxL
+    LLMaxR -> case v of
+        LMax _ _ -> LLMaxR
+    LLMaxLub p q -> case u of
+        LMax l r -> LLMaxLub (substLevelLe t l v p) (substLevelLe t r v q)
+    LLUpMaxDist -> case u of
+        LUp (LMax _ _) -> LLUpMaxDist
+
+-- | Instantiate a derivation so its bound can be reused before selecting a valuation.
+instantiateContextLevelLe ::
+    foreach (t :: LevelExpr) (gs :: [ModeAnn mode LevelBound]) ->
+    foreach (u :: LevelExpr) (v :: LevelExpr) ->
+    ContextLevelLe gs u v ->
+    ContextLevelLe (substLevelGivens t gs) (substLevel t u) (substLevel t v)
+instantiateContextLevelLe t gs u v proof = case proof of
+    CLGiven g -> CLGiven (substLevelGiven t gs g)
+    CLUniversal p -> CLUniversal (substLevelLe t u v p)
+    CLTrans mid p q ->
+        CLTrans
+            (substLevel t mid)
+            (instantiateContextLevelLe t gs u mid p)
+            (instantiateContextLevelLe t gs mid v q)
+    CLUpMono p -> case u of
+        LUp u' -> case v of
+            LUp v' -> CLUpMono (instantiateContextLevelLe t gs u' v' p)
+    CLUpCancel p -> CLUpCancel (instantiateContextLevelLe t gs (LUp u) (LUp v) p)
+    CLMaxLub p q -> case u of
+        LMax l r ->
+            CLMaxLub (instantiateContextLevelLe t gs l v p) (instantiateContextLevelLe t gs r v q)
 
 -- | Interpret a substituted expression by extending its valuation at the binder.
 evalSubstLevel ::
