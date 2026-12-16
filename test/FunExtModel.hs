@@ -3,11 +3,11 @@
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -freduction-depth=500 -Werror=incomplete-patterns -Wunused-imports -Werror #-}
 
-{- | Unit, theorem-execution, and negative-control tests for the consistency-free
+{- | Runtime checks and type-checking controls for the consistency-free
 semantic model of function extensionality ("DHCore.Dep.FunExt.*").
 
-All proof terms are constructed and forced at runtime without importing any
-consistency-dependent module.
+The runtime examples inspect semantic witnesses. The unused refutation
+bindings check theorem types with impossible premises during compilation.
 -}
 module FunExtModel (funExtModelTests, main) where
 
@@ -226,13 +226,14 @@ testClosedEraseAndIdxEq =
              in pure (okObs && okBool)
 
 --------------------------------------------------------------------------------
--- Test 2: World and TyEq (pushout, strengthening, apartness refutation)
+-- Test 2: World pushout and TyEq strengthening
 --------------------------------------------------------------------------------
 
 testWorldAndTyEq :: IO Bool
 testWorldAndTyEq =
     let refuteApart :: TyEq sigF [] (TPro dBool Zero [] []) (TPro dBool (Succ Zero) [] []) -> Void
         refuteApart eq = tyEqRefutesApart sigF [] (TPro dBool Zero [] []) (TPro dBool (Succ Zero) [] []) eq (ApartPro (NeqLt (LESucc LEZero)))
+        -- GHC checks the refutation at its impossible premise type.
         _ = refuteApart
      in case worldWkPushout sigF [] [] [] [] [] WEmpty WWId WWId of
             MkWorldPushout _ _ _ _ _ _ ->
@@ -270,6 +271,7 @@ testSemRelAndEmpty =
         checkEmptySem = semRelEmptyVoid emptyDecl
         checkEmptyClosed :: foreach (e :: Expr) -> FHasType sigF [] [] e (TCon dEmpty) -> Void
         checkEmptyClosed e de = funExtEmptyConsistent sigF dEmpty e emptyDecl de
+        -- GHC checks these refutations during compilation.
         _ = (checkEmptySem, checkEmptyClosed)
      in case fundTerm sigF [] [] [] [] [] [] [] emptyToBool (TArr ModeL (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TCon dEmpty) (TCon dBool)) fEmptyToBool CPModeId (CPId WEmpty WWId) of
             MkFundTermRes _ _ _ (MkSemRel _ Refl srAt) -> case srAt of
@@ -508,6 +510,7 @@ testCorollaries =
         checkApartCo co t1 t2 fc ap = funExtRefutesClosedApart sigF co t1 t2 fc ap
         checkApartRCo :: foreach (rco :: RCo) (t1 :: Ty) (t2 :: Ty) -> FRCoHas sigF [] [] rco t1 t2 -> Apart t1 t2 -> Void
         checkApartRCo rco t1 t2 fr ap = funExtRefutesClosedApartR sigF rco t1 t2 fr ap
+        -- GHC checks these refutations during compilation.
         _ = (checkApartCo, checkApartRCo)
      in pure (okBool && okNat && okCo)
 
@@ -843,8 +846,8 @@ funExtModelTests = do
     results <-
         sequence
             [ runCheck "ClosedErase + IdxEq" testClosedEraseAndIdxEq
-            , runCheck "World + TyEq + apartness refutation" testWorldAndTyEq
-            , runCheck "SemRel + Empty ->L Bool" testSemRelAndEmpty
+            , runCheck "World pushout and TyEq strengthening" testWorldAndTyEq
+            , runCheck "SemRel arrow from Empty to Bool" testSemRelAndEmpty
             , runCheck "Overlay controls (G1-R, R7, Q1=(B), R-Dep)" testOverlayControls
             , runCheck "FixUnfold open identities (natFixN, natFixR)" testFixUnfold
             , runCheck "Corollaries 2-3 (Bool, FTyFixNat Nat, Co/RCo soundness)" testCorollaries

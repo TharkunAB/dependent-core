@@ -11,7 +11,7 @@
 for fragment F of function extensionality, together with the standalone
 Stage B @CFunExt@ semantic step 'funExtSemStep'.
 
-See Note [Fundamental lemma T-sem and Stage B CFunExt hook].
+See Note [Fundamental lemma T-sem and standalone Stage B step].
 -}
 module DHCore.Dep.FunExt.Fundamental (
     -- * R-Dep masking and closing-pair alignment
@@ -36,7 +36,7 @@ module DHCore.Dep.FunExt.Fundamental (
     actTyThinConApp,
     actTyThinShiftN,
 
-    -- * Fundamental lemma T-sem and Stage B CFunExt hook
+    -- * Fundamental lemma T-sem and standalone Stage B step
     FundTermRes (..),
     fundTerm,
     fundCo,
@@ -465,7 +465,7 @@ import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void, absurd)
 import GHC.List (List)
 
-{- Note [Fundamental lemma T-sem and Stage B CFunExt hook]
+{- Note [Fundamental lemma T-sem and standalone Stage B step]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 This module proves the consistency-free Fundamental Lemma @T-sem@ for the
 fragment-F overlay ("DHCore.Dep.FunExt.Overlay"), following the split of
@@ -485,8 +485,8 @@ logical terms and coercion/kinding derivations:
        * Peano recursors ('FTyFixNat', 'FTyFixNatR') recurse structurally on
          the numeral @n :: Nat@ via non-mutual helper loops, using
          "DHCore.Dep.FunExt.FixUnfold" for open unrolling.
-  3. Stage B hook ('funExtSemStep'): proves @TyEq@ on @D1 ->L D2@ directly
-     from 'FCoFunExtPremise' so Stage B wires @CFunExt@ in one line.
+  3. The standalone Stage B step ('funExtSemStep') proves @TyEq@ on
+     @D1 ->L D2@ from 'FCoFunExtPremise'.
   4. Corollaries 1 through 3: empty consistency, canonical Boolean erasures,
      closed coercion soundness, and full @Apart@ refutation in every world.
 -}
@@ -7255,9 +7255,8 @@ fundRCo sig g mctx w0 w th sl1 sl2 (RCoField Zero _ _ _ _ r0) _ _ (FRCFieldEq _ 
 {- | Standalone semantic step for Stage B @CFunExt@: given a 'FCoFunExtPremise'
 containing a pointwise equality proof @p :: Pi_L (x :: D1). f x :~: g x@ at
 closed ground datatypes @D1, D2@, produces @TyEq sig w f' g'@ at the logical
-function index kind @KTy (D1 ->L D2)@. Once Stage B adds @CoFunExt@ /
-@CFunExt@ to "DHCore.Dep.Syntax" and "DHCore.Dep.Typing", wiring one constructor
-into 'FCoHas' and calling 'funExtSemStep' in 'fundCo' completes Stage B.
+function index kind @KTy (D1 ->L D2)@. The ordinary coercion checker rejects
+raw @CoFunExt@. This step takes the separate premise bundle directly.
 -}
 funExtSemStep ::
     foreach

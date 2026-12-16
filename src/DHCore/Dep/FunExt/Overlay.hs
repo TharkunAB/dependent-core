@@ -8,8 +8,9 @@
 {- | Consistency-free fragment-F overlay over 'HasKind', 'HasType', 'CoHas',
 and 'RCoHas' for function extensionality, implementing R1 through R9, LAD
 items 1 through 10 (including Inv / item 6), G1-R, R-Dep, binder-finiteness
-rows (i) through (iv), Q1 decision (B), 'ELet', 'LTyFixNat', 'LTyFixNatR',
-and the Stage B 'CFunExt' hook slot.
+rows (i) through (iv), Q1 decision (B), and the logical forms 'ELet',
+'LTyFixNat' and 'LTyFixNatR'. This module also defines the premises for the
+standalone Stage B semantic step.
 
 See Note [Fragment-F overlay and Q1 decision (B)].
 -}
@@ -229,9 +230,9 @@ the restrictions required by the semantic consistency model:
      (marking @ih@ finite when the fixed point is finite and @x@ is @ModeL@)
      remains a possible future widening if real Core places a recursive
      result at a logical position.
- 10. Stage B plug-in slot: 'FCFunExtSlot' records the exact premises of the
-     planned @CFunExt@ rule without modifying "DHCore.Dep.Syntax" or
-     "DHCore.Dep.Typing" yet.
+ 10. 'FCoFunExtPremise' supplies the premises of the standalone Stage B
+     semantic step. "DHCore.Dep.Syntax" includes raw @CoFunExt@ syntax.
+     The ordinary coercion checker rejects that syntax.
 -}
 
 --------------------------------------------------------------------------------
@@ -1037,7 +1038,7 @@ telModeCtx :: List LamB -> ModeCtx -> ModeCtx
 telModeCtx [] mctx = mctx
 telModeCtx (MkLamB tm _ _ : bs) mctx = telModeCtx bs (modeOfTermMode tm : mctx)
 
--- | Fragment-F nominal coercion derivation (plus Stage B 'CFunExt' hook slot).
+-- | Fragment-F nominal coercion derivation.
 type FCoHas :: Sig -> List Entry -> ModeCtx -> Co -> Ty -> Ty -> Type
 data FCoHas sig g mctx co t1 t2 where
     FCRefl ::
@@ -1124,10 +1125,9 @@ data FCoHas sig g mctx co t1 t2 where
         FRCoHas sig g mctx rco (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) ->
         FCoHas sig g mctx (CoCoArrR rco) t2 u2
 
-{- | Stage B plug-in premise bundle for @CFunExt@ (extensionality at @D1 ->L D2@).
-Once Stage B adds @CoFunExt@ / @CFunExt@ to "DHCore.Dep.Syntax" and
-"DHCore.Dep.Typing", adding one constructor to 'FCoHas' wrapping this bundle
-wires @funExtSemStep@ in "DHCore.Dep.FunExt.Fundamental" directly into @T-sem@.
+{- | Premises for the standalone Stage B extensionality step at @D1 ->L D2@.
+The ordinary coercion checker rejects raw @CoFunExt@. The semantic step
+@funExtSemStep@ in "DHCore.Dep.FunExt.Fundamental" uses these premises directly.
 -}
 type FCoFunExtPremise :: Sig -> List Entry -> ModeCtx -> Ty -> Ty -> Type
 data FCoFunExtPremise sig g mctx f gTm where
@@ -1355,7 +1355,7 @@ fHasKindToFKinded (FKVarR lk ik _) = TyEq.FKLeaf Refl (idxKindFToClosed ik) (KVa
 fHasKindToFKinded (FKPro _ hk _) = TyEq.FKLeaf Refl (CKTy CTCon) hk
 fHasKindToFKinded (FKTm ik _ _ hk _) = TyEq.FKLeaf Refl (idxKindFToClosed ik) hk
 
--- | Forget fragment-F restrictions on 'FHasType' to obtain kernel 'HasType' (when no Stage B 'FCFunExtSlot' occurs).
+-- | Forget fragment-F restrictions on 'FHasType' to obtain kernel 'HasType'.
 fHasTypeToHasType :: FHasType sig g mctx e a -> HasType sig g e a
 fHasTypeToHasType (FTyVar lk) = TyVar lk
 fHasTypeToHasType (FTyVarR lk) = TyVarR lk
