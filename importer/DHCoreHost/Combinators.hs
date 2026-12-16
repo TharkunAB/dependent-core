@@ -32,6 +32,7 @@ module DHCoreHost.Combinators (
     fromKernelCombOp,
     fromKernelCombTerm,
     compileCheckedEntry,
+    compileCheckedEntryWithLowering,
     reachableCombDefs,
     flattenCombModule,
     emitCombV84,
@@ -55,7 +56,8 @@ import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import DHCore.Dep.Prim qualified as Prim
 import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
 import DHCore.Dep.Sig (Decl (..), Sig)
-import DHCore.Dep.Syntax (SlotTag (..))
+import DHCore.Dep.Syntax (Expr, SlotTag (..))
+import DHCoreHost.SumLowering (eraseForLowering)
 import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, checkedEnvSig)
 import DHCoreHost.OHS (OhsStatus (..))
 import DHCoreHost.Prim (litInteger)
@@ -306,6 +308,7 @@ rtermToLambdaWithEnv sig env0 rt = fst <$> runGen (go env0 rt) 0
             x <- freshVar
             body' <- go (LVar x : env) body
             pure (LApp (LComb CY) (LLam x body'))
+        RCon Zero _ [TagTm] _ -> failGen "unboxed sum constructor has no erased arity"
         RCon d i slotOrd es -> do
             n <- lookupConCount sig d
             let tag = natToInt i
@@ -575,6 +578,12 @@ differential cross-checking against 'DHCore.Dep.EraseThm.Step.evalRTerm').
 -}
 compileCheckedEntry :: CheckedEnv -> String -> Either String (CombModule, RTerm)
 compileCheckedEntry env targetName = do
+    (compiled, reference, _) <- compileCheckedEntryWithLowering env targetName
+    pure (compiled, reference)
+
+-- | Return the executable lowering input as well as the original runtime reference.
+compileCheckedEntryWithLowering :: CheckedEnv -> String -> Either String (CombModule, RTerm, RTerm)
+compileCheckedEntryWithLowering env targetName = do
     let sig = checkedEnvSig env
         entries = checkedEnvEntries env
     (defsRev, assumedNames, _finalEnv, _prefixRev, mFound) <-
@@ -585,8 +594,9 @@ compileCheckedEntry env targetName = do
     let allDefs = reverse defsRev
         rawMod = CombModule rootDefName allDefs
     prunedDefs <- reachableCombDefsWithAssumed assumedNames rawMod
-    closedRTerm <- closeEntryRTerm prefixEntries targetEntry
-    pure (CombModule rootDefName prunedDefs, closedRTerm)
+    reference <- closeEntryRTerm eraseTerm prefixEntries targetEntry
+    lowered <- closeEntryRTerm eraseForLowering prefixEntries targetEntry
+    pure (CombModule rootDefName prunedDefs, reference, lowered)
   where
     stepEntry sig (defsRev, assumed, lamEnv, prefixRev, found) ce = do
         let name = ceName ce
@@ -603,14 +613,14 @@ compileCheckedEntry env targetName = do
             OhsVerified -> case ceBody ce of
                 Nothing -> Left ("verified binding missing body: " ++ name)
                 Just body -> do
-                    comb <- rtermToLambdaWithEnv sig lamEnv (eraseTerm body) >>= compileOpt
+                    comb <- rtermToLambdaWithEnv sig lamEnv (eraseForLowering body) >>= compileOpt
                     let defsRev' = (defName, comb) : defsRev
                         env' = LGlobal defName : lamEnv
                     Right (defsRev', assumed, env', ce : prefixRev, nextFound ce)
             OhsTransparent -> case ceBody ce of
                 Nothing -> Left ("transparent binding missing body: " ++ name)
                 Just body -> do
-                    comb <- rtermToLambdaWithEnv sig lamEnv (eraseTerm body) >>= compileOpt
+                    comb <- rtermToLambdaWithEnv sig lamEnv (eraseForLowering body) >>= compileOpt
                     let defsRev' = (defName, comb) : defsRev
                         env' = LComb CI : LGlobal defName : lamEnv
                     Right (defsRev', assumed, env', ce : prefixRev, nextFound ce)
@@ -624,20 +634,20 @@ compileCheckedEntry env targetName = do
             let cand = base ++ "$" ++ show k
              in if cand `elem` used then pick (k + 1) else cand
 
-    closeEntryRTerm :: [CheckedEntry] -> CheckedEntry -> Either String RTerm
-    closeEntryRTerm prefix target = case ceBody target of
+    closeEntryRTerm :: (Expr -> RTerm) -> [CheckedEntry] -> CheckedEntry -> Either String RTerm
+    closeEntryRTerm erase prefix target = case ceBody target of
         Nothing -> Left ("entry missing body: " ++ ceName target)
-        Just body -> Right (foldl' wrapStep (eraseTerm body) (reverse prefix))
+        Just body -> Right (foldl' wrapStep (erase body) (reverse prefix))
       where
         wrapStep acc ce = case ceStatus ce of
             OhsSkipped -> acc
             OhsAssumed -> RLet RAbsurd acc
             OhsVerified -> case ceBody ce of
                 Nothing -> RLet RAbsurd acc
-                Just ex -> RLet (eraseTerm ex) acc
+                Just ex -> RLet (erase ex) acc
             OhsTransparent -> case ceBody ce of
                 Nothing -> RCoApp (RApp (RLam (RCoLam acc)) RAbsurd)
-                Just ex -> RCoApp (RApp (RLam (RCoLam acc)) (eraseTerm ex))
+                Just ex -> RCoApp (RApp (RLam (RCoLam acc)) (erase ex))
 
 -- ---------------------------------------------------------------------------
 -- Reachability, pruning, and DAG flattening
@@ -1215,6 +1225,7 @@ matchCombRTerm fuel sig cm expected = runST $ do
                     Right (v, used) -> do
                         n <- readSTRef =<< chaseC v
                         pure (Right (matchLitNode n lit, steps + used))
+            RCon Zero _ [TagTm] _ -> pure (Left "cannot compare a returned unboxed sum without its arity")
             RCon d i slotOrd es -> case conCountOf sig d of
                 Left err -> pure (Left err)
                 Right nCons ->

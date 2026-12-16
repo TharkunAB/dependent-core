@@ -33,6 +33,7 @@ module DHCoreHost.Traverse (
     traverseDeclsCloseCoSlot,
     traverseDeclsCloseCoTarget,
     traverseDeclsExpr,
+    mapUnboxedSumConstructors,
     declRefs,
     kindRefs,
     tyRefs,
@@ -542,102 +543,112 @@ traverseDeclsSubMultCo f (SMCoTrans sc1 sc2) = SMCoTrans <$> traverseDeclsSubMul
 
 -- | Traverse all declaration indices inside an expression.
 traverseDeclsExpr :: (Applicative f) => (Nat -> f Nat) -> Expr -> f Expr
-traverseDeclsExpr _ (EVar x) = pure (EVar x)
-traverseDeclsExpr _ (EMatch fl) = pure (EMatch fl)
-traverseDeclsExpr _ EMultOne = pure EMultOne
-traverseDeclsExpr _ EMultMany = pure EMultMany
-traverseDeclsExpr f (EMultMul p q) = EMultMul <$> traverseDeclsExpr f p <*> traverseDeclsExpr f q
-traverseDeclsExpr _ ESize0 = pure ESize0
-traverseDeclsExpr f (ESizeUp e) = ESizeUp <$> traverseDeclsExpr f e
-traverseDeclsExpr f (ESizeMax e1 e2) = ESizeMax <$> traverseDeclsExpr f e1 <*> traverseDeclsExpr f e2
-traverseDeclsExpr f (ESizeFin e) = ESizeFin <$> traverseDeclsExpr f e
-traverseDeclsExpr _ ESizeInfty = pure ESizeInfty
-traverseDeclsExpr f (ELam tm mp a b) = ELam tm <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> traverseDeclsExpr f b
-traverseDeclsExpr f (ELamR tm vis mp a b) = ELamR tm vis <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> traverseDeclsExpr f b
-traverseDeclsExpr f (EApp fun a) = EApp <$> traverseDeclsExpr f fun <*> traverseDeclsExpr f a
-traverseDeclsExpr f (ETLam tm k b) = ETLam tm <$> traverseDeclsKind f k <*> traverseDeclsExpr f b
-traverseDeclsExpr f (ETApp e t) = ETApp <$> traverseDeclsExpr f e <*> traverseDeclsTy f t
-traverseDeclsExpr f (ECoLam t1 t2 b) = ECoLam <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsExpr f b
-traverseDeclsExpr f (ECoLamR t1 t2 b) = ECoLamR <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsExpr f b
-traverseDeclsExpr f (EPack d w e) = EPack <$> traverseDeclsTy f d <*> traverseDeclsTy f w <*> traverseDeclsExpr f e
-traverseDeclsExpr f (EUnpackPack q d w e b) =
-    EUnpackPack <$> traverseDeclsTy f q <*> traverseDeclsTy f d <*> traverseDeclsTy f w <*> traverseDeclsExpr f e <*> traverseDeclsExpr f b
-traverseDeclsExpr f (EUnpackCase sc p r arms) =
-    EUnpackCase <$> traverseDeclsTy f sc <*> traverseDeclsExpr f p <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) arms
-traverseDeclsExpr f (EUnpackNested sc p r arms) =
-    EUnpackNested <$> traverseDeclsTy f sc <*> traverseDeclsExpr f p <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) arms
-traverseDeclsExpr f (EUnpack q sc p r b) =
-    EUnpack <$> traverseDeclsTy f q <*> traverseDeclsTy f sc <*> traverseDeclsExpr f p <*> traverseDeclsTy f r <*> traverseDeclsExpr f b
-traverseDeclsExpr f (EPrivateField sc o c) =
-    EPrivateField <$> traverseDeclsTy f sc <*> traverseDeclsExpr f o <*> traverseDeclsExpr f c
-traverseDeclsExpr f (EObservedCase sc o c r arms) =
-    EObservedCase
-        <$> traverseDeclsTy f sc
-        <*> traverseDeclsExpr f o
-        <*> traverseDeclsExpr f c
-        <*> traverseDeclsTy f r
-        <*> traverse (traverseDeclsExpr f) arms
-traverseDeclsExpr f (EObservedField sc o c) =
-    EObservedField <$> traverseDeclsTy f sc <*> traverseDeclsExpr f o <*> traverseDeclsExpr f c
-traverseDeclsExpr f (ECoApp fun c) = ECoApp <$> traverseDeclsExpr f fun <*> traverseDeclsCo f c
-traverseDeclsExpr f (ECoAppR fun r) = ECoAppR <$> traverseDeclsExpr f fun <*> traverseDeclsRCo f r
-traverseDeclsExpr f (ECast e c) = ECast <$> traverseDeclsExpr f e <*> traverseDeclsCo f c
-traverseDeclsExpr f (ECastR e r) = ECastR <$> traverseDeclsExpr f e <*> traverseDeclsRCo f r
-traverseDeclsExpr f (ESubMult e sc) = ESubMult <$> traverseDeclsExpr f e <*> traverseDeclsSubMultCo f sc
-traverseDeclsExpr f (ESizeOrdLam p b) = ESizeOrdLam <$> traverseDeclsTy f p <*> traverseDeclsExpr f b
-traverseDeclsExpr f (ESizeSubLam a b body) = ESizeSubLam <$> traverseDeclsTy f a <*> traverseDeclsTy f b <*> traverseDeclsExpr f body
-traverseDeclsExpr f (ESizeOrdApp e ev) = ESizeOrdApp <$> traverseDeclsExpr f e <*> traverseDeclsSizeOrdEv f ev
-traverseDeclsExpr f (ESizeSubApp e ev) = ESizeSubApp <$> traverseDeclsExpr f e <*> traverseDeclsSizeSubEv f ev
-traverseDeclsExpr f (EDelay s i fn e) = EDelay s <$> traverseDeclsTy f i <*> traverseDeclsTy f fn <*> traverseDeclsExpr f e
-traverseDeclsExpr f (EForce j ev e) = EForce <$> traverseDeclsTy f j <*> traverseDeclsSizeOrdEv f ev <*> traverseDeclsExpr f e
-traverseDeclsExpr f (ECoerceSize e ev) = ECoerceSize <$> traverseDeclsExpr f e <*> traverseDeclsSizeSubEv f ev
-traverseDeclsExpr f (ECloseCo tgt body) = ECloseCo <$> traverseDeclsCloseCoTarget f tgt <*> traverseDeclsExpr f body
-traverseDeclsExpr f (ECon d i ts ord xs kos es) =
-    ECon
-        <$> f d
-        <*> pure i
-        <*> traverse (traverseDeclsTy f) ts
-        <*> pure ord
-        <*> traverse (traverseDeclsTy f) xs
-        <*> traverse (traverseDeclsRArg f) kos
-        <*> traverse (traverseDeclsExpr f) es
-traverseDeclsExpr f (ECase q s r alts) =
-    ECase <$> traverseDeclsTy f q <*> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) alts
-traverseDeclsExpr f (ECaseMatch s r m u) =
-    ECaseMatch <$> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> traverseDeclsExpr f m <*> traverseDeclsExpr f u
-traverseDeclsExpr f (ECaseR q i s c r alts) =
-    ECaseR <$> traverseDeclsTy f q <*> traverseDeclsTy f i <*> traverseDeclsExpr f s <*> traverseDeclsCo f c <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) alts
-traverseDeclsExpr f (ESolo field) = ESolo <$> traverseDeclsExpr f field
-traverseDeclsExpr f (ECaseSolo producer arm) =
-    ECaseSolo <$> traverseDeclsExpr f producer <*> traverseDeclsExpr f arm
-traverseDeclsExpr f (EIntAdd w a b) =
-    EIntAdd w <$> traverseDeclsExpr f a <*> traverseDeclsExpr f b
-traverseDeclsExpr f (EPrimOp1 w op e) =
-    EPrimOp1 w op <$> traverseDeclsExpr f e
-traverseDeclsExpr f (EPrimOp2 w op a b) =
-    EPrimOp2 w op <$> traverseDeclsExpr f a <*> traverseDeclsExpr f b
-traverseDeclsExpr f (EUTuple rs ts es) =
-    EUTuple
-        <$> traverse (traverseDeclsTy f) rs
-        <*> traverse (traverseDeclsTy f) ts
-        <*> traverse (traverseDeclsExpr f) es
-traverseDeclsExpr f (ECaseUTuple s r arm) =
-    ECaseUTuple <$> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> traverseDeclsExpr f arm
-traverseDeclsExpr f (EUSum rs ts i e) =
-    EUSum
-        <$> traverse (traverseDeclsTy f) rs
-        <*> traverse (traverseDeclsTy f) ts
-        <*> pure i
-        <*> traverseDeclsExpr f e
-traverseDeclsExpr f (ECaseUSum s r arms) =
-    ECaseUSum <$> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) arms
-traverseDeclsExpr f (ECaseLit s r keys arms def) =
-    ECaseLit <$> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> pure keys <*> traverse (traverseDeclsExpr f) arms <*> traverseDeclsExpr f def
-traverseDeclsExpr f (ELet mp a e b) = ELet <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> traverseDeclsExpr f e <*> traverseDeclsExpr f b
-traverseDeclsExpr f (EFix a e) = EFix <$> traverseDeclsTy f a <*> traverseDeclsExpr f e
-traverseDeclsExpr _ (ELit l) = pure (ELit l)
-traverseDeclsExpr f (ETy t) = ETy <$> traverseDeclsTy f t
-traverseDeclsExpr f (EAbsurd r c) = EAbsurd <$> traverseDeclsTy f r <*> traverseDeclsCo f c
+traverseDeclsExpr = traverseDeclsExprWith EUSum
+
+-- | Rewrite unboxed sum constructor nodes, starting with their children.
+mapUnboxedSumConstructors :: ([Ty] -> [Ty] -> Nat -> Expr -> Expr) -> Expr -> Expr
+mapUnboxedSumConstructors rebuild = runIdentity . traverseDeclsExprWith rebuild Identity
+
+-- | Share the expression traversal with the executable unboxed sum lowering.
+traverseDeclsExprWith :: (Applicative f) => ([Ty] -> [Ty] -> Nat -> Expr -> Expr) -> (Nat -> f Nat) -> Expr -> f Expr
+traverseDeclsExprWith rebuild f = go
+  where
+    go (EVar x) = pure (EVar x)
+    go (EMatch fl) = pure (EMatch fl)
+    go EMultOne = pure EMultOne
+    go EMultMany = pure EMultMany
+    go (EMultMul p q) = EMultMul <$> go p <*> go q
+    go ESize0 = pure ESize0
+    go (ESizeUp e) = ESizeUp <$> go e
+    go (ESizeMax e1 e2) = ESizeMax <$> go e1 <*> go e2
+    go (ESizeFin e) = ESizeFin <$> go e
+    go ESizeInfty = pure ESizeInfty
+    go (ELam tm mp a b) = ELam tm <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> go b
+    go (ELamR tm vis mp a b) = ELamR tm vis <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> go b
+    go (EApp fun a) = EApp <$> go fun <*> go a
+    go (ETLam tm k b) = ETLam tm <$> traverseDeclsKind f k <*> go b
+    go (ETApp e t) = ETApp <$> go e <*> traverseDeclsTy f t
+    go (ECoLam t1 t2 b) = ECoLam <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> go b
+    go (ECoLamR t1 t2 b) = ECoLamR <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> go b
+    go (EPack d w e) = EPack <$> traverseDeclsTy f d <*> traverseDeclsTy f w <*> go e
+    go (EUnpackPack q d w e b) =
+        EUnpackPack <$> traverseDeclsTy f q <*> traverseDeclsTy f d <*> traverseDeclsTy f w <*> go e <*> go b
+    go (EUnpackCase sc p r arms) =
+        EUnpackCase <$> traverseDeclsTy f sc <*> go p <*> traverseDeclsTy f r <*> traverse (go) arms
+    go (EUnpackNested sc p r arms) =
+        EUnpackNested <$> traverseDeclsTy f sc <*> go p <*> traverseDeclsTy f r <*> traverse (go) arms
+    go (EUnpack q sc p r b) =
+        EUnpack <$> traverseDeclsTy f q <*> traverseDeclsTy f sc <*> go p <*> traverseDeclsTy f r <*> go b
+    go (EPrivateField sc o c) =
+        EPrivateField <$> traverseDeclsTy f sc <*> go o <*> go c
+    go (EObservedCase sc o c r arms) =
+        EObservedCase
+            <$> traverseDeclsTy f sc
+            <*> go o
+            <*> go c
+            <*> traverseDeclsTy f r
+            <*> traverse (go) arms
+    go (EObservedField sc o c) =
+        EObservedField <$> traverseDeclsTy f sc <*> go o <*> go c
+    go (ECoApp fun c) = ECoApp <$> go fun <*> traverseDeclsCo f c
+    go (ECoAppR fun r) = ECoAppR <$> go fun <*> traverseDeclsRCo f r
+    go (ECast e c) = ECast <$> go e <*> traverseDeclsCo f c
+    go (ECastR e r) = ECastR <$> go e <*> traverseDeclsRCo f r
+    go (ESubMult e sc) = ESubMult <$> go e <*> traverseDeclsSubMultCo f sc
+    go (ESizeOrdLam p b) = ESizeOrdLam <$> traverseDeclsTy f p <*> go b
+    go (ESizeSubLam a b body) = ESizeSubLam <$> traverseDeclsTy f a <*> traverseDeclsTy f b <*> go body
+    go (ESizeOrdApp e ev) = ESizeOrdApp <$> go e <*> traverseDeclsSizeOrdEv f ev
+    go (ESizeSubApp e ev) = ESizeSubApp <$> go e <*> traverseDeclsSizeSubEv f ev
+    go (EDelay s i fn e) = EDelay s <$> traverseDeclsTy f i <*> traverseDeclsTy f fn <*> go e
+    go (EForce j ev e) = EForce <$> traverseDeclsTy f j <*> traverseDeclsSizeOrdEv f ev <*> go e
+    go (ECoerceSize e ev) = ECoerceSize <$> go e <*> traverseDeclsSizeSubEv f ev
+    go (ECloseCo tgt body) = ECloseCo <$> traverseDeclsCloseCoTarget f tgt <*> go body
+    go (ECon d i ts ord xs kos es) =
+        ECon
+            <$> f d
+            <*> pure i
+            <*> traverse (traverseDeclsTy f) ts
+            <*> pure ord
+            <*> traverse (traverseDeclsTy f) xs
+            <*> traverse (traverseDeclsRArg f) kos
+            <*> traverse (go) es
+    go (ECase q s r alts) =
+        ECase <$> traverseDeclsTy f q <*> go s <*> traverseDeclsTy f r <*> traverse (go) alts
+    go (ECaseMatch s r m u) =
+        ECaseMatch <$> go s <*> traverseDeclsTy f r <*> go m <*> go u
+    go (ECaseR q i s c r alts) =
+        ECaseR <$> traverseDeclsTy f q <*> traverseDeclsTy f i <*> go s <*> traverseDeclsCo f c <*> traverseDeclsTy f r <*> traverse (go) alts
+    go (ESolo field) = ESolo <$> go field
+    go (ECaseSolo producer arm) =
+        ECaseSolo <$> go producer <*> go arm
+    go (EIntAdd w a b) =
+        EIntAdd w <$> go a <*> go b
+    go (EPrimOp1 w op e) =
+        EPrimOp1 w op <$> go e
+    go (EPrimOp2 w op a b) =
+        EPrimOp2 w op <$> go a <*> go b
+    go (EUTuple rs ts es) =
+        EUTuple
+            <$> traverse (traverseDeclsTy f) rs
+            <*> traverse (traverseDeclsTy f) ts
+            <*> traverse (go) es
+    go (ECaseUTuple s r arm) =
+        ECaseUTuple <$> go s <*> traverseDeclsTy f r <*> go arm
+    go (EUSum rs ts i e) =
+        rebuild
+            <$> traverse (traverseDeclsTy f) rs
+            <*> traverse (traverseDeclsTy f) ts
+            <*> pure i
+            <*> go e
+    go (ECaseUSum s r arms) =
+        ECaseUSum <$> go s <*> traverseDeclsTy f r <*> traverse (go) arms
+    go (ECaseLit s r keys arms def) =
+        ECaseLit <$> go s <*> traverseDeclsTy f r <*> pure keys <*> traverse (go) arms <*> go def
+    go (ELet mp a e b) = ELet <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> go e <*> go b
+    go (EFix a e) = EFix <$> traverseDeclsTy f a <*> go e
+    go (ELit l) = pure (ELit l)
+    go (ETy t) = ETy <$> traverseDeclsTy f t
+    go (EAbsurd r c) = EAbsurd <$> traverseDeclsTy f r <*> traverseDeclsCo f c
 
 -- | Collect all declaration indices referenced by a signature declaration.
 declRefs :: Decl -> IntSet.IntSet

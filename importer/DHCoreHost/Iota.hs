@@ -601,6 +601,7 @@ matchIotaRTerm fuel sig tree expected = runST $ do
         Nothing -> pure (Left "reference evalRTerm ran out of fuel on constructor field")
         Just targetWhnf -> case targetWhnf of
             RLit lit -> matchLitNode consts remFuel steps node lit
+            RCon Zero _ [TagTm] _ -> pure (Left "cannot compare a returned unboxed sum without its arity")
             RCon d i slotOrd es -> case conCountOf sig d of
                 Left err -> pure (Left err)
                 Right nCons ->

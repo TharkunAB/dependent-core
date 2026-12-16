@@ -139,6 +139,7 @@ import DHCore.Dep.Syntax (Expr, SlotTag (..), Ty)
 import DHCore.Dep.Typing (HasType, SomeRuntimeType (..), WfSig)
 import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, checkedEnvSig)
 import DHCoreHost.OHS (OhsStatus (..))
+import DHCoreHost.SumLowering (eraseForLowering)
 import DHCoreHost.Traverse (declRefs, remapDecl, remapExpr, remapTy, toNat)
 import Data.Bits (setBit, shiftR, testBit, (.&.))
 import Data.ByteString qualified as BS
@@ -329,6 +330,7 @@ hasUnsupportedLit = \case
     RUnbox e -> hasUnsupportedLit e
     RCoLam b -> hasUnsupportedLit b
     RCoApp e -> hasUnsupportedLit e
+    RCon Zero _ [TagTm] _ -> True
     RCon _ _ ord es -> (TagPrim `elem` ord) || any hasUnsupportedLit es
     RCase e alts -> hasUnsupportedLit e || any hasUnsupportedLit alts
     RCaseR e alts -> hasUnsupportedLit e || any hasUnsupportedLit alts
@@ -344,13 +346,13 @@ hasUnsupportedLit = \case
 -- | Lower a literal-free 'RTerm' to unoptimized Tromp BLC via the verified kernel pipeline.
 rtermToBLC :: Sig -> RTerm -> Either String BLCTerm
 rtermToBLC sig rt
-    | hasUnsupportedLit rt = Left "BLC requires the literal-free pure RTerm fragment (found RLit/RCaseLit/RIntAdd/TagPrim)"
+    | hasUnsupportedLit rt = Left "BLC requires the literal-free pure RTerm fragment (found an unboxed sum without arity, a literal, or a primitive operation)"
     | otherwise = fromKernelLTerm (KBLC.elimYLam (KLam.rtermToLam sig rt))
 
 -- | Lower a literal-free 'RTerm' to optimized Tromp BLC (verified 'optLamIter' + 'hoistDup').
 rtermToBLCOpt :: Sig -> RTerm -> Either String BLCTerm
 rtermToBLCOpt sig rt
-    | hasUnsupportedLit rt = Left "BLC-opt requires the literal-free pure RTerm fragment (found RLit/RCaseLit/RIntAdd/TagPrim)"
+    | hasUnsupportedLit rt = Left "BLC-opt requires the literal-free pure RTerm fragment (found an unboxed sum without arity, a literal, or a primitive operation)"
     | otherwise =
         let base = KBLC.elimYLam (KLam.rtermToLam sig rt)
             n4 = Succ (Succ (Succ (Succ Zero)))
@@ -598,6 +600,7 @@ runMatch fuel sig term expected = do
         Right ok -> Right (ok, steps)
   where
     matchThunk :: STRef s Int -> Thunk s -> RTerm -> ST s (Either String Bool)
+    matchThunk _ _ (RCon Zero _ [TagTm] _) = pure (Left "cannot compare a returned unboxed sum without its arity")
     matchThunk stepsRef th (RCon d tag ord fields) = do
         let nCons = conCountSig sig d
         if nCons <= 0
@@ -1104,14 +1107,13 @@ formatAutoModeReport mode env entryName mIotaBits entryTerm =
         bindingLine ce = case (ceStatus ce, ceBody ce) of
             (st, Just body)
                 | st == OhsVerified || st == OhsTransparent ->
-                    let rt = eraseTerm body
-                     in case rtermToBLCOpt sig rt of
-                            Right bt ->
-                                let tr = classifyBLCTier bt
-                                    bLen = bsBits (blcStats bt)
-                                 in "  " ++ ceName ce ++ ": tier=" ++ show tr ++ ", blc-opt=" ++ show bLen ++ "b"
-                            Left _ ->
-                                "  " ++ ceName ce ++ ": tier=HostOnly (primitives/literals)"
+                    case rtermToBLCOpt sig (eraseForLowering body) of
+                        Right bt ->
+                            let tr = classifyBLCTier bt
+                                bLen = bsBits (blcStats bt)
+                             in "  " ++ ceName ce ++ ": tier=" ++ show tr ++ ", blc-opt=" ++ show bLen ++ "b"
+                        Left _ ->
+                            "  " ++ ceName ce ++ ": tier=HostOnly (primitives/literals)"
             _ -> "  " ++ ceName ce ++ ": skipped (" ++ show (ceStatus ce) ++ ")"
         _ = basisCombTree BC_Zeta_B
         headerLines = case mode of
@@ -1427,7 +1429,7 @@ mineHoistPlan = snd . mineAt 0
 -- | Run kernel-verified BLC superoptimization ('KSup.verifySuperoptBLCWithPlan') on a host 'RTerm' via 'mineHoistPlan'.
 superoptHostRTerm :: Sig -> RTerm -> Either String (BLCTerm, Int)
 superoptHostRTerm sig rt
-    | hasUnsupportedLit rt = Left "BLC superopt requires the literal-free pure RTerm fragment (found RLit/RCaseLit/RIntAdd/TagPrim)"
+    | hasUnsupportedLit rt = Left "BLC superopt requires the literal-free pure RTerm fragment (found an unboxed sum without arity, a literal, or a primitive operation)"
     | otherwise =
         let lowered = KLam.rtermToLam sig rt
             np = KBLCProof.rtermToLamNoProbe sig rt

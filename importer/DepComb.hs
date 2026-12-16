@@ -94,7 +94,7 @@ import DHCoreHost.CheckedEnv (
 import DHCoreHost.Combinators (
     CombEvalResult (..),
     CombModule (..),
-    compileCheckedEntry,
+    compileCheckedEntryWithLowering,
     emitCombV84,
     emitCombV84Print,
     emitCombinateJson,
@@ -326,13 +326,14 @@ data CompiledArtifacts = CompiledArtifacts
     , caIotaHalt :: Either String Iota
     , caIotaTotal :: Either String Iota
     , caClosedRTerm :: !RTerm
+    , caLoweringRTerm :: !RTerm
     , caSuperoptBLC :: !(Maybe (BLCTerm, Int, Int, Int))
     , caTierBatch :: Maybe (Either String String)
     }
 
 compileHostArtifacts :: CheckedEnv -> String -> Either String CompiledArtifacts
 compileHostArtifacts env entryName = do
-    (combMod, closedRTerm) <- compileCheckedEntry env entryName
+    (combMod, closedRTerm, loweringRTerm) <- compileCheckedEntryWithLowering env entryName
     let rawTree = combModuleToIota combMod
     pure
         CompiledArtifacts
@@ -342,6 +343,7 @@ compileHostArtifacts env entryName = do
             , caIotaHalt = wrapIotaHalt <$> rawTree
             , caIotaTotal = wrapIotaTotal <$> rawTree
             , caClosedRTerm = closedRTerm
+            , caLoweringRTerm = loweringRTerm
             , caSuperoptBLC = Nothing
             , caTierBatch = Nothing
             }
@@ -371,6 +373,7 @@ compileSuperoptArtifacts isVerified env entryName = do
                     , caIotaHalt = wrapIotaHalt <$> optRawTree
                     , caIotaTotal = wrapIotaTotal <$> optRawTree
                     , caClosedRTerm = optRT
+                    , caLoweringRTerm = optRT
                     , caTierBatch = Just (Left "superoptimization does not preserve this checked group boundary")
                     , caSuperoptBLC =
                         Just
@@ -381,7 +384,7 @@ compileSuperoptArtifacts isVerified env entryName = do
                             )
                     }
         else do
-            (hostComb, hostRT) <- compileCheckedEntry env entryName
+            (hostComb, _, hostRT) <- compileCheckedEntryWithLowering env entryName
             let sig = checkedEnvSig env
                 hostSuper = superoptHostRTerm sig hostRT
                 (chosenBLC, baseB, coreB, hoists) = case hostSuper of
@@ -405,6 +408,7 @@ compileSuperoptArtifacts isVerified env entryName = do
                     , caIotaHalt = wrapIotaHalt <$> chosenRaw
                     , caIotaTotal = wrapIotaTotal <$> chosenRaw
                     , caClosedRTerm = optRT
+                    , caLoweringRTerm = optRT
                     , caSuperoptBLC = Just (chosenBLC, baseB, coreB, hoists)
                     , caTierBatch = Just (Left "superoptimization does not preserve this checked group boundary")
                     }
@@ -508,6 +512,7 @@ finishVerifiedEntry targetName sig g defs body ty de =
                             , caIotaHalt = iotaHalt
                             , caIotaTotal = iotaTotal
                             , caClosedRTerm = eraseTerm closedE
+                            , caLoweringRTerm = eraseTerm closedE
                             , caSuperoptBLC = Nothing
                             , caTierBatch = Just $ do
                                 wrapped <- closeOpaqueCheckedEntry defs body
@@ -720,7 +725,7 @@ runBLCEvalReport fuel sig entryName certMode arts = do
     case evalRTerm (intToNat rtermFuel) closedRTerm of
         Nothing -> pure (Left ("evalRTerm ran out of fuel (" ++ show rtermFuel ++ " steps)"))
         Just expected ->
-            case (rtermToBLC sig closedRTerm, rtermToBLCOpt sig closedRTerm) of
+            case (rtermToBLC sig (caLoweringRTerm arts), rtermToBLCOpt sig (caLoweringRTerm arts)) of
                 (Left err, _) -> pure (Left err)
                 (_, Left err) -> pure (Left err)
                 (Right rawT, Right optT) ->
@@ -837,7 +842,7 @@ main = do
                         )
                 chooseOptBLC arts = case caSuperoptBLC arts of
                     Just (soT, _, _, _) -> Right soT
-                    Nothing -> rtermToBLCOpt sig (caClosedRTerm arts)
+                    Nothing -> rtermToBLCOpt sig (caLoweringRTerm arts)
             case optCert opts of
                 CertIota -> do
                     arts <- loadArts
@@ -855,7 +860,7 @@ main = do
                             tree <- either die pure (selectIotaTree (optWrap opts) arts)
                             writeOutput (optOutput opts) (encodeIotaBits tree ++ "\n")
                         FmtBLC -> do
-                            bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                            bt <- either die pure (rtermToBLC sig (caLoweringRTerm arts))
                             writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
                         FmtBLCOpt -> do
                             bt <- either die pure (chooseOptBLC arts)
@@ -881,11 +886,11 @@ main = do
                                 Left err -> die err
                                 Right report -> unless (null report) (writeOutput (optOutput opts) report)
                         FmtBin -> do
-                            bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                            bt <- either die pure (rtermToBLC sig (caLoweringRTerm arts))
                             packed <- either die pure (packBitstream CertBLC (encodeBLCString bt))
                             writeBinaryOutput (optOutput opts) packed
                         _ -> do
-                            bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                            bt <- either die pure (rtermToBLC sig (caLoweringRTerm arts))
                             writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
                 CertBLCOpt -> do
                     arts <- loadArts
@@ -966,7 +971,7 @@ runAutoMode mode sig env entryName arts fmt outPath = do
     unless (fmt /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
     bt <- either die pure $ case caSuperoptBLC arts of
         Just (soT, _, _, _) -> Right soT
-        Nothing -> rtermToBLC sig (caClosedRTerm arts)
+        Nothing -> rtermToBLC sig (caLoweringRTerm arts)
     either die pure (checkClosedBLC bt)
     let mIotaBits = either (const Nothing) (Just . length . encodeIotaBits) (caIotaRaw arts)
     batch <- case (mode, caTierBatch arts) of

@@ -332,6 +332,10 @@ matching MicroHs's `EncodeData.hs` verbatim.
    * Reads back Scott `Bool` (`K` = `False`, `A`/`K I` = `True`) and Scott
      `Nat` (`Z` = `K`, `S n` = `λz s. s n`) by probing normal forms on fresh
      inert markers, and cross-checks every result against `DHCore.Dep.EraseThm.evalRTerm`.
+   * The host combinator and BLC translators read the declared unboxed sum
+     arity from checked code before erasure. The differential evaluator uses
+     the original runtime erasure. Comparing a returned unboxed sum requires
+     its arity, so the erased-value comparators reject that result shape.
 4. **Verified CakeML-style multi-pass lowering inside `DHCore.Dep.Comb.*` (100% total):**
    * **Stage 1 (`DHCore.Dep.Comb.Lambda`, `DHCore.Dep.Comb.Scott`):**
      Translates the pure, literal-free `RTerm` fragment (`PureRTerm`) into

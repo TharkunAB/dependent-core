@@ -865,6 +865,42 @@ check_dep_primops() {
   fi
 }
 
+check_unboxed_arity() {
+  local lvl dir fixture artifact output spec entry expected cert mode
+  local -a flags
+  local LC_ALL=C.UTF-8
+  export LC_ALL
+  for lvl in $(ex_opts 0 2); do
+    dir="$build_dir/unboxed-arity-O$lvl"
+    mkdir -p "$dir"
+    for fixture in DepUnboxedSumArity DepUnboxedSumLiteral; do
+      timeout 30 "$build_dir/dhcore-export" "$ohs_libdir" "$dir/$fixture" "$lvl" \
+        "$ROOT/importer/examples/$fixture.hs" "$dir/$fixture.ohs"
+      timeout 30 "$build_dir/dhcore-check" --write-checked "$dir/$fixture.checked.ohs" "$dir/$fixture.ohs" both
+    done
+    artifact="$dir/DepUnboxedSumArity.checked.ohs"
+    for spec in binary:False noThirdFalse:False noThirdTrue:True usesThird:False soloTuple:True; do
+      entry=${spec%%:*}
+      expected=${spec#*:}
+      for cert in iota blc; do
+        output=$(timeout 30 "$build_dir/dhcore-comb" --cert "$cert" --format eval --entry "$entry" "$artifact")
+        grep -Fq "Scott Bool=$expected" <<<"$output" && grep -q '^status: *AGREE$' <<<"$output" || { echo "$output"; return 1; }
+      done
+    done
+    output=$(timeout 30 "$build_dir/dhcore-comb" --format blc --entry noThirdFalse "$artifact")
+    grep -Eq '^[01]+$' <<<"$output" || return 1
+    output=$(timeout 30 "$build_dir/dhcore-comb" --format eval --entry result "$dir/DepUnboxedSumLiteral.checked.ohs")
+    grep -q '^evalRTerm: .*RLit' <<<"$output" && grep -q '^evalComb: .*match=True' <<<"$output" || { echo "$output"; return 1; }
+    for mode in verified superopt both; do
+      flags=("--$mode")
+      [[ $mode == both ]] && flags=(--verified --superopt)
+      expect_ohs_reject "$dir/$mode.log" 'literal-free PureRTerm fragment' \
+        timeout 30 "$build_dir/dhcore-comb" "${flags[@]}" --cert blc-opt --format blc-opt --entry noThirdFalse "$artifact"
+    done
+  done
+  echo "PASS exact unboxed sum constructor arity"
+}
+
 check_dep_unboxed() {
   local out
   # shellcheck disable=SC2046
@@ -3908,6 +3944,7 @@ batch_add "raw-checks" check_raw_checks
 batch_add "omit-default" check_omit_default
 batch_add "primops-recognize" check_primops_recognize
 batch_add "unboxed-recognize" check_unboxed_recognize
+batch_add "unboxed-arity" check_unboxed_arity
 batch_add "iota-emit" check_iota_emit
 batch_add "surface-smoke" check_surface_smoke
 for spec in \
