@@ -1996,13 +1996,15 @@ Order:
     dependent fields and type-level expression annotations/casts demand `RNom`,
     matching GHC's role system (`c62BoxRepUnsound`, `c62LamBox*`,
     `c62CastRBox*`).
-  - Proved unconditional Lemma C.43 (`kindRegularity`, `WfResultKind`),
-    unconditional Lemma C.44 / C.89 (`kcoRegularity`, `coRegularity`,
-    `rcoRegularity`), Lemma C.12 full raw scoping (`AppendixC.Scoping.Raw`),
-    Lemma C.60 (`tConSpineKindShape`), and unconditional Lemma C.62 part 2
-    (`completeCoKindDevoid`, `completeCoKind`, mutually with
-    `completeNDevoid`, `completeRDevoid`, and `completeKCoDevoid` in
-    `DHCore.Dep.Complete`), all at `0/0/0` strict totality.
+  - Proved kind and coercion endpoint regularity in `relCtx g`
+    (C.43 and C.44), raw scoping of the kernel judgments (adapted from
+    C.12), and the rigid type constructor spine case of C.60.
+  - Proved kind joinability for almost-devoid nominal coercions
+    (C.62 part 2). `completeCoKindDevoid` is mutual with
+    `completeNDevoid`, `completeRDevoid`, and `completeKCoDevoid`.
+    `completeCoKind` discharges the almost-devoid premise using `NoCoer`.
+  - C.89's original-context proposition regularity remains open in general.
+    The existing proof recovers this result when `relCtx g` equals `g`.
 * **11d: theorem statements.** Each theorem of Appendix C gets a kernel
   theorem with the same statement or a stronger one.
   - Step 1 (done 2026-12-06): read all 90 statements (C.1 to C.90) directly

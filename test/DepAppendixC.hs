@@ -6,6 +6,7 @@
 -}
 module DepAppendixC (appendixCTests) where
 
+import DHCore.Dep.AlmostDevoid (devoidDec)
 import DHCore.Dep.AppendixC
 import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), checkClosed, stepOf, wfSig)
 import DHCore.Dep.Complete (ClosedFunSpine (..), completeKCo)
@@ -2011,7 +2012,7 @@ testBoxSig =
         ]
     ]
 
--- | Test C.43 kind regularity, typing regularity, and C.44/C.89 proposition regularity.
+-- | Test C.43 kind regularity, typing regularity, and C.44 coercion endpoint regularity.
 testRegularity :: Bool
 testRegularity =
     let hkBox :: HasKind testBoxSig [] (TApp (TCon (Succ (Succ Zero))) (TCon Zero)) KType
@@ -2132,6 +2133,27 @@ testKindComplete =
                             dDelFn = CDelayedFn (RCRefl hkDel)
                          in case completeCoKind testSizeFnSig szRT [] (CoDelayedFn (RCoRefl (TDelayed SortSize (TTm (EMatch Matchable)) TSize0 (TCon Zero)))) szWf szLR EmptyCtx NCNil dDelFn (KCon LHere) (KCon LHere) of
                                 MkJoin s1 s2 -> starSize s1 >= 1 && starSize s2 >= 1
+        c62OpenMaskOk =
+            let wg = ExtendCtx (NomEntry (KCon LHere) c62BoxUnitKind) EmptyCtx
+             in case coRegularity c62BoxSig [ECoer (TCon Zero) (TPro Zero Zero [] [])] (CoVar Zero) c62BoxWfSig wg (CVar EHere) of
+                    CoEndKinds KCon{} KPro{} ->
+                        case (devoidDec [True] (CoSym (CoRefl (TCon Zero))), devoidDec [True] (CoVar Zero)) of
+                            (Just ad, Nothing) ->
+                                case completeCoKindDevoid
+                                    c62BoxSig
+                                    [[], [], [RNom]]
+                                    [ECoer (TCon Zero) (TPro Zero Zero [] [])]
+                                    (CoSym (CoRefl (TCon Zero)))
+                                    c62BoxWfSig
+                                    c62BoxLeastRoles
+                                    wg
+                                    ad
+                                    (CSym (CRefl (KCon LHere)))
+                                    (KCon LHere)
+                                    (KCon LHere) of
+                                    MkJoin StarRefl StarRefl -> True
+                                    _ -> False
+                            _ -> False
         boxNomOk =
             let _refuteRep :: RolesSig c62BoxSig [[], [], [RRep]] -> Bool
                 _refuteRep = c62BoxRepUnsound
@@ -2152,7 +2174,7 @@ testKindComplete =
              in case inferLeastRoles c62CastRBoxSig c62CastRBoxWfSig of
                     HasLeastRoles rt _ -> rt == [[RPhant], [RNom]]
         fieldCoOk = coSize c62BoxUnitFieldCo > 0 && kindSize c62BoxUnitKind > 0
-     in c60ShapeOk && c60JoinOk && c60ArgOk && c62ConOk && c62AppLOk && c62AppROk && c62NthOk && c62FieldAndKCoOk && c62CoArrLROk && c62CodOk && c62DelayedFnOk && boxNomOk && lamBoxNomOk && castRBoxNomOk && fieldCoOk
+     in c60ShapeOk && c60JoinOk && c60ArgOk && c62ConOk && c62AppLOk && c62AppROk && c62NthOk && c62FieldAndKCoOk && c62CoArrLROk && c62CodOk && c62DelayedFnOk && c62OpenMaskOk && boxNomOk && lamBoxNomOk && castRBoxNomOk && fieldCoOk
 
 -- | All Appendix C metatheory tests.
 appendixCTests :: List (Tuple2 String Bool)
@@ -2162,13 +2184,13 @@ appendixCTests =
     , ("Appendix C.7/C.8 subcontext-returning variable and coercion lookup lemmas", testSubcontextLookup)
     , ("Appendix C.51/C.52/C.57 two-sided vector/multi-step Par substitution and lambda reduction", testParExt)
     , ("Appendix C.11 unconditional structural strengthening across all judgments", testStrengthen)
-    , ("Appendix C.12 full raw scoping across all seven judgments and erased scoping", testScoping)
+    , ("Appendix C.12 raw and erased scoping of kernel judgments", testScoping)
     , ("Appendix C.20(1-2) unconditional syntactic determinacy of kind/ty/co/rco", testDeterminacy)
     , ("Appendix C.21-C.23/C.27/C.28 snoc-ordered Cev vectors, Vec/Cev equivalence, and lengths", testCevAndLengths)
     , ("Appendix C.24-C.26/C.32/C.39 identity telescopes, vector snoc, and telescope instantiation", testTelescopes)
     , ("Appendix C.30/C.31 mixed expression spines, telescope application, inversion, and C.30 counterexample", testAppSpine)
     , ("Appendix C.37 iterated vector substitution across all seven judgments and bridges", testVecSubst)
-    , ("Appendix C.43/C.44/C.89 unconditional kind, typing, and proposition regularity", testRegularity)
+    , ("Appendix C.43/C.44 kind and coercion endpoint regularity, and typing regularity", testRegularity)
     , ("Appendix C.60/C.62(2) type constant kinds shape, kind joinability, and RSField/RoleExpr/RoleRCo soundness", testKindComplete)
     , ("Appendix C.75/C.78/C.86 canonical forms, open progress, and open reflection in IrrelOnly", testOpenEval)
     , ("Appendix C.76 bare value types, cast-value classification, and head consistency", testValueTypes)
