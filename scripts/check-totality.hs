@@ -1,10 +1,12 @@
 #!/usr/bin/env -S runhaskell -package-env=-
-{- | Build the kernels with totality metadata and report every standalone verdict.
+{- | Build the kernels and report standalone totality verdicts in their interfaces.
 
 Uses only GHC boot packages so it runs directly with @runhaskell@ or @runghc@.
 
 With @--strict@ the script exits with a non-zero code when the report shows any
-unknown, partial or assumed verdict. The verdict counts are the ones in the report.
+unknown, partial or assumed standalone verdict. The report counts dictionary
+and default-method entries separately. Bindings absent from the interfaces are
+outside this census, including private helpers without interface declarations.
 -}
 module Main (main) where
 
@@ -12,7 +14,7 @@ import Control.Monad (filterM, forM)
 import Data.Char (isSpace)
 import Data.List (find, intercalate, isPrefixOf, isSuffixOf, sort, stripPrefix)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Maybe (fromMaybe)
 import Numeric (showFFloat)
 import System.Directory (
     canonicalizePath,
@@ -27,17 +29,26 @@ import System.Exit (ExitCode (..), die, exitWith)
 import System.FilePath (makeRelative, replaceExtension, takeDirectory, (</>))
 import System.Process (CreateProcess (..), createProcess, proc, readProcess, waitForProcess)
 
--- | Verdict prefixes ordered from most specific to least specific.
-verdicts :: [String]
-verdicts =
+-- | Categories that count as open assumptions.
+assumedVerdicts :: [String]
+assumedVerdicts =
     [ "total assuming TERMINATING"
     , "total via TERMINATING"
-    , "not total"
-    , "unknown"
-    , "total"
-    , "dfun"
-    , "default"
+    , "total assuming TRUSTED"
     ]
+
+-- | Classify a verdict printed by @ghc --show-iface@.
+classifyVerdict :: String -> Maybe String
+classifyVerdict desc
+    | desc == "total" = Just "total"
+    | Just provenance <- stripPrefix "total (plugin [" desc
+    , "])" `isSuffixOf` provenance =
+        Just "total"
+    | matches "total pending boot" = Just "unknown"
+    | matches "total assuming TERMINATING, TRUSTED" = Just "total assuming TERMINATING"
+    | otherwise = find matches (assumedVerdicts ++ ["not total", "unknown", "dfun", "default"])
+  where
+    matches label = desc == label || (label ++ " ") `isPrefixOf` desc
 
 -- | Locate the repository root containing @scripts/ghc.sh@.
 findRoot :: IO FilePath
@@ -84,9 +95,11 @@ readVerdicts iface text = concat <$> traverse parseBlock (splitDeclarations text
         let sig = case block of
                 (firstLine : _) -> parseSignature firstLine
                 [] -> Nothing
-            status = case mapMaybe (stripPrefix "  Totality: ") block of
-                (s : _) -> Just s
-                [] -> Nothing
+            status = case dropWhile (not . isPrefixOf "  Totality: ") block of
+                (header : rest)
+                    | Just first <- stripPrefix "  Totality: " header ->
+                        Just (unwords (first : map (dropWhile isSpace) (takeWhile ("    " `isPrefixOf`) rest)))
+                _ -> Nothing
          in case (sig, status) of
                 (Nothing, Just _) ->
                     Left (iface ++ ": totality verdict without a value declaration")
@@ -95,7 +108,7 @@ readVerdicts iface text = concat <$> traverse parseBlock (splitDeclarations text
                 (Just binding, Nothing) ->
                     Left (iface ++ ": missing totality verdict for " ++ binding)
                 (Just binding, Just desc) ->
-                    case find (\v -> desc == v || (v ++ " ") `isPrefixOf` desc) verdicts of
+                    case classifyVerdict desc of
                         Just v -> Right [(binding, v, desc)]
                         Nothing ->
                             Left (iface ++ ": unrecognized totality verdict " ++ show desc)
@@ -186,9 +199,7 @@ main = do
                     | (b, v, d) <- rs
                     , v /= "total" && v /= "dfun" && v /= "default"
                     ]
-                assumedMod =
-                    countOf "total assuming TERMINATING" counts
-                        + countOf "total via TERMINATING" counts
+                assumedMod = sum (map (`countOf` counts) assumedVerdicts)
                 modRow =
                     [ rel
                     , show (countOf "total" counts)
@@ -214,9 +225,7 @@ main = do
         totalCount = countOf "total" totals
         unknownCount = countOf "unknown" totals
         partialCount = countOf "not total" totals
-        assumedCount =
-            countOf "total assuming TERMINATING" totals
-                + countOf "total via TERMINATING" totals
+        assumedCount = sum (map (`countOf` totals) assumedVerdicts)
         srcTotal = countOf "total" sourceNames
         srcAll = sum (Map.elems sourceNames)
 
