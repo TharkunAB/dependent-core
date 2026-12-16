@@ -94,7 +94,7 @@ import DHCore.Dep.Env (
     extendTransparentIn,
  )
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
-import DHCore.Dep.EraseThm.Step (eraseTerm)
+import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import DHCore.Dep.Force (derivSize, runtimeTypeSize, wfSigSize)
 import DHCore.Dep.Hilbert.BetaSyntax (
     BasisComb (..),
@@ -585,7 +585,7 @@ conCountSig (MkCoDecl _ cs : _) (Succ Zero) = length cs
 conCountSig (_ : _) (Succ Zero) = 0
 conCountSig (_ : ds) (Succ (Succ d)) = conCountSig ds (Succ d)
 
--- | Differential agreement between a 'BLCTerm' and an evaluated kernel 'RTerm' value.
+-- | Compare a 'BLCTerm' with first-order observations of a kernel 'RTerm'.
 matchBLCRTerm :: Int -> Sig -> BLCTerm -> RTerm -> Either String (Bool, Int)
 matchBLCRTerm fuel sig term expected = runST (runMatch fuel sig term expected)
 
@@ -600,27 +600,27 @@ runMatch fuel sig term expected = do
         Right ok -> Right (ok, steps)
   where
     matchThunk :: STRef s Int -> Thunk s -> RTerm -> ST s (Either String Bool)
-    matchThunk _ _ (RCon Zero _ [TagTm] _) = pure (Left "cannot compare a returned unboxed sum without its arity")
-    matchThunk stepsRef th (RCon d tag ord fields) = do
-        let nCons = conCountSig sig d
-        if nCons <= 0
-            then pure (Right False)
-            else do
-                probes <- mapM (\i -> newSTRef (TSDone (VProbe i []))) [0 .. nCons - 1]
-                forceVal fuel stepsRef th >>= \case
-                    Left err -> pure (Left err)
-                    Right val ->
-                        applyProbes fuel stepsRef val probes >>= \case
-                            Left err -> pure (Left err)
-                            Right (VProbe gotTag gotFields)
-                                | gotTag == natToInt tag ->
-                                    matchOrderedFields stepsRef ord gotFields fields
-                            Right _ -> pure (Right False)
-    matchThunk stepsRef th _ =
-        forceVal fuel stepsRef th >>= \case
-            Left err -> pure (Left err)
-            Right (VClos _ _) -> pure (Right True)
-            Right (VProbe _ _) -> pure (Right False)
+    matchThunk stepsRef th target = case evalRTerm rtermFuel target of
+        Nothing -> pure (Left "reference evalRTerm ran out of fuel during BLC comparison")
+        Just (RCon Zero _ [TagTm] _) -> pure (Left "cannot compare a returned unboxed sum without its arity")
+        Just (RCon d tag ord fields) -> do
+            let nCons = conCountSig sig d
+            if nCons <= 0
+                then pure (Right False)
+                else do
+                    probes <- mapM (\i -> newSTRef (TSDone (VProbe i []))) [0 .. nCons - 1]
+                    forceVal fuel stepsRef th >>= \case
+                        Left err -> pure (Left err)
+                        Right val ->
+                            applyProbes fuel stepsRef val probes >>= \case
+                                Left err -> pure (Left err)
+                                Right (VProbe gotTag gotFields)
+                                    | gotTag == natToInt tag ->
+                                        matchOrderedFields stepsRef ord gotFields fields
+                                Right _ -> pure (Right False)
+        Just _ -> pure (Left "BLC comparison requires a first-order constructor result")
+
+    rtermFuel = intToNat (min fuel 10000)
 
     matchOrderedFields :: STRef s Int -> [SlotTag] -> [Thunk s] -> [RTerm] -> ST s (Either String Bool)
     matchOrderedFields _ [] [] [] = pure (Right True)

@@ -611,10 +611,7 @@ matchIotaRTerm fuel sig tree expected = runST $ do
                         Right (Just (tag, args), used)
                             | tag /= natToInt i -> pure (Right (False, steps + used))
                             | otherwise -> matchSlots consts (remFuel - used) (steps + used) slotOrd es args
-            _ ->
-                whnfIota consts remFuel node >>= \case
-                    Left err -> pure (Left err)
-                    Right (_, used) -> pure (Right (True, steps + used))
+            _ -> pure (Left "Iota comparison requires a first-order constructor or literal result")
 
     matchSlots :: IotaConsts s -> Int -> Int -> [SlotTag] -> [RTerm] -> [IRef s] -> ST s (Either String (Bool, Int))
     matchSlots _ _ !steps [] _ [] = pure (Right (True, steps))

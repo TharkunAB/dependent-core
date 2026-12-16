@@ -3421,11 +3421,20 @@ EOF
     echo "FAIL --superopt BLC-opt on DepTag.deepTwo did not shrink (${#sup_blc_deep}b >= ${#base_blc_deep}b)"
     exit 1
   fi
-  comb_sup_head_eval=$("$build_dir/dhcore-comb" --verified --superopt --cert=iota --format eval \
-    --entry headV "$build_dir/ohs-link/DepLinkUp.ohs") || { echo "$comb_sup_head_eval"; exit 1; }
-  grep -q 'pipeline:  verified+superopt (DHCore\.Dep\.Superopt)' <<<"$comb_sup_head_eval" &&
-    grep -q 'status:    AGREE' <<<"$comb_sup_head_eval" || {
-    echo "$comb_sup_head_eval"; echo "FAIL dhcore-comb --verified --superopt --cert=iota DepLinkUp.headV"; exit 1
+  if comb_sup_head_eval=$("$build_dir/dhcore-comb" --verified --superopt --cert=iota --format eval \
+    --entry headV "$build_dir/ohs-link/DepLinkUp.ohs" 2>&1); then
+    echo "$comb_sup_head_eval"; echo "FAIL function result reported as a successful comparison"; exit 1
+  fi
+  grep -Fq 'comparison requires a first-order constructor or literal result' <<<"$comb_sup_head_eval" || {
+    echo "$comb_sup_head_eval"; echo "FAIL missing function observation diagnostic for DepLinkUp.headV"; exit 1
+  }
+  comb_sup_head_value=$("$build_dir/dhcore-comb" --verified --superopt --cert=iota --format eval \
+    --dep "$build_dir/ohs-link/DepLinkUp.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+    --entry topBoxHead "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_sup_head_value"; exit 1; }
+  grep -q 'pipeline:  verified+superopt (DHCore\.Dep\.Superopt)' <<<"$comb_sup_head_value" &&
+    grep -q 'status:    AGREE' <<<"$comb_sup_head_value" &&
+    grep -Fq 'Scott Bool=True' <<<"$comb_sup_head_value" || {
+    echo "$comb_sup_head_value"; echo "FAIL verified superoptimization on DepLinkTop.topBoxHead"; exit 1
   }
   base_iota_head=$("$build_dir/dhcore-comb" --verified --cert=iota --format iota --entry headV "$build_dir/ohs-link/DepLinkUp.ohs") || { echo "$base_iota_head"; exit 1; }
   sup_iota_head=$("$build_dir/dhcore-comb" --verified --superopt --cert=iota --format iota --entry headV "$build_dir/ohs-link/DepLinkUp.ohs") || { echo "$sup_iota_head"; exit 1; }

@@ -57,10 +57,10 @@ import DHCore.Dep.Prim qualified as Prim
 import DHCore.Dep.Prim.Internal (Bits32 (..), Bits64 (..), CodePoint (..))
 import DHCore.Dep.Sig (Decl (..), Sig)
 import DHCore.Dep.Syntax (Expr, SlotTag (..))
-import DHCoreHost.SumLowering (eraseForLowering)
 import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, checkedEnvSig)
 import DHCoreHost.OHS (OhsStatus (..))
 import DHCoreHost.Prim (litInteger)
+import DHCoreHost.SumLowering (eraseForLowering)
 import Data.Char (ord)
 import Data.Map.Strict qualified as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
@@ -1235,10 +1235,7 @@ matchCombRTerm fuel sig cm expected = runST $ do
                         Right (Just (tag, args), used)
                             | tag /= natToInt i -> pure (Right (False, steps + used))
                             | otherwise -> matchSlots (remFuel - used) (steps + used) slotOrd es args
-            _ ->
-                whnfComb remFuel node >>= \case
-                    Left err -> pure (Left err)
-                    Right (_, used) -> pure (Right (True, steps + used))
+            _ -> pure (Left "combinator comparison requires a first-order constructor or literal result")
 
     matchSlots :: Int -> Int -> [SlotTag] -> [RTerm] -> [CRef s] -> ST s (Either String (Bool, Int))
     matchSlots _ !steps [] _ [] = pure (Right (True, steps))
@@ -1265,6 +1262,14 @@ matchCombRTerm fuel sig cm expected = runST $ do
     matchLitNode :: CNode s -> Prim.PrimLit -> Bool
     matchLitNode (CNInt n) lit@(Prim.LInt _) = Just n == litInteger lit
     matchLitNode (CNInt n) lit@(Prim.LWord _) = Just n == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LInt8 _) = Just n == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LInt16 _) = Just n == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LInt32 _) = Just n == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LInt64 _) = Just n == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LWord8 _) = Just n == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LWord16 _) = Just n == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LWord32 _) = Just n == litInteger lit
+    matchLitNode (CNInt n) lit@(Prim.LWord64 _) = Just n == litInteger lit
     matchLitNode (CNChar c) lit@(Prim.LChar _) = Just (toInteger (ord c)) == litInteger lit
     matchLitNode (CNInt n) lit@(Prim.LChar _) = Just n == litInteger lit
     matchLitNode (CNFloat w) lit@(Prim.LFloat _) = Just (toInteger w) == litInteger lit

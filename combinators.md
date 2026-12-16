@@ -331,7 +331,11 @@ matching MicroHs's `EncodeData.hs` verbatim.
      (where `S`, `K`, `I` only appear transiently from unfolding `ι`).
    * Reads back Scott `Bool` (`K` = `False`, `A`/`K I` = `True`) and Scott
      `Nat` (`Z` = `K`, `S n` = `λz s. s n`) by probing normal forms on fresh
-     inert markers, and cross-checks every result against `DHCore.Dep.EraseThm.evalRTerm`.
+     inert markers. The `--format eval` comparison uses first-order results
+     and evaluates their fields against `DHCore.Dep.EraseThm.evalRTerm`.
+     It reports a diagnostic for functions and when evaluation exhausts its
+     fuel. These observations only run during comparison and do not change the
+     demand of emitted programs.
    * The host combinator and BLC translators read the declared unboxed sum
      arity from checked code before erasure. The differential evaluator uses
      the original runtime erasure. Comparing a returned unboxed sum requires

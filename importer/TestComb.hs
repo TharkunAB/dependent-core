@@ -156,7 +156,7 @@ import DHCoreHost.LFDagExport (
  )
 import DHCoreHost.Link (checkLinkedOhs)
 import DHCoreHost.OHS (OhsModule (..), readOhsFile)
-import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
+import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, int16Lit, int32Lit, int64Lit, int8Lit, intLit, word16Lit, word32Lit, word64Lit, word8Lit, wordLit)
 import Data.ByteString qualified as BS
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
@@ -732,6 +732,34 @@ testProofToIota = do
     checkProofBLC "proof-to-blc: accepts ((\\x:Bool. x) True)" okExpr True
     checkProofBLC "proof-to-blc: accepts (True True)" badExpr False
 
+{- | A deferred first-order field must agree after it reduces. An unobservable
+field or an exhausted observation cannot establish agreement.
+-}
+testBLCObservations :: IO ()
+testBLCObservations = do
+    let field = RLet rTrue (RVar Zero)
+        reference = rCons field rNil
+        diverges = RFix (RVar Zero)
+        function = RLam (RVar Zero)
+        codeFor label = assertRight label . rtermToBLC testSig
+    same <- codeFor "BLC delayed field" (rCons rTrue rNil)
+    changed <- codeFor "BLC changed field" (rCons rFalse rNil)
+    assert "BLC agrees with a reducible field" ((fst <$> matchBLCRTerm 1000 testSig same reference) == Right True)
+    assert "BLC rejects a changed reducible field" ((fst <$> matchBLCRTerm 1000 testSig changed reference) == Right False)
+    assert "BLC does not report agreement on function fields" (expectLeft "first-order" (matchBLCRTerm 1000 testSig same (rCons function rNil)))
+    assert "BLC does not report agreement after reference fuel exhaustion" (expectLeft "out of fuel" (matchBLCRTerm 32 testSig same (rCons diverges rNil)))
+    let discard = RCase (rCons diverges rNil) [rFalse, RLam (RLam rTrue)]
+    dead <- codeFor "BLC discard divergent field" discard
+    assert "BLC runs a program that discards a divergent field" ((fst <$> readBLCBool 1000 dead) == Right (Just True))
+    checkDiffRTerm "discard divergent field" testSig discard (Just True) Nothing
+    comb <- assertRight "compile diagnostic control" (compileRTerm testSig rTrue)
+    let compiled = CombModule "entry" [("entry", comb)]
+    iota <- assertRight "Iota diagnostic control" (combModuleToIota compiled)
+    assert "combinators do not report agreement on functions" (expectLeft "first-order" (matchCombRTerm 1000 testSig compiled function))
+    assert "Iota does not report agreement on functions" (expectLeft "first-order" (matchIotaRTerm 1000 testSig iota function))
+  where
+    expectLeft needle = either (isInfixOf needle) (const False)
+
 testBLCAndCertificates :: IO ()
 testBLCAndCertificates = do
     -- 25-bit Y_Tromp encoding and round-trip
@@ -770,6 +798,7 @@ testBLCAndCertificates = do
     let list1 = rCons rTrue (rCons rFalse (rCons rTrue rNil))
     checkBLCRTerm "length [T,F,T]" (RApp rLength list1) Nothing (Just 3)
     checkBLCRTerm "RLet sharing" (RLet (RApp rNot rFalse) (RApp (RApp rAnd (RVar (nat 0))) (RVar (nat 0)))) (Just True) Nothing
+    testBLCObservations
     -- Selectable --cert modes (canonical names + substructural synonyms) and tier classification
     assert "parseCertMode iota" (parseCertMode "iota" == Right CertIota)
     assert "parseCertMode bciwk synonym" (parseCertMode "bciwk" == Right CertIota)
@@ -1337,6 +1366,17 @@ main = do
             Nothing
 
         -- Strict primitive fields (TagPrim) and RCaseLit
+        mapM_
+            (\(label, lit) -> checkDiffRTerm label testSig (RLit lit) Nothing Nothing)
+            [ ("Int8# literal", int8Lit 7)
+            , ("Int16# literal", int16Lit 7)
+            , ("Int32# literal", int32Lit 7)
+            , ("Int64# literal", int64Lit 7)
+            , ("Word8# literal", word8Lit 17)
+            , ("Word16# literal", word16Lit 17)
+            , ("Word32# literal", word32Lit 17)
+            , ("Word64# literal", word64Lit 17)
+            ]
         checkDiffRTerm
             "TagPrim IBox 7#"
             testSig
