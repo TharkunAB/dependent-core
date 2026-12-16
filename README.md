@@ -111,6 +111,12 @@ combinators and BLC to the source interpreter and runtime erasure for unboxed
 sums of arity two to five, including nested payload captures and each arity's
 last constructor.
 
+The machine primitive properties compare 41 unary and 131 binary operations
+with an independent integer and rational reference at both modeled target
+widths. A smaller native check runs at the actual GHC word width.
+The separate recognizer tests exercise rejection of unsupported operations,
+including division, unchecked shifts, `chr#`, floating arithmetic and IO.
+
 The test packages must use the same compiler as the kernel. If you already
 have a package database with `tasty` and `tasty-quickcheck`, set
 `DHCORE_PROPERTY_PACKAGE_DB` to that database. Otherwise, export

@@ -44,6 +44,7 @@ import System.IO (hClose, openBinaryTempFile)
 import System.Process (readProcessWithExitCode)
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.QuickCheck
+import TestPrimProperties (primProperties)
 
 -- | Terms in a terminating language with named Boolean bindings.
 data Term
@@ -379,4 +380,5 @@ main = do
             , testProperty "unboxed sum arity and captures" propUnboxedSums
             , testProperty "literal case boundary" (once (conjoin (map propLiteralBoundary [False, True])))
             , testProperty "literal case CLI flags" (propCliBoundary (takeDirectory self </> "dhcore-comb"))
+            , primProperties
             ]
