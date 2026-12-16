@@ -30,7 +30,7 @@ import DHCore.Dep.SourceRegularity (sourceResultForm, sourceRuntime)
 import DHCore.Dep.Subst (HitM (..), SubstAtM (..), adjustAllBodyKind, adjustCoFunBodyWfKind, adjustCoLamBodyTy, adjustFixBodyTy, adjustFunBodyWfKind, adjustLamBodyTyFresh, adjustLamRBodyTy, adjustTLamBodyTy, kindSubst, wfKindSubst)
 import DHCore.Dep.Syntax hiding (instKind)
 import DHCore.Dep.Typing
-import DHCore.Dep.Weaken (wfKindWk)
+import DHCore.Dep.Weaken (runtimeWk, wfKindWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -49,6 +49,42 @@ runtimeHead :: foreach (sig :: Sig) (g :: List Entry) (t :: Ty) -> RuntimeType s
 runtimeHead sig g t (RuntimeType _ kt) = case kindOfD sig g t kt of
     Is (KTy KClassSort h) -> Is h
 
+{- Note [Classifying a retained variable of function type]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A type with a 'KArr' derivation has a lifted runtime head at its
+binder and at each use.
+
+Follow the exact lookup path and inspect the original runtime witness.
+Demand both endpoint sort heads as 'kindWk' does. Store the original
+weakening and relevance operations in 'KVarR' so the six 'KArr' fields
+stay suspended until a caller needs the derivation.
+-}
+
+-- | A retained function argument's annotation and lifted witness at its occurrence.
+data LiftedRetRuntime sig g en where
+    LiftedRetRuntime :: foreach (t :: Ty) -> RuntimeType sig g TypeHeadLifted t -> LiftedRetRuntime sig g (ERet t)
+
+-- | Classify a variable's ordinary function type from its original evidence.
+lookupFunctionRuntime ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    WfCtx sig g ->
+    LookupEntry g x en ->
+    Maybe (LiftedRetRuntime sig g en)
+lookupFunctionRuntime _ [] EmptyCtx l = case l of {}
+lookupFunctionRuntime sig (en : g) (ExtendCtx checked _) EHere = case en of
+    ERet t -> case checked of
+        RetEntry (SomeRuntimeType rt@(RuntimeType _ kt)) -> case t of
+            TArr _ _ _ aHead bHead _ _ -> case kt of
+                KArr{} -> case (aHead, bHead) of
+                    (TTypeHead _ _, TTypeHead _ _) ->
+                        Just (LiftedRetRuntime (shiftTy Zero t) (runtimeWk sig Zero g t InsZ rt))
+                    _ -> Nothing
+            _ -> Nothing
+    _ -> Nothing
+lookupFunctionRuntime sig (_ : g) (ExtendCtx _ wg) (EThere l) =
+    lookupFunctionRuntime sig g wg l >>=? \(LiftedRetRuntime t rt) ->
+        Just (LiftedRetRuntime (shiftTy Zero t) (runtimeWk sig Zero g t InsZ rt))
+
 -- | Kinding of a variable supplied by its existing context entry.
 kindFromEntry :: foreach (sig :: Sig) (g :: List Entry) -> WfCtx sig g -> FoundEntry g x -> Maybe (SynthKind sig g (TVar x))
 kindFromEntry sig g wg (FoundEntry en l) = case en of
@@ -57,9 +93,12 @@ kindFromEntry sig g wg (FoundEntry en l) = case en of
     ETypeR a -> case lookupEntryWf sig g wg l of
         RelevantEntry (SomeRuntimeType rt) -> case runtimeHead sig g a rt of
             Is h -> Just (SynthKind (KTy (KClassVal h) a) (KVarTR l (relWkRuntime g rt)))
-    ERet a -> case lookupEntryWf sig g wg l of
-        RetEntry (SomeRuntimeType rt) -> case runtimeHead sig g a rt of
-            Is h -> Just (SynthKind (KTy (KClassVal h) a) (KVarR l (relWkRuntime g rt)))
+    ERet a -> case lookupFunctionRuntime sig g wg l of
+        Just (LiftedRetRuntime _ rt) ->
+            Just (SynthKind (KTy (KClassVal typeHeadLifted) a) (KVarR l (relWkRuntime g rt)))
+        Nothing -> case lookupEntryWf sig g wg l of
+            RetEntry (SomeRuntimeType rt) -> case runtimeHead sig g a rt of
+                Is h -> Just (SynthKind (KTy (KClassVal h) a) (KVarR l (relWkRuntime g rt)))
     ETerm a -> case lookupEntryWf sig g wg l of
         TermEntry (SomeRuntimeType rt) -> case runtimeHead sig g a rt of
             Is h -> Just (SynthKind (KTy (KClassVal h) a) (KVarO l (relWkRuntime g rt)))
