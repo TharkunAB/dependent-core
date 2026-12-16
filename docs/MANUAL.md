@@ -1,10 +1,10 @@
-# dependent-haskell-core Manual
+# dependent-core manual
 
-This manual describes the architecture, verified Dependent Core kernel, binary `.ohs` v25 format, `.dhs` surface language, CLI tools, self-hosting workflow, companion verified libraries, and verification gates of `dependent-haskell-core`.
+This manual describes the architecture, verified Dependent Core kernel, binary `.ohs` v25 format, `.dhs` surface language, CLI tools, self-hosting workflow, companion verified libraries, and verification gates of [`dependent-core`](https://github.com/TharkunAB/dependent-core).
 
 ## 1. Architecture and trust boundary
 
-`dependent-haskell-core` separates untrusted GHC Core translation from independent kernel verification.
+`dependent-core` separates untrusted GHC Core translation from independent kernel verification.
 
 ```text
   .hs source
@@ -18,7 +18,7 @@ This manual describes the architecture, verified Dependent Core kernel, binary `
   3. Optionally checks graded linearity, declared premises, or mutations
      │
      ├──▶ module.checked.ohs / module.bundle.ohs
-     ├──▶ dhcore-surface --from-ohs ──▶ lossless .dhs ──▶ --emit-hs .hs
+     ├──▶ dhcore-surface --from-ohs ──▶ .dhs ──▶ --emit-hs .hs
      └──▶ dhcore-comb --verified    ──▶ .comb, BLC, ζ/κ/ρ/ι, LF DAG
 ```
 
@@ -34,11 +34,11 @@ This manual describes the architecture, verified Dependent Core kernel, binary `
 | Path | Modules | Role |
 | :--- | ---: | :--- |
 | `src/DHCore/` | 10 | Plain System F + algebraic datatypes kernel (`synth`, progress, preservation) |
-| `src/DHCore/Dep/` | 386 | Verified Dependent GHC Core kernel and metatheory |
+| `src/DHCore/Dep/` | 387 | Verified Dependent GHC Core kernel and metatheory |
 | `dhcore-lib/src/` | 16 | Standalone non-math libraries (`Data.Transformer.*`, `Data.Session.Dependent`, `Data.Choreo.Dependent`; zero `DHCore.*` imports) |
-| `importer/DHCoreHost/` | 25 | Host codec (`.ohs`), linking, mutation, surface emission, combinator/BLC/LF export |
+| `importer/DHCoreHost/` | 26 | Host codec (`.ohs`), linking, mutation, surface emission, combinator/BLC/LF export |
 | `importer/` | — | CLI executables (`DepExport`, `DepCheck`, `DepComb`, `DepSurfaceEmit`, `DepMain`, `Main`) and integration checks |
-| `test/` | 95 | Kernel unit, metatheory, compile-time, and model test suites |
+| `test/` | 96 | Kernel unit, metatheory, compile-time, and model test suites |
 
 ## 2. Verified Dependent Core kernel (`src/DHCore/Dep/`)
 
@@ -57,7 +57,7 @@ The Dependent Core kernel formalizes Dependent GHC Core following Eisenberg's Pi
 
 * **Coercion families:** Nominal coercions (`Co`), representational coercions (`RCo`), and kind coercions (`KCo`), including heterogeneous universal coercions (`CoAllD`, `RCoAllD`), expression binder congruences (`CoLam`..`CoAbsurd`), and irreducible kind coercions (`KCoKind Co`).
 * **Endpoint kinding:** `TCoArr` and `SEq` carry explicit endpoint kinds (`k1`, `k2`).
-* **Appendix C (`DHCore.Dep.AppendixC/`, 19 modules):** Mechanizes unconditional structural strengthening (C.11), raw scoping for the kernel judgments (adapted from C.12), kind and coercion endpoint regularity in the relevance-adjusted context (C.43 and C.44), and kind joinability for almost-devoid nominal coercions (C.62 part 2).
+* **Appendix C (`DHCore.Dep.AppendixC/`, 19 modules):** Mechanizes unconditional structural strengthening (C.11), raw scoping for the kernel judgments (adapted from C.12), kind and coercion endpoint regularity in the relevance-adjusted context (C.43 and C.44), and kind joinability for almost-devoid nominal coercions (C.62 part 2). The C.89 conclusion in the original context follows when `relCtx g :~: g`. The general original-context statement remains open. See [the theorem correspondence](../NOTES.md#appendix-c-theorem-mapping-slice-11d).
 * **Type safety and erasure (`Complete`, `Preserve`, `Par`, `EraseThm`, `ScopedSelector`):** Proves two-polarity confluence (`ParNom`/`ParRep`), closed and coercion-free open coercion consistency, preservation, progress, forward and converse type-erasure simulation, multi-frame lazy existential progress across all 17 evaluation contexts, and two-way call-by-need adequacy.
 
 ### 2.3 Machine primitives, unboxed aggregates, and `State#`
@@ -65,7 +65,7 @@ The Dependent Core kernel formalizes Dependent GHC Core following Eisenberg's Pi
 `DHCore.Dep.Prim/` (9 modules) models GHC's pure machine-primitive layer inside the kernel:
 
 * **16 primitive types:** `Int#`, `Char#`, `Word#`, `Float#`, `Double#`, `ByteArray#`, `Unit#`, `Addr#`, `Int8#`, `Int16#`, `Int32#`, `Int64#`, `Word8#`, `Word16#`, `Word32#`, and `Word64#`.
-* **172 total pure GHC primops (`DHCore.Dep.Prim.Ops`):** `41` unary operations (`PrimOp1`) and `131` binary operations (`PrimOp2`) covering exact wrapping integer arithmetic, bitwise operations, comparisons, narrowing and widening conversions, `ord#` and `Char#` comparisons, `Addr#` pointer-offset torsor operations, and IEEE-754 `Float#`/`Double#` total comparisons and bit-casts. `TestPrimOpsRecognize` verifies the exact bijection against GHC's `allThePrimOps` (`172` recognized, `1,439` rejected fail-closed) and cross-checks `-O0` kernel evaluation against GHC `-O2` constant folding.
+* **172 supported pure GHC primops (`DHCore.Dep.Prim.Ops`):** `41` unary operations (`PrimOp1`) and `131` binary operations (`PrimOp2`) covering exact wrapping integer arithmetic, bitwise operations, comparisons, narrowing and widening conversions, `ord#` and `Char#` comparisons, `Addr#` pointer-offset torsor operations, and IEEE-754 `Float#`/`Double#` total comparisons and bit-casts. `TestPrimOpsRecognize` verifies the exact bijection against GHC's `allThePrimOps` (`172` recognized, `1,439` rejected fail-closed) and compares selected `-O0` kernel evaluations with GHC `-O2` constant folding.
 * **Unboxed tuples and sums:** `TUnboxedTuple`, `TUnboxedSum`, `EUTuple`, `ECaseUTuple`, `EUSum`, `ECaseUSum`, and their nominal/representational congruence coercions (`CoUTuple`, `CoUSum`, `RCoUTuple`, `RCoUSum`).
 * **`State#` tokens:** `TStatePrim` models `State# s` (with `RealWorld` mapped to an empty abstract declaration in `DHCore.DepImport`), supporting `StateReturn` and `SequentialIO` verification.
 * **Fail-closed exclusions:** Partial division and remainder, unchecked shifts, `chr#`, floating-point arithmetic, `addr2Int#`, SIMD `VecRep`, and type-family `RuntimeRep` expressions are rejected fail-closed.
@@ -78,19 +78,19 @@ The Dependent Core kernel formalizes Dependent GHC Core following Eisenberg's Pi
 * **Graded linearity (`DHCore.Dep.Linear/`, 19 modules):** Implements multiplicity types (`TMultiplicity`, `TMultOne`, `TMultMany`, `TMultMul`), directed `SubMultCo`/`ESubMult`, monomorphic CBN and call-by-need single-use preservation, typed call-by-need steps (`TypedNeed`), and polymorphic `HasType`-layered usage checking (`TypedUsageOk`, wired to `--check-linear`).
 * **Adjoint mode certification (`DHCore.Dep.Adjoint/`, 2 modules):** `DHCore.Dep.Adjoint.Mode` instantiates `Data.Logic.Adjoint.Mode.Dependent` for termination (`TermMode`), linearity (`Mult`), relevance (`EvalMode`), substructural tiers (`Tier`), and their Cartesian product (`CoreMode`). `DHCore.Dep.Adjoint.Check` provides `AdjointOk` and single-pass `checkAdjointOk`, composing `ModeSideOk` and `TypedUsageOk`.
 
-## 3. Binary `.ohs` v25 format and lossless `.dhs` surface language
+## 3. Binary `.ohs` v25 format and `.dhs` surface language
 
 ### 3.1 Binary `.ohs` v25 (`DHCoreHost.OHS`, `DHCoreHost.Link`)
 
-* `ohsVersion = 25` stores hash-consed tables for signatures, Option A2 kinds and representation heads, all 16 primitive types, 172 primops, unboxed tuples/sums, `State#`, `KCoKind`, explicit `TCoArr`/`SEq` endpoint kinds, and named declarations and bindings.
+* `ohsVersion = 25` stores hash-consed tables for signatures, Option A2 kinds and representation heads, the 16 modeled primitive types, the 172 supported primops, unboxed tuples/sums, `State#`, `KCoKind`, explicit `TCoArr`/`SEq` endpoint kinds, and named declarations and bindings.
 * Readers reject any artifact whose version differs from `25`.
 * Each item carries an ABI hash. Multi-module linking supports `--dep`, `-I`/`-i` search paths, structural twin separation, cross-module `OhsTransparent` unfolding, and `--bundle` with `--entry` tree-shaking.
 
-### 3.2 Lossless `.dhs` surface language (`DHCore.Dep.Surface/`, 8 modules)
+### 3.2 `.dhs` surface language (`DHCore.Dep.Surface/`, 8 modules)
 
 `.dhs` is an explicit-delimiter surface syntax (`{ ... ; ... }`, `;`-terminated declarations, no layout rule, no user fixity) parsed inside the 100%-total kernel parser (`DHCore.Dep.Surface.Parse`) and elaborated soundly into `WfSig`, `CheckedDefs`, and `HasType`.
 
-* **Lossless round-trip:** `dhcore-surface --from-ohs` renders any standalone or bundled `.ohs` v25 artifact to `.dhs` text that re-elaborates through `dhcore-surface` and passes `dhcore-check` with zero failures.
+* **Round-trip:** `dhcore-surface --from-ohs` renders artifacts that use the supported binary syntax as `.dhs`. The exercises in `TestOhsLink` check representative render, elaborate, and replay cases. The surface renderer rejects some binary forms, including `MkIdxFamilyDecl` and `CoAppE`.
 * **Target width:** Optional `@target 32;` or `@target 64;` records machine integer width.
 * **Family equations:** Binders in a family equation name `_` captures from left to right. Promoted constructors in patterns use a quote (for example `('BLit 'True)`).
 * **Haskell emission:** `dhcore-surface --emit-hs` erases Core coercions and emits standalone `-XDependentTypes` Haskell for native GHC compilation.
@@ -134,7 +134,7 @@ dhcore-surface --from-ohs FILE.ohs -o OUT.dhs
 dhcore-surface --emit-hs FILE.dhs -o OUT.hs [--module NAME] [--entry NAME]
 ```
 
-Parses `.dhs` inside the kernel, converts `.ohs` v25 to lossless `.dhs`, or emits standalone `-XDependentTypes` Haskell.
+Parses `.dhs` inside the kernel, renders supported `.ohs` v25 terms as `.dhs`, or emits standalone `-XDependentTypes` Haskell.
 
 ### `dhcore-comb` (GHC-free)
 
@@ -183,7 +183,18 @@ dhcore-import LIBDIR OUTDIR OPTLEVEL FILE [mutate]
 
 ## 7. Companion verified libraries
 
-Mathematical and logical libraries that do not depend on `DHCore.*` live in `dependent-math` (`>= 0.5.1.0` in `TharkunAB/dependent-libraries`). Application-specific non-math libraries remain in `dhcore-lib/` (16 modules).
+The shared math and logic modules live in [`dependent-math`](https://github.com/TharkunAB/dependent-libraries). The 16 modules in `dhcore-lib` cover transformers, session types, and choreographies.
+
+### Migrating from `dhcore-lib`
+
+For a Cabal component that imports a moved module, add `dependent-math >= 0.5.1.1 && < 0.6` to `build-depends`. Keep `dhcore-lib` if the component also imports one of its remaining modules. The moved modules retain their names, so ordinary imports can stay as written. For a package-qualified import, change the package name and keep `PackageImports` enabled.
+
+```haskell
+import "dependent-math" Data.Algebra.Combinatory.Term.Dependent
+  (combTermIsCombinatoryAlgebra)
+```
+
+[The Dependent Haskell Hackage overlay](https://dh-hackage.tharkun.se/package/dependent-math-0.5.1.1/docs/) provides `0.5.1.1`. Version `0.5.0.0`, used by the PLFH browser bundle for GHC `12b7340f52`, omits four moved modules. They are `Data.Logic.Adjoint.Dual.Dependent`, `Data.Logic.Adjoint.HOL.Dependent`, `Data.Logic.Adjoint.Level.Dependent`, and `Data.Logic.Adjoint.NonComputable.Dependent`.
 
 ### 7.1 Geometry of Interaction and Lafont interaction nets (`dependent-math`)
 
@@ -255,9 +266,10 @@ runhaskell -package-env=- scripts/check-totality.hs --strict
 scripts/check-binary-premises.sh
 
 # 5. Standalone FunExt semantic model suite
+build_dir=${DHCORE_BUILD_DIR:-_build}
 scripts/ghc.sh O0 --make -O0 -dcore-lint -dstg-lint -rtsopts \
-  -main-is FunExtModel test/FunExtModel.hs -o "$DHCORE_BUILD_DIR/fun-ext-model"
-"$DHCORE_BUILD_DIR/fun-ext-model" +RTS -M1G -RTS
+  -main-is FunExtModel test/FunExtModel.hs -o "$build_dir/fun-ext-model"
+"$build_dir/fun-ext-model" +RTS -M1G -RTS
 
 # 6. Check dhcore-lib cabal formatting
 cabal-gild --mode check dhcore-lib/dhcore-lib.cabal

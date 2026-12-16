@@ -2429,9 +2429,9 @@ The subsystems `Logical`, `Sized`, `SystemDE`, `AlmostDevoid` and `Surface` each
 * **Option A2 `Kind` unification (`KTy KTyClass Ty | KFun Ty Kind Kind | KCoFun Ty Ty Kind`):**
   * `KClassSort` marks a type-level classifier kind (`KTy KClassSort (TTypeHead s r)` for `TYPE r` or `CONSTRAINT r`). `KClassVal h` marks a value-indexed kind (`KTy (KClassVal h) a` for `a :: KTy KClassSort h`).
   * `KType` is the alias `KTy KClassSort TypeHeadLifted`, `KVal a` is `KTy (KClassVal TypeHeadLifted) a`, and `KZeroBitConstraint` is `KTy KClassSort TypeHeadZeroBitConstraint`.
-  * `TTypeHead SortTyCon Ty` lives in `Ty`, so kind coercions (`KCoTy`, `KCoKind`) operate uniformly across lifted types, unlifted types, representation-polymorphic `TYPE r`, and `CONSTRAINT r` without breaking unconditional Lemma C.62 Part 2.
+  * `TTypeHead SortTyCon Ty` lives in `Ty`, so kind coercions (`KCoTy`, `KCoKind`) operate uniformly across lifted types, unlifted types, representation-polymorphic `TYPE r`, and `CONSTRAINT r` and preserve the C.62 part 2 result for almost-devoid coercions.
   * `RuntimeType sig g h t` pairs `HasKind sig g r (KVal TRuntimeRep)` with `HasKind sig g t (KTy KClassSort (TTypeHead s r))`. `TyLam` requires `IsConcreteRep r1` on its domain representation (GHC's levity-polymorphic binder rule), and `Check.hs` checks `eqTy h1 h2` on `ECast` and `ECastR` so heterogeneous nominal assumptions cannot cast across distinct runtime representations.
-* **16 primitive types and 172 total GHC primops (`DHCore.Dep.Prim.Ops`):**
+* **16 modeled primitive types and 172 supported GHC primops (`DHCore.Dep.Prim.Ops`):**
   * `PrimTy` covers `Int#`, `Char#`, `Word#`, `Float#`, `Double#`, `ByteArray#`, `Unit#`, `Addr#`, `Int8#`, `Int16#`, `Int32#`, `Int64#`, `Word8#`, `Word16#`, `Word32#`, and `Word64#`.
   * `PrimOp1` (`41` unary ops) and `PrimOp2` (`131` binary ops) have target-width-parameterized total evaluators (`evalPrimOp1Lit`, `evalPrimOp2Lit`), checked preservation (`Preserve`), and single-step erasure (`EraseThm`).
   * Partial division/remainder (`quot*`, `rem*`), unchecked shifts, `chr#`, floating-point arithmetic, `addr2Int#`, SIMD `VecRep`, and type-family `RuntimeRep` stay excluded and fail closed.
@@ -2440,4 +2440,4 @@ The subsystems `Logical`, `Sized`, `SystemDE`, `AlmostDevoid` and `Surface` each
   * `DHCore.DepImport` maps `realWorldTyCon` to an empty abstract declaration (`MkDecl [] []`) so `State# RealWorld` translates directly to `TStatePrim (TCon d)` in `SequentialIO.hs`, handles live unboxed-tuple and unboxed-sum case binders via `substE`, and allows concrete unboxed results in `trSoloCase`.
 * **`.ohs` v25 and lossless `.dhs` surface syntax:**
   * `ohsVersion = 25` adds compact wire tags for `KTyClass`, `TTypeHead`, `RuntimeRep`/`Levity` types, `TUnboxedTuple`/`TUnboxedSum`/`TStatePrim`, `EPrimOp1`/`EPrimOp2`/`EUTuple`/`ECaseUTuple`/`EUSum`/`ECaseUSum`, `CoUTuple`/`CoUSum`/`RCoUTuple`/`RCoUSum`, and the 9 new `PrimTy`/`PrimLit` forms, while rejecting v24 and older artifacts.
-  * `DHCore.Dep.Surface.*` and `DHCoreHost.SurfaceDhs` support full lossless `.ohs <-> .dhs` roundtrips across Option A2 types, primops, unboxed tuples/sums, and `State#`.
+  * `DHCore.Dep.Surface.*` and `DHCoreHost.SurfaceDhs` support `.ohs <-> .dhs` roundtrips for representable Option A2 types, primops, unboxed tuples/sums, and `State#`. The binary format also represents declarations and coercions that the surface renderer rejects.

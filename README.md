@@ -1,6 +1,6 @@
-# dependent-haskell-core
+# dependent-core
 
-`dependent-haskell-core` is an independently verified type-checking kernel for Dependent GHC Core. The kernel is written in Dependent Haskell (`-XDependentTypes`) for [TharkunAB/dependent-ghc](https://github.com/TharkunAB/dependent-ghc) (`dependent-haskell` branch).
+[`dependent-core`](https://github.com/TharkunAB/dependent-core) contains an independent type-checking kernel for a fragment of Dependent GHC Core. The GitHub repository was previously named `dependent-haskell-core`. The kernel is written in Dependent Haskell (`-XDependentTypes`) for [TharkunAB/dependent-ghc](https://github.com/TharkunAB/dependent-ghc) (`dependent-haskell` branch).
 
 Following the Lean4Lean architecture, this repository implements the typing rules, metatheory, and executable checker for GHC's dependent Core language inside Dependent Haskell. `dhcore-export` translates compiled Haskell modules into standalone binary `.ohs` artifacts. A GHC-free executable (`dhcore-check`) verifies those artifacts without linking `-package ghc`.
 
@@ -10,16 +10,16 @@ See [docs/MANUAL.md](docs/MANUAL.md) for the complete architecture, CLI referenc
 
 ## Capabilities
 
-* **Verified Dependent Core kernel (`src/DHCore/Dep/`, 386 modules):** Formalizes Dependent GHC Core with unified Option A2 kinds (`KTy KTyClass Ty`, `KFun`, `KCoFun`) and representation heads (`TTypeHead` for `TYPE r` and `CONSTRAINT r`), `RuntimeRep` and `Levity` algebra, `IsConcreteRep` binder checks, and homogeneous representation-head enforcement on casts. Proves progress, preservation, closed and open coercion consistency (`DHCore.Dep.Complete`), forward and converse erasure (`DHCore.Dep.EraseThm`), lazy existential progress across all 17 evaluation contexts (`DHCore.Dep.ScopedSelector`), two-way call-by-need adequacy (`DHCore.Dep.EraseThm.CallByNeed`), and closed module-environment soundness (`DHCore.Dep.Env`).
-* **Coercions, regularity, and full raw scoping:** Includes irreducible kind coercions (`KCoKind`), explicit endpoint kinds on `TCoArr` and `SEq`, full raw scoping across all seven judgments (Lemma C.12), unconditional kind and proposition regularity (Lemmas C.43, C.44, and C.89), and unconditional kind-joinability completeness (Lemma C.62 part 2).
-* **Machine primitives, unboxed aggregates, and `State#`:** Models all 16 primitive types (`Int#`, `Char#`, `Word#`, `Float#`, `Double#`, `ByteArray#`, `Unit#`, `Addr#`, `Int8#`..`Int64#`, `Word8#`..`Word64#`), all 172 total pure GHC primops (`41` unary `PrimOp1` and `131` binary `PrimOp2` in `DHCore.Dep.Prim.Ops`), unboxed tuples and sums (`TUnboxedTuple`, `TUnboxedSum`, `EUTuple`, `ECaseUTuple`, `EUSum`, `ECaseUSum`), and `State#` (`TStatePrim`, `StateReturn`, `SequentialIO`). Partial operations, unchecked shifts, floating-point arithmetic, SIMD vectors, and type-family representations fail closed.
+* **Dependent Core kernel (`src/DHCore/Dep/`, 387 modules):** Defines typing with unified Option A2 kinds and explicit runtime representations. The kernel proves progress, preservation, and type-erasure simulation for its own typing and reduction judgments. The coercion consistency results cover closed coercions and open coercions in coercion-free contexts. The erasure development includes lazy existential progress, two-way call-by-need adequacy, and soundness for assumption-free checked module environments. Import tests compare supported GHC Core cases against the checked artifacts.
+* **Coercions, regularity, and raw scoping:** Includes irreducible kind coercions (`KCoKind`) and explicit endpoint kinds on `TCoArr` and `SEq`. Raw scoping adapts Pico C.12 to the kernel judgments. Coercion endpoint regularity holds in the relevance-adjusted context. The C.62 part 2 result uses an almost-devoid coercion witness. See the [theorem correspondence](NOTES.md#appendix-c-theorem-mapping-slice-11d).
+* **Machine primitives, unboxed aggregates, and `State#`:** Models 16 primitive literal types and supports a set of 172 pure GHC primops (41 unary and 131 binary). The kernel also models unboxed tuples and sums and selected `State#` token flow. The importer rejects unsupported forms such as partial division, unchecked shifts, floating-point arithmetic, SIMD vectors, and unsupported type-family representations.
 * **Logical soundness, graded linearity, and adjoint mode checking:** `DHCore.Dep.Logical` proves normalization and logical consistency for a stratified predicative fragment with structural recursion. `DHCore.Dep.Sized` adds sized inductive recursion and guarded corecursion. `DHCore.Dep.SystemDE` formalizes mode separation and scoped equality reflection. `DHCore.Dep.Linear` checks graded multiplicities (`TMultiplicity`, `SubMultCo`, `--check-linear`). `DHCore.Dep.Adjoint` composes mode checking and graded usage checking into one product-mode pass (`AdjointOk`).
-* **Function extensionality semantic model (`src/DHCore/Dep/FunExt/`, 17 modules):** Mechanizes a consistency-free logical-relations model (`T-sem`) for fragment F of function extensionality, including apartness refutation, open fixed-point unfolding, and the standalone `funExtSemStep` bridge (`test/FunExtModel.hs`).
-* **Binary `.ohs` v25 artifacts and lossless `.dhs` surface syntax:** `dhcore-export` emits hash-consed `.ohs` v25 files with per-item ABI hashes. `dhcore-check` verifies single-module and multi-module closures (`--dep`, `-I`, `-i`, `--bundle`, `--entry`, `--check-linear`, `--check-declared-premises`) without linking `-package ghc`. `dhcore-surface` parses `.dhs` inside the kernel, converts `.ohs` to lossless `.dhs` (`--from-ohs`), and emits standalone Haskell (`--emit-hs`).
-* **GHC-free combinator execution and proof certificates (`dhcore-comb`):** Compiles verified `.ohs` closures to MicroHs `.comb` (`v8.4`), Tromp Binary Lambda Calculus (`blc`, `blc-opt`), four pure-beta one-point bases (`zeta`, `kappa`, Rosser `rho`, Barker `iota`), Gödel System T (`system-t`), flat DAG Edinburgh LF certificates (`lf`), and contextual proof-carrying superoptimization (`--superopt`). See [combinators.md](combinators.md).
-* **Real-world self-hosting:** `scripts/import-selfhost.sh` runs 90 checks across `dependent-libraries` and the `DHCore.Dep.*` kernel modules with mutation rejection and zero failed bindings.
+* **Function extensionality semantic model (`src/DHCore/Dep/FunExt/`, 17 modules):** Mechanizes logical relations for fragment F, with closed corollaries under the stated ground declarations for empty, Bool, and Nat. The standalone `funExtSemStep` theorem uses a checked pointwise witness. The ordinary kernel checker rejects raw `CoFunExt`.
+* **Binary `.ohs` v25 artifacts and `.dhs` surface syntax:** `dhcore-export` emits hash-consed `.ohs` v25 files with per-item ABI hashes. `dhcore-check` verifies single-module and multi-module closures (`--dep`, `-I`, `-i`, `--bundle`, `--entry`, `--check-linear`, `--check-declared-premises`) without linking `-package ghc`. `dhcore-surface` parses `.dhs` inside the kernel, renders supported `.ohs` artifacts as `.dhs` (`--from-ohs`), and emits standalone Haskell (`--emit-hs`).
+* **GHC-free combinator execution and proof certificates (`dhcore-comb`):** Compiles supported terms in checked `.ohs` closures to MicroHs `.comb` (`v8.4`), Tromp Binary Lambda Calculus (`blc`, `blc-opt`), four pure-beta one-point bases (`zeta`, `kappa`, Rosser `rho`, Barker `iota`), Gödel System T (`system-t`), flat DAG Edinburgh LF certificates (`lf`), and contextual proof-carrying superoptimization (`--superopt`). See [combinators.md](combinators.md).
+* **Self-hosting:** `scripts/import-selfhost.sh` imports bindings from `dependent-libraries` and `DHCore.Dep.*`, rechecks artifacts, and tests mutation rejection. Use the full gate to check the current checkout.
 * **Companion verified libraries (`dhcore-lib/` and `dependent-math`):**
-  * `dhcore-lib/` (16 modules, zero `DHCore.*` imports) provides verified dependent transformers (`Data.Transformer.*`: length-indexed `DRASP`, forward Tracr compilation and lossless decompilation, `LoopedDRASP` and `LoopedTProgram`, orthogonal-key DeltaNet fast-weight RAM, hybrid `DeltaLoopedTP`, and a GoI/interaction-net virtual machine), dependent adjoint session types (`Data.Session.Dependent`), and deadlock-free dependent choreographies (`Data.Choreo.Dependent`).
+  * `dhcore-lib/` (16 modules, zero `DHCore.*` imports) provides verified dependent transformers (`Data.Transformer.*`: length-indexed `DRASP`, forward Tracr compilation and lossless decompilation, `LoopedDRASP` and `LoopedTProgram`, orthogonal-key DeltaNet fast-weight RAM, hybrid `DeltaLoopedTP`, and a GoI/interaction-net virtual machine), dependent adjoint session types (`Data.Session.Dependent`), and dependent choreographies with progress for the finite two-endpoint projection (`Data.Choreo.Dependent`).
   * [dependent-math](https://github.com/TharkunAB/dependent-libraries) (`>= 0.5.1.0`) provides the canonical upstream combinatory algebra, Geometry of Interaction and Lafont interaction combinators (`Data.Algebra.Combinatory.GoI.*`), realizability and tripos/topos modules, and Adjoint Logic Layers 1 through 5 (`Data.Logic.Adjoint.*`).
 * **Plain System F kernel (`src/DHCore/`, 10 modules):** A compact System F + algebraic datatypes kernel with sound-and-complete synthesis, progress, preservation, and its own Core importer (`importer/Main.hs`).
 
@@ -53,7 +53,16 @@ See [docs/MANUAL.md](docs/MANUAL.md) for the complete architecture, CLI referenc
 
 ## Quick start
 
-Set `DHCORE_GHC` to a `ghc` binary built from [TharkunAB/dependent-ghc](https://github.com/TharkunAB/dependent-ghc) (`dependent-haskell` branch). By default, `scripts/ghc.sh` expects [TharkunAB/dependent-libraries](https://github.com/TharkunAB/dependent-libraries) (`dependent-math >= 0.5.1.0`) next to this checkout. Override paths with `DEPENDENT_BASE`, `DEPENDENT_MATH`, and `DEPENDENT_TRANSFORMERS`, or use an installed package database with `DHCORE_PACKAGE_DB`.
+Use a `ghc` binary from the `dependent-haskell` branch of [TharkunAB/dependent-ghc](https://github.com/TharkunAB/dependent-ghc). Clone this repository and [TharkunAB/dependent-libraries](https://github.com/TharkunAB/dependent-libraries) into the same parent directory.
+
+```sh
+git clone https://github.com/TharkunAB/dependent-libraries.git
+git clone https://github.com/TharkunAB/dependent-core.git
+cd dependent-core
+export DHCORE_GHC=/path/to/dependent-ghc/_build/stage1/bin/ghc
+```
+
+The commands below use the sibling library sources by default. Override paths with `DEPENDENT_BASE`, `DEPENDENT_MATH`, and `DEPENDENT_TRANSFORMERS`, or use an installed package database with `DHCORE_PACKAGE_DB`. For Cabal clients, see [migrating from `dhcore-lib`](docs/MANUAL.md#migrating-from-dhcore-lib).
 
 ```sh
 # Full verification gate: -O0 and -O2 builds with Core/STG lint, kernel tests,
@@ -134,7 +143,7 @@ _build/dhcore-export "$LIBDIR" _build/out 2 importer/examples/DepTag.hs DepTag.o
 # 2. Verify the artifact and reject mutations without linking -package ghc
 _build/dhcore-check --show-assumptions --write-checked DepTag.checked.ohs DepTag.ohs both
 
-# 3. Round-trip .ohs to lossless .dhs and back without GHC
+# 3. Round-trip the example through .dhs without GHC
 _build/dhcore-surface --from-ohs DepTag.checked.ohs -o DepTag.dhs
 _build/dhcore-surface DepTag.dhs -o DepTag.rt.ohs
 _build/dhcore-check DepTag.rt.ohs plain
