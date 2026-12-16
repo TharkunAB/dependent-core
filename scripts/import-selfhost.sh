@@ -3,7 +3,7 @@
 # dependent Core importer, in plain+mutate ("both") and omit modes. Runs
 # independent modules in parallel against disjoint per-job output directories
 # backed by a locked interface cache. Both DHCore.Dep.Context profiles share
-# one serial lane.
+# one worker slot.
 # These checks count typing and mutation results, so skip evaluation of closed values.
 # Keep issued installed term proofs in the private job directory.
 #
@@ -13,7 +13,7 @@
 #   DHCORE_GHC              Path to the Dependent Haskell ghc (default: ghc on PATH).
 #   DHCORE_BUILD_DIR        Build output root (default: _build in the checkout).
 #   DHCORE_SELFHOST_JOBS    Total concurrent self-host workers (default: 4).
-#                           Both Context profiles share one serial lane.
+#                           Both Context profiles share one worker slot.
 #   DEPENDENT_BASE          Path to dependent-base/src (default: sibling checkout).
 #   DEPENDENT_MATH          Path to dependent-math/src (default: sibling checkout).
 #   DHCORE_LIB              Path to dhcore-lib/src (default: in this checkout).
@@ -330,8 +330,8 @@ run_untyped() {
     '$fShowVisibilityClass_$cshow' '$fShowVisibilityClass_$cshowsPrec' '$fShowVisibilityClass_$cshowList'
 }
 
-# Run the other 88 checks in the worker pool. Both Context profiles run
-# sequentially in a separate lane when the pool has another worker.
+# Run the checks in the worker pool. The Context profiles share a slot
+# when the pool has more than one worker.
 run_pool() {
   local max_workers=$1
   local fifo="$WORK/pool.fifo"
@@ -354,6 +354,10 @@ run_pool() {
     ) &
     pids+=("$!")
   }
+
+  if [[ "$max_workers" -gt 1 ]]; then
+    spawn_job run_context
+  fi
 
   # Start Typing early when its interface is cached.
   if [[ "$typing_cached" -eq 1 ]]; then
@@ -579,12 +583,11 @@ run_step() {
   fi
 }
 
-run_ctx_both() {
-  run_check_module 67 "DHCore.Dep.Context" 0 48 "$ROOT/src/DHCore/Dep/Context.hs"
-}
-
-run_ctx_omit() {
-  run_check_module_omit 68 "DHCore.Dep.Context" 50 "$ROOT/src/DHCore/Dep/Context.hs"
+run_context() {
+  local rc=0
+  run_check_module 67 "DHCore.Dep.Context" 0 48 "$ROOT/src/DHCore/Dep/Context.hs" || rc=1
+  run_check_module_omit 68 "DHCore.Dep.Context" 50 "$ROOT/src/DHCore/Dep/Context.hs" || rc=1
+  return "$rc"
 }
 
 stage_provider 0 vec "$DEPENDENT_BASE/Data/Vec/Dependent.hs" "$vec_proof"
@@ -606,25 +609,10 @@ require_provider_mutations nat-properties \
 stage_provider 0 thinning "$DEPENDENT_MATH/Data/List/Thinning/Dependent.hs" "$thinning_proof"
 stage_provider 0 syntax "$ROOT/src/DHCore/Dep/Syntax.hs" "$syntax_proof"
 
-rc_ctx_both=0
-rc_ctx_omit=0
-rc_pool=0
-if [[ "$SELFHOST_JOBS" -le 1 ]]; then
-  run_pool 1 || rc_pool=$?
-  run_ctx_both || rc_ctx_both=$?
-  run_ctx_omit || rc_ctx_omit=$?
-else
-  # Run both Context profiles sequentially on one dedicated lane so they do
-  # not compete for memory under tight cgroup limits, while the remaining
-  # lanes start the module pool immediately.
-  (
-    run_ctx_both || rc_ctx_both=$?
-    run_ctx_omit || rc_ctx_omit=$?
-    exit $((rc_ctx_both != 0 || rc_ctx_omit != 0 ? 1 : 0))
-  ) &
-  pid_ctx=$!
-  run_pool $((SELFHOST_JOBS - 1)) || rc_pool=$?
-  wait "$pid_ctx" || rc_ctx_both=$?
+rc=0
+run_pool "$SELFHOST_JOBS" || rc=1
+if [[ "$SELFHOST_JOBS" -eq 1 ]]; then
+  run_context || rc=1
 fi
 
 for idx in $(seq -f '%03g' 0 89); do
@@ -632,12 +620,12 @@ for idx in $(seq -f '%03g' 0 89); do
     cat "$WORK/logs/$idx.log"
   else
     echo "FAIL selfhost: missing output for row $idx"
-    rc_pool=1
+    rc=1
   fi
 done
 
 failed_files=("$WORK/failed/"*)
-if [[ "$rc_ctx_both" -ne 0 || "$rc_ctx_omit" -ne 0 || "$rc_pool" -ne 0 || -e "${failed_files[0]}" ]]; then
+if [[ "$rc" -ne 0 || -e "${failed_files[0]}" ]]; then
   echo "FAIL selfhost: see the failed rows above"
   exit 1
 fi
