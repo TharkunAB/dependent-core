@@ -1,0 +1,1448 @@
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE NoListTuplePuns #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
+-- | Call-by-need allocation, application spines, and let demand.
+module DepLinear.LetAndApplication (
+    testOpenOneNeedAllocation,
+    testOpenManyNeedAllocation,
+    testOpenNeedAppLeft,
+    testNeedLiftManyApplication,
+    testNeedLiftSymbolicApplication,
+    testOpenOneNeedDeref,
+    testOpenOneNeedAppDeref,
+    testOpenNeedAnswer,
+    testNestedSpentNeedBody,
+    testOpenNeedForce,
+    testOpenNeedLiftLet,
+    testOpenNeedLiftInnerMany,
+    testOpenNeedLiftSymbolic,
+    testOpenNeedFullAnswer,
+    testNestedNeedScope,
+    testNestedNeedRhsScope,
+    testNeedAppDerefOveruse,
+    testNeedSpineDeref,
+    testManyNeedSpineDeref,
+    testNeedSpineDerefOveruse,
+    testNeedAllocationIndexRefusal,
+    testNeedFix,
+) where
+
+import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOfIn)
+import DHCore.Dep.EraseThm.CallByNeed (
+    Answer (..),
+    NeedCtx (..),
+    NeedCtxReady (..),
+    NeedSoundResult (..),
+    NeedStep (..),
+    fillNeedCtx,
+    needSound,
+    needStepTarget,
+ )
+import DHCore.Dep.EraseThm.Runtime (RTerm (..))
+import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm (..))
+import DHCore.Dep.Fresh (
+    FreshTy (..),
+    LetIndexOk (..),
+    TypeUnusedE (TUApp, TUCase, TUCaseMatch, TULet, TUTApp, TUVar),
+    freshShiftedTy,
+    letIndexDec,
+ )
+import DHCore.Dep.Linear
+import DHCore.Dep.Linear.LambdaBeta (lambdaTypedUsage)
+import DHCore.Dep.Linear.Tier (LambdaMultiplicity (..), LambdaUsage (..), checkLambdaUsage)
+import DHCore.Dep.Linear.TypedNeed (
+    LetBodySpine (..),
+    LiveNeedStep (..),
+    NeedAppSpine (..),
+    NeedBodyStep (..),
+    NeedBodyUse (..),
+    SpentOneBody (..),
+    SpentOneLet (..),
+    letBodySpineErases,
+    matchNeedBodyType,
+    preserveManyNeedSpineDeref,
+    preserveNeedAppHeadDeref,
+    preserveNeedAppLeft,
+    preserveNeedBeta,
+    preserveNeedFix,
+    preserveNeedHeadDeref,
+    preserveNeedLift,
+    preserveNeedLiftApp,
+    preserveNeedLiftInnerMany,
+    preserveNeedLiftInnerOne,
+    preserveNeedRetainedAppLeft,
+    preserveNeedSpentLetBody,
+    preserveNeedSpineDeref,
+    preserveNeedSpineForce,
+    preserveSpentNeedBodyBeta,
+    replaceNeedHead (..),
+    stepNeedBeta,
+    stepNeedDeref,
+    stepNeedLetBody,
+ )
+import DHCore.Dep.Sig (Is (..))
+import DHCore.Dep.Step (Star (..), Step (..))
+import DHCore.Dep.Syntax (
+    Expr (..),
+    KTyClass (..),
+    KType,
+    Kind (..),
+    LevityVal (..),
+    MatchFlag (..),
+    RetVis (..),
+    SortTyCon (..),
+    TermMode (..),
+    Ty (..),
+    lowerTy (..),
+    shiftE (..),
+    shiftTy (..),
+    unmatchableTy (..),
+ )
+import DHCore.Dep.Typing (
+    Entry (..),
+    HasKind (..),
+    HasType,
+    HasTypeM (..),
+    LookupEntry (..),
+    WfKindValHead (..),
+    WfResultKind (WRKBind),
+    icrLifted,
+    kArrLifted,
+    liftedResult,
+    wfKTyLifted,
+ )
+import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
+import DepLinear.Fixtures (
+    isJust,
+    isNothing,
+    manyDropSource (..),
+    oneBetaArrow (..),
+    oneBetaBody (..),
+    twoOneArrows (..),
+ )
+import GHC.List (List)
+
+-- | Allocate an open One argument and preserve its exact grade.
+testOpenOneNeedAllocation :: Bool
+testOpenOneNeedAllocation =
+    let sourceTyping :: HasType [] [ETerm TMatchability] (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EVar Zero)) TMatchability
+        sourceTyping =
+            TyApp (TyLam KMultOne icrLifted KMatchability (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)) (TyVar EHere)
+        sourceUsage :: TypedUsageOk [] [ETerm TMatchability] (EApp (ELam ModeP TMultOne TMatchability (EVar Zero)) (EVar Zero)) TMatchability [UMult MOne]
+        sourceUsage =
+            TUOApp
+                (Is MOne)
+                MOOne
+                (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVar (Is [ETerm TMatchability, ETerm TMatchability]) (Is Zero) EHere) (SUMult SMRefl))
+                (TUOVar (Is [ETerm TMatchability]) (Is Zero) EHere)
+     in case letIndexDec TMultOne (EVar Zero) of
+            Just index -> case preserveNeedBeta KMatchability sourceTyping sourceUsage index of
+                (TyLet KMultOne _ (TyVar EHere) (TyVar EHere) _ _, TUOLet (Is MOne) MOOne _ _ _ _, step) ->
+                    case needStepTarget (RApp (RLam (RVar Zero)) (RVar Zero)) step of
+                        Is target -> target == RLet (RVar Zero) (RVar Zero)
+                _ -> False
+            Nothing -> False
+
+{- | Allocate even when a Many lambda ignores its argument. Both free slots
+keep their original grades, and the argument stays in the runtime heap.
+-}
+testOpenManyNeedAllocation :: Bool
+testOpenManyNeedAllocation =
+    let sourceTyping :: HasType [] [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability
+        sourceTyping =
+            TyApp
+                (TyLam KMultMany icrLifted KMatchability (TyVar (EThere EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability))
+                (TyVar (EThere EHere))
+        sourceUsage :: LambdaUsage True [ETerm TMatchability, ETerm TMatchability] manyDropSource TMatchability [UMult MOne, UMult MMany]
+        sourceUsage =
+            LUApp
+                MMany
+                LambdaMany
+                (LULam MMany LambdaMany (LUVar (EThere EHere)) (SUZeroMany SMRefl))
+                (LUVar (EThere EHere))
+     in case preserveNeedBeta KMatchability sourceTyping (lambdaTypedUsage [ETerm TMatchability, ETerm TMatchability] manyDropSource sourceUsage) LetIndexMany of
+            (TyLet KMultMany _ (TyVar (EThere EHere)) (TyVar (EThere EHere)) _ LetIndexMany, TUOLet (Is MMany) MOMany _ _ _ _, step) ->
+                case needStepTarget (RApp (RLam (RVar (Succ Zero))) (RVar (Succ Zero))) step of
+                    Is target -> target == RLet (RVar (Succ Zero)) (RVar (Succ Zero))
+            _ -> False
+
+-- | Allocate an ignored Many argument while returning the open function.
+needAllocateOpenFunction ::
+    foreach (arrow :: Ty) ->
+    HasKind [] [ETerm arrow, ETerm TMatchability, ETerm TMatchability] arrow KType ->
+    shiftTy Zero arrow :~: arrow ->
+    lowerTy arrow :~: arrow ->
+    LiveNeedStep
+        []
+        [ETerm arrow, ETerm TMatchability, ETerm TMatchability]
+        (EApp (ELam ModeP TMultMany TMatchability (EVar (Succ Zero))) (EVar (Succ Zero)))
+        (ELet TMultMany TMatchability (EVar (Succ Zero)) (EVar (Succ Zero)))
+        arrow
+        [UMult MOne, UMult MMany, UZero]
+needAllocateOpenFunction arrow kArrow Refl Refl =
+    case preserveNeedBeta
+        KMatchability
+        (TyApp (TyLam KMultMany icrLifted KMatchability (TyVar (EThere EHere)) (freshShiftedTy Zero arrow) (liftedResult kArrow)) (TyVar (EThere EHere)))
+        ( TUOApp
+            (Is MMany)
+            MOMany
+            ( TUOLam
+                (Is MMany)
+                MOMany
+                (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+                (TUOVar (Is [ETerm TMatchability, ETerm arrow, ETerm TMatchability, ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere))
+                (SUZeroMany SMRefl)
+            )
+            (TUOVar (Is [ETerm arrow, ETerm TMatchability, ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere))
+        )
+        LetIndexMany of
+        (typed, used, step) -> LiveNeedStep typed used (subCtxRefl [UMult MOne, UMult MMany, UZero]) step
+
+-- | Both application rules keep the original argument and float it once.
+testOpenNeedAppLeft :: Bool
+testOpenNeedAppLeft =
+    checkLift @TMatchability
+        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]
+        ( preserveNeedAppLeft
+            MOne
+            MOOne
+            (TyVar (EThere (EThere EHere)))
+            (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, ETerm TMatchability]) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
+            (needAllocateOpenFunction (TArr ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability) (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) Refl Refl)
+        )
+        && checkLift @(TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero))) TMatchability)
+            [ETerm (TPi ModeP Required TMultOne TMatchability (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (TVar Zero) (TVar Zero) TMatchability)), ETerm TMatchability, ETerm TMatchability]
+            ( preserveNeedRetainedAppLeft
+                MOne
+                MOOne
+                (TyVar (EThere (EThere EHere)))
+                (TUOVar (Is [ETerm (TPi ModeP Required TMultOne TMatchability (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (TVar Zero) (TVar Zero) TMatchability)), ETerm TMatchability, ETerm TMatchability]) (Is (Succ (Succ Zero))) (EThere (EThere EHere)))
+                (needAllocateOpenFunction (TPi ModeP Required TMultOne TMatchability (TCoArr (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) (TVar Zero) (TVar Zero) TMatchability)) (KPi Refl KMultOne KMatchability (KCoArr (WRKBind (wfKTyLifted KMatchability)) (WRKBind (wfKTyLifted KMatchability)) (KVarR EHere (liftedResult KMatchability)) (KVarR EHere (liftedResult KMatchability)) KMatchability)) Refl Refl)
+            )
+  where
+    checkLift ::
+        forall result.
+        foreach (g :: List Entry) ->
+        LiveNeedStep
+            []
+            g
+            (EApp (EApp (ELam ModeP TMultMany TMatchability (EVar (Succ Zero))) (EVar (Succ Zero))) (EVar (Succ (Succ Zero))))
+            (EApp (ELet TMultMany TMatchability (EVar (Succ Zero)) (EVar (Succ Zero))) (EVar (Succ (Succ Zero))))
+            result
+            [UMult MOne, UMult MMany, UMult MOne] ->
+        Bool
+    checkLift g original@(LiveNeedStep typing usage oldBudget _) =
+        check original
+            && case preserveNeedLiftApp
+                []
+                g
+                TMultMany
+                TMatchability
+                (EVar (Succ Zero))
+                (EVar (Succ Zero))
+                (EVar (Succ (Succ Zero)))
+                typing
+                usage of
+                Just (LiveNeedStep _ _ nextBudget step) ->
+                    case subCtxTrans nextBudget oldBudget of
+                        SCCons (UMult MOne) _ _ (SCCons (UMult MMany) _ _ (SCCons (UMult MOne) _ _ SCNil)) ->
+                            case needStepTarget (RApp (RLet (RVar (Succ Zero)) (RVar (Succ Zero))) (RVar (Succ (Succ Zero)))) step of
+                                Is target -> target == RLet (RVar (Succ Zero)) (RApp (RVar (Succ Zero)) (RVar (Succ (Succ (Succ Zero)))))
+                        _ -> False
+                Nothing -> False
+
+    check ::
+        forall result g.
+        LiveNeedStep
+            []
+            g
+            (EApp (EApp (ELam ModeP TMultMany TMatchability (EVar (Succ Zero))) (EVar (Succ Zero))) (EVar (Succ (Succ Zero))))
+            (EApp (ELet TMultMany TMatchability (EVar (Succ Zero)) (EVar (Succ Zero))) (EVar (Succ (Succ Zero))))
+            result
+            [UMult MOne, UMult MMany, UMult MOne] ->
+        Bool
+    check (LiveNeedStep _ _ bound step) =
+        case bound of
+            SCCons (UMult MOne) _ _ (SCCons (UMult MMany) _ _ (SCCons (UMult MOne) _ _ SCNil)) ->
+                case needStepTarget (RApp (RApp (RLam (RVar (Succ Zero))) (RVar (Succ Zero))) (RVar (Succ (Succ Zero)))) step of
+                    Is target -> target == RApp (RLet (RVar (Succ Zero)) (RVar (Succ Zero))) (RVar (Succ (Succ Zero)))
+            _ -> False
+
+-- | A Many application preserves the One let's index constraint.
+testNeedLiftManyApplication :: Bool
+testNeedLiftManyApplication =
+    case letIndexDec TMultOne (EVar Zero) of
+        Nothing -> False
+        Just index ->
+            case preserveNeedLiftApp
+                []
+                [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability]
+                TMultOne
+                (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
+                (EVar Zero)
+                (EVar Zero)
+                (EVar (Succ Zero))
+                ( TyApp
+                    ( TyLet
+                        KMultOne
+                        (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany KMatchability KMatchability)
+                        (TyVar EHere)
+                        (TyVar EHere)
+                        (FreshTyFlag Zero (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability) Refl)
+                        index
+                    )
+                    (TyVar (EThere EHere))
+                )
+                ( TUOApp
+                    (Is MMany)
+                    MOMany
+                    ( TUOLet
+                        (Is MOne)
+                        MOOne
+                        (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability]) (Is Zero) EHere)
+                        (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability]) (Is Zero) EHere)
+                        (SUMult SMRefl)
+                        (letIndexToTermVarOk MOOne index)
+                    )
+                    (TUOVar (Is [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere))
+                ) of
+                Just
+                    ( LiveNeedStep
+                            (TyLet KMultOne _ _ _ _ (LetIndexFresh _))
+                            (TUOLet _ MOOne _ (TUOApp _ MOMany _ _) _ _)
+                            (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MMany) (UMult MMany) _ SCNil))
+                            step
+                        ) ->
+                        case needStepTarget (RApp (RLet (RVar Zero) (RVar Zero)) (RVar (Succ Zero))) step of
+                            Is target -> target == RLet (RVar Zero) (RApp (RVar Zero) (RVar (Succ (Succ Zero))))
+                _ -> False
+
+-- | Float a One let out of an application with a symbolic argument charge.
+testNeedLiftSymbolicApplication :: Bool
+testNeedLiftSymbolicApplication =
+    case checkTypedUsage
+        []
+        [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
+        (EApp (ELet TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability) (EVar Zero) (EVar Zero)) (EVar (Succ Zero)))
+        typing of
+        Just (CheckedTypedUsage _ usage) ->
+            case preserveNeedLiftApp
+                []
+                [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
+                TMultOne
+                (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
+                (EVar Zero)
+                (EVar Zero)
+                (EVar (Succ Zero))
+                typing
+                usage of
+                Just
+                    ( LiveNeedStep
+                            (TyLet KMultOne _ _ _ _ (LetIndexFresh _))
+                            (TUOLet _ MOOne _ (TUOApp (Is (MVar Zero)) MOVar _ _) _ _)
+                            (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult (MVar Zero)) (UMult (MVar Zero)) _ (SCCons UZero UZero _ SCNil)))
+                            step
+                        ) ->
+                        case needStepTarget (RApp (RLet (RVar Zero) (RVar Zero)) (RVar (Succ Zero))) step of
+                            Is (RLet (RVar Zero) (RApp (RVar Zero) (RVar (Succ (Succ Zero))))) -> True
+                _ -> False
+        Nothing -> False
+  where
+    typing ::
+        HasType
+            []
+            [ETerm (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability), ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
+            (EApp (ELet TMultOne (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability) (EVar Zero) (EVar Zero)) (EVar (Succ Zero)))
+            TMatchability
+    typing =
+        TyApp
+            ( TyLet
+                KMultOne
+                (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) (KVarT (EThere (EThere EHere)) (WKHeadVal (liftedResult KMultiplicity))) KMatchability KMatchability)
+                (TyVar EHere)
+                (TyVar EHere)
+                (freshShiftedTy Zero (TArr ModeP (TTm (EMatch Unmatchable)) (TVar (Succ (Succ Zero))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability))
+                (LetIndexFresh TUVar)
+            )
+            (TyVar (EThere EHere))
+
+-- | Apply One identity to the closure that captures a free function.
+type OpenOneNeedDerefSource = EApp (ELam ModeP TMultOne oneBetaArrow (EVar Zero)) oneBetaBody
+
+{- | The value carries one free function. Dereference gives its entire
+budget to the copy and leaves the original RHS as a spent heap cell.
+-}
+testOpenOneNeedDeref :: Bool
+testOpenOneNeedDeref =
+    let typedValue :: HasType [] [ETerm oneBetaArrow] oneBetaBody oneBetaArrow
+        typedValue =
+            TyLam
+                KMultOne
+                icrLifted
+                KMatchability
+                (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                (FreshTyFlag Zero TMatchability Refl)
+                (liftedResult KMatchability)
+        usedValue :: LambdaUsage True [ETerm oneBetaArrow] oneBetaBody oneBetaArrow [UMult MOne]
+        usedValue = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
+        typed :: HasType [] [ETerm oneBetaArrow] OpenOneNeedDerefSource oneBetaArrow
+        typed = TyApp (TyLam KMultOne icrLifted (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) (TyVar EHere) (FreshTyFlag Zero oneBetaArrow Refl) (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))) typedValue
+        used :: TypedUsageOk [] [ETerm oneBetaArrow] OpenOneNeedDerefSource oneBetaArrow [UMult MOne]
+        used =
+            TUOApp
+                (Is MOne)
+                MOOne
+                (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (TUOVar (Is [ETerm oneBetaArrow, ETerm oneBetaArrow]) (Is Zero) EHere) (SUMult SMRefl))
+                (lambdaTypedUsage [ETerm oneBetaArrow] oneBetaBody usedValue)
+     in case letIndexDec TMultOne (EVar Zero) of
+            Just index -> case preserveNeedBeta (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) typed used index of
+                (allocated, TUOLet _ MOOne rhsUsage _ _ _, NBeta) ->
+                    case checkLambdaUsage True rhsUsage of
+                        Just rhs -> case preserveNeedHeadDeref [] [ETerm oneBetaArrow] oneBetaArrow oneBetaBody allocated rhs RVLam of
+                            (TUOLet _ MOOne _ _ _ _, SpentOneLet RVLam targetTyping@(TyLet KMultOne _ _ (TyLam KMultOne _ _ _ _ _) _ _) bodyUsage, step) ->
+                                case lambdaTypedUsage [ETerm oneBetaArrow, ETerm oneBetaArrow] (shiftE Zero oneBetaBody) bodyUsage of
+                                    TUOLam _ MOOne _ (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _ ->
+                                        case needStepTarget (RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RVar Zero)) step of
+                                            Is target ->
+                                                target == RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RLam (RApp (RVar (Succ (Succ Zero))) (RVar Zero)))
+                                                    && isNothing
+                                                        (checkTypedUsage [] [ETerm oneBetaArrow] (ELet TMultOne oneBetaArrow oneBetaBody (shiftE Zero oneBetaBody)) targetTyping)
+                                    _ -> False
+                        Nothing -> False
+                _ -> False
+            Nothing -> False
+
+-- | The operand in the let body refers to the other free variable.
+openNeedOperand :: Expr
+openNeedOperand = EVar (Succ (Succ Zero))
+
+-- | Allocate a closure which uses a separate free function.
+type OpenNeedAppSource = EApp (ELam ModeP TMultOne oneBetaArrow (EApp (EVar Zero) openNeedOperand)) oneBetaBody
+
+-- | Both free slots keep One when the body dereferences its function.
+testOpenOneNeedAppDeref :: Bool
+testOpenOneNeedAppDeref =
+    let typedValue :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow
+        typedValue = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
+        usedValue :: LambdaUsage True [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow [UMult MOne, UZero]
+        usedValue = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
+        usedBody :: LambdaUsage True [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) TMatchability [UMult MOne, UZero, UMult MOne]
+        usedBody = LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere EHere)))
+        typed :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] OpenNeedAppSource TMatchability
+        typed =
+            TyApp
+                (TyLam KMultOne icrLifted (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere)))) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability))
+                typedValue
+        used :: TypedUsageOk [] [ETerm oneBetaArrow, ETerm TMatchability] OpenNeedAppSource TMatchability [UMult MOne, UMult MOne]
+        used =
+            TUOApp
+                (Is MOne)
+                MOOne
+                (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (lambdaTypedUsage [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) usedBody) (SUMult SMRefl))
+                (lambdaTypedUsage [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody usedValue)
+     in case letIndexDec TMultOne (EApp (EVar Zero) openNeedOperand) of
+            Just index -> case preserveNeedBeta (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability) typed used index of
+                (allocated, TUOLet _ MOOne _ _ _ _, NBeta) ->
+                    case preserveNeedAppHeadDeref [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaArrow oneBetaBody openNeedOperand allocated usedValue usedBody RVLam of
+                        (TUOLet _ MOOne _ _ _ _, SpentOneLet RVLam targetTyping@(TyLet KMultOne _ _ (TyApp (TyLam KMultOne _ _ _ _ _) _) _ _) bodyUsage, step) ->
+                            case lambdaTypedUsage [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] (EApp (shiftE Zero oneBetaBody) openNeedOperand) bodyUsage of
+                                TUOApp _ MOOne (TUOLam _ MOOne _ (TUOApp _ MOOne (TUOVar _ _ (EThere (EThere EHere))) (TUOVar _ _ EHere)) _) (TUOVar _ _ (EThere (EThere EHere))) ->
+                                    case needStepTarget (RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RApp (RVar Zero) (RVar (Succ (Succ Zero))))) step of
+                                        Is target ->
+                                            target == RLet (RLam (RApp (RVar (Succ Zero)) (RVar Zero))) (RApp (RLam (RApp (RVar (Succ (Succ Zero))) (RVar Zero))) (RVar (Succ (Succ Zero))))
+                                                && isNothing
+                                                    (checkTypedUsage [] [ETerm oneBetaArrow, ETerm TMatchability] (ELet TMultOne oneBetaArrow oneBetaBody (EApp (shiftE Zero oneBetaBody) openNeedOperand)) targetTyping)
+                                _ -> False
+                        _ -> False
+            Nothing -> False
+
+-- | The inner value returned after the captured function receives its argument.
+needAnswerLambda :: Expr
+needAnswerLambda =
+    ELam
+        ModeP
+        TMultOne
+        TMatchability
+        (EApp (EApp (EVar (Succ (Succ Zero))) (EVar (Succ Zero))) (EVar Zero))
+
+-- | The suspended value captures the free function k.
+needAnswerValue :: Expr
+needAnswerValue = ELam ModeP TMultOne TMatchability needAnswerLambda
+
+-- | Allocate f and demand it as the function of f x.
+needAnswerSource :: Expr
+needAnswerSource = EApp (ELam ModeP TMultOne twoOneArrows (EApp (EVar Zero) openNeedOperand)) needAnswerValue
+
+-- | The three actual lazy steps reach a nested answer with both free slots One.
+testOpenNeedAnswer :: Bool
+testOpenNeedAnswer =
+    let valueUsage :: LambdaUsage True [ETerm twoOneArrows, ETerm TMatchability] needAnswerValue twoOneArrows [UMult MOne, UZero]
+        valueUsage =
+            LULam
+                MOne
+                LambdaOne
+                ( LULam
+                    MOne
+                    LambdaOne
+                    (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere (EThere EHere))) (LUVar (EThere EHere))) (LUVar EHere))
+                    (SUMult SMRefl)
+                )
+                (SUMult SMRefl)
+        bodyUsage :: LambdaUsage True [ETerm twoOneArrows, ETerm twoOneArrows, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) oneBetaArrow [UMult MOne, UZero, UMult MOne]
+        bodyUsage = LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere EHere)))
+        valueTyping :: HasType [] [ETerm twoOneArrows, ETerm TMatchability] needAnswerValue twoOneArrows
+        valueTyping =
+            TyLam
+                KMultOne
+                icrLifted
+                KMatchability
+                ( TyLam
+                    KMultOne
+                    icrLifted
+                    KMatchability
+                    (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
+                    (FreshTyFlag Zero TMatchability Refl)
+                    (liftedResult KMatchability)
+                )
+                (FreshTyFlag Zero oneBetaArrow Refl)
+                (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
+        sourceTyping :: HasType [] [ETerm twoOneArrows, ETerm TMatchability] needAnswerSource oneBetaArrow
+        sourceTyping =
+            TyApp
+                ( TyLam
+                    KMultOne
+                    icrLifted
+                    (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
+                    (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere))))
+                    (FreshTyFlag Zero oneBetaArrow Refl)
+                    (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
+                )
+                valueTyping
+        sourceUsage :: TypedUsageOk [] [ETerm twoOneArrows, ETerm TMatchability] needAnswerSource oneBetaArrow [UMult MOne, UMult MOne]
+        sourceUsage =
+            TUOApp
+                (Is MOne)
+                MOOne
+                (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (lambdaTypedUsage [ETerm twoOneArrows, ETerm twoOneArrows, ETerm TMatchability] (EApp (EVar Zero) openNeedOperand) bodyUsage) (SUMult SMRefl))
+                (lambdaTypedUsage [ETerm twoOneArrows, ETerm TMatchability] needAnswerValue valueUsage)
+     in case (letIndexDec TMultOne (EApp (EVar Zero) openNeedOperand), letIndexDec TMultOne (shiftE (Succ Zero) needAnswerLambda)) of
+            (Just outerIndex, Just innerIndex) ->
+                case preserveNeedBeta (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)) sourceTyping sourceUsage outerIndex of
+                    (allocated, TUOLet _ MOOne _ _ _ _, step1) ->
+                        case preserveNeedAppHeadDeref [] [ETerm twoOneArrows, ETerm TMatchability] twoOneArrows needAnswerValue openNeedOperand allocated valueUsage bodyUsage RVLam of
+                            (_, spent, step2) ->
+                                case preserveSpentNeedBodyBeta [] [ETerm twoOneArrows, ETerm TMatchability] twoOneArrows needAnswerValue ModeP TMultOne TMatchability (shiftE (Succ Zero) needAnswerLambda) openNeedOperand KMatchability spent innerIndex of
+                                    Just (SpentOneBody RVLam typedTarget (NeedBodyLive finalUse), step3) ->
+                                        case ( typedUsageLen finalUse
+                                             , needSound
+                                                (eraseTerm needAnswerSource)
+                                                (eraseTerm (ELet TMultOne twoOneArrows needAnswerValue (ELet TMultOne TMatchability openNeedOperand (shiftE (Succ Zero) needAnswerLambda))))
+                                                (StarStep step1 (StarStep step2 (StarStep step3 StarRefl)))
+                                                (AnsLet (AnsLet (AnsVal RVLam)))
+                                             ) of
+                                            (SameLenCons _ spentSlot (SameLenCons _ captured (SameLenCons _ argument SameLenNil)), NeedSoundResult _ RVLam _) ->
+                                                spentSlot == UZero
+                                                    && captured == UMult MOne
+                                                    && argument == UMult MOne
+                                                    && isNothing (checkTypedUsage [] [ETerm twoOneArrows, ETerm TMatchability] (ELet TMultOne twoOneArrows needAnswerValue (ELet TMultOne TMatchability openNeedOperand (shiftE (Succ Zero) needAnswerLambda))) typedTarget)
+                                    _ -> False
+            _ -> False
+
+-- | The saved outer closure captures the first free function.
+spentParentValue :: Expr
+spentParentValue = ELam ModeP TMultOne TMatchability (EApp (EVar (Succ Zero)) (EVar Zero))
+
+-- | The inner value contains the first capture and applies a second one.
+spentChildValue :: Expr
+spentChildValue =
+    ELam
+        ModeP
+        TMultOne
+        TMatchability
+        (EApp (EVar (Succ (Succ Zero))) (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar Zero)))
+
+-- | A further dereference under a spent parent leaves both captures at One.
+testNestedSpentNeedBody :: Bool
+testNestedSpentNeedBody =
+    case (letIndexDec TMultOne (EVar Zero), letIndexDec TMultOne (ELet TMultOne oneBetaArrow spentChildValue (shiftE Zero spentChildValue))) of
+        (Just childIndex, Just targetIndex) ->
+            case preserveNeedHeadDeref
+                []
+                [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow]
+                oneBetaArrow
+                spentChildValue
+                (TyLet KMultOne arrowKind childTyping (TyVar EHere) (FreshTyFlag Zero oneBetaArrow Refl) childIndex)
+                childUse
+                RVLam of
+                (_, SpentOneLet evaluated typedDeref usedDeref, childStep) ->
+                    let childBody =
+                            NeedBodyLive
+                                ( lambdaTypedUsage
+                                    [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow]
+                                    (shiftE Zero spentChildValue)
+                                    usedDeref
+                                )
+                        child ::
+                            NeedBodyStep
+                                []
+                                [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow]
+                                (ELet TMultOne oneBetaArrow spentChildValue (EVar Zero))
+                                (ELet TMultOne oneBetaArrow spentChildValue (shiftE Zero spentChildValue))
+                                oneBetaArrow
+                                [UZero, UMult MOne, UMult MOne]
+                        child =
+                            NeedBodyStep
+                                typedDeref
+                                (NeedBodySpent (SpentOneBody evaluated typedDeref childBody))
+                                (subCtxRefl [UZero, UMult MOne, UMult MOne])
+                                childStep
+                     in case preserveNeedSpentLetBody arrowKind parentTyping RVLam (FreshTyFlag Zero oneBetaArrow Refl) targetIndex child of
+                            NeedBodyStep
+                                typedTarget
+                                used@(NeedBodySpent (SpentOneBody _ _ (NeedBodySpent (SpentOneBody _ _ (NeedBodyLive _)))))
+                                (SCCons (UMult MOne) (UMult MOne) _ (SCCons (UMult MOne) (UMult MOne) _ SCNil))
+                                step ->
+                                    case needStepTarget (RLet (eraseTerm spentParentValue) (RLet (eraseTerm spentChildValue) (RVar Zero))) step of
+                                        Is target ->
+                                            target == RLet (eraseTerm spentParentValue) (RLet (eraseTerm spentChildValue) (eraseTerm (shiftE Zero spentChildValue)))
+                                                && checkTarget
+                                                    [ETerm oneBetaArrow, ETerm oneBetaArrow]
+                                                    (ELet TMultOne oneBetaArrow spentParentValue (ELet TMultOne oneBetaArrow spentChildValue (shiftE Zero spentChildValue)))
+                                                    typedTarget
+                                                    used
+                            _ -> False
+        _ -> False
+  where
+    checkTarget ::
+        foreach (g :: List Entry) (e :: Expr) ->
+        HasType [] g e a ->
+        NeedBodyUse [] g e a d ->
+        Bool
+    checkTarget g e typing used =
+        isJust (matchNeedBodyType [] g e used typing)
+            && isNothing (checkTypedUsage [] g e typing)
+            && isNothing (matchNeedBodyType [] [] (EMatch Matchable) (NeedBodyLive (TUOMatch (Is []))) TyMatch)
+
+    arrowKind :: HasKind sig g oneBetaArrow (KTy KClassSort (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))))
+    arrowKind = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability
+    parentTyping :: HasType [] [ETerm oneBetaArrow, ETerm oneBetaArrow] spentParentValue oneBetaArrow
+    parentTyping = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
+    childTyping :: HasType [] [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow] spentChildValue oneBetaArrow
+    childTyping =
+        TyLam
+            KMultOne
+            icrLifted
+            KMatchability
+            (TyApp (TyVar (EThere (EThere EHere))) (TyApp (TyVar (EThere (EThere (EThere EHere)))) (TyVar EHere)))
+            (FreshTyFlag Zero TMatchability Refl)
+            (liftedResult KMatchability)
+    childUse :: LambdaUsage True [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm oneBetaArrow] spentChildValue oneBetaArrow [UZero, UMult MOne, UMult MOne]
+    childUse =
+        LULam
+            MOne
+            LambdaOne
+            ( LUApp
+                MOne
+                LambdaOne
+                (LUVar (EThere (EThere EHere)))
+                (LUApp MOne LambdaOne (LUVar (EThere (EThere (EThere EHere)))) (LUVar EHere))
+            )
+            (SUMult SMRefl)
+
+-- | The RHS captures a free function and allocates its free argument x.
+needForceRhs :: Expr
+needForceRhs = EApp needAnswerValue (EVar (Succ Zero))
+
+-- | The demand selects f, leaving the last free argument z in slot three.
+needForceBody :: Expr
+needForceBody = EApp (EVar Zero) (EVar (Succ (Succ (Succ Zero))))
+
+type NeedForceEnv = [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+
+-- | The same force preserves a live One or Many let and leaves z at One.
+testOpenNeedForce :: Bool
+testOpenNeedForce = testOpenNeedForceTrace False
+
+-- | Floating the forced RHS keeps f at zero and moves z past the new binder.
+testOpenNeedLiftLet :: Bool
+testOpenNeedLiftLet = testOpenNeedForceTrace True
+
+-- | Run both grade profiles, with the lift check enabled for the two-step trace.
+testOpenNeedForceTrace :: Bool -> Bool
+testOpenNeedForceTrace checkLift =
+    force TMultOne MOne KMultOne MOOne (SUMult SMRefl)
+        && force TMultMany MMany KMultMany MOMany (SUMult SMMany)
+  where
+    rhsTyping :: HasType [] NeedForceEnv needForceRhs oneBetaArrow
+    rhsTyping =
+        TyApp
+            ( TyLam
+                KMultOne
+                icrLifted
+                KMatchability
+                ( TyLam
+                    KMultOne
+                    icrLifted
+                    KMatchability
+                    (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
+                    (FreshTyFlag Zero TMatchability Refl)
+                    (liftedResult KMatchability)
+                )
+                (FreshTyFlag Zero oneBetaArrow Refl)
+                (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
+            )
+            (TyVar (EThere EHere))
+
+    rhsUsage :: TypedUsageOk [] NeedForceEnv needForceRhs oneBetaArrow [UMult MOne, UMult MOne, UZero]
+    rhsUsage =
+        lambdaTypedUsage
+            [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+            needForceRhs
+            ( LUApp
+                MOne
+                LambdaOne
+                ( LULam
+                    MOne
+                    LambdaOne
+                    ( LULam
+                        MOne
+                        LambdaOne
+                        (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere (EThere EHere))) (LUVar (EThere EHere))) (LUVar EHere))
+                        (SUMult SMRefl)
+                    )
+                    (SUMult SMRefl)
+                )
+                (LUVar (EThere EHere))
+            )
+
+    force ::
+        foreach (mp :: Ty) (p :: Mult) ->
+        HasKind [] NeedForceEnv mp (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) ->
+        MultOfTy (Succ (Succ (Succ Zero))) mp p ->
+        SubUsage (UMult MOne) (UMult p) ->
+        Bool
+    force mp p kmp grade headUse =
+        case (letIndexDec mp needForceBody, letIndexDec TMultOne needAnswerLambda) of
+            (Just letIndex, Just rhsIndex) ->
+                let bodyUse :: TypedUsageOk [] (ETerm oneBetaArrow : NeedForceEnv) needForceBody TMatchability [UMult MOne, UZero, UZero, UMult MOne]
+                    bodyUse =
+                        lambdaTypedUsage
+                            (ETerm oneBetaArrow : [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability])
+                            needForceBody
+                            (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere (EThere EHere)))))
+                    rhsStep ::
+                        TypedUsageOk [] NeedForceEnv needForceRhs oneBetaArrow d ->
+                        LiveNeedStep [] NeedForceEnv needForceRhs (ELet TMultOne TMatchability (EVar (Succ Zero)) needAnswerLambda) oneBetaArrow d
+                    rhsStep sourceUse =
+                        case preserveNeedBeta KMatchability rhsTyping sourceUse rhsIndex of
+                            (targetTyping, targetUse, step) -> case sameLenR (typedUsageLen targetUse) of
+                                Is ds -> LiveNeedStep targetTyping targetUse (subCtxRefl ds) step
+                 in case preserveNeedSpineForce
+                        []
+                        [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+                        mp
+                        oneBetaArrow
+                        needForceRhs
+                        (ELet TMultOne TMatchability (EVar (Succ Zero)) needAnswerLambda)
+                        needForceBody
+                        (NCApp NCHole (RVar (Succ (Succ (Succ Zero)))))
+                        (NeedSpineApp NeedSpineHole)
+                        (NCRApp NCRHole)
+                        ( TyLet
+                            kmp
+                            (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)
+                            rhsTyping
+                            (TyApp (TyVar EHere) (TyVar (EThere (EThere (EThere EHere)))))
+                            (FreshTyFlag Zero TMatchability Refl)
+                            letIndex
+                        )
+                        (TUOLet (Is p) grade rhsUsage bodyUse headUse (letIndexToTermVarOk grade letIndex))
+                        rhsStep of
+                        LiveNeedStep forcedTyping forcedUsage originalBudget@(SCCons k originalK _ (SCCons x originalX _ (SCCons z originalZ _ SCNil))) step ->
+                            case needStepTarget (RLet (eraseTerm needForceRhs) (eraseTerm needForceBody)) step of
+                                Is target ->
+                                    k == UMult p
+                                        && originalK == UMult p
+                                        && x == UMult p
+                                        && originalX == UMult p
+                                        && z == UMult MOne
+                                        && originalZ == UMult MOne
+                                        && target == RLet (RLet (RVar (Succ Zero)) (eraseTerm needAnswerLambda)) (RApp (RVar Zero) (RVar (Succ (Succ (Succ Zero)))))
+                                        && ( not checkLift
+                                                || case preserveNeedLiftInnerOne
+                                                    []
+                                                    [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+                                                    mp
+                                                    oneBetaArrow
+                                                    TMatchability
+                                                    (EVar (Succ Zero))
+                                                    needAnswerLambda
+                                                    needForceBody
+                                                    forcedTyping
+                                                    forcedUsage of
+                                                    Nothing -> False
+                                                    Just (LiveNeedStep _ _ liftedBudget stepLift) ->
+                                                        case (subCtxTrans liftedBudget originalBudget, needStepTarget target stepLift) of
+                                                            (SCCons newK oldK _ (SCCons newX oldX _ (SCCons newZ oldZ _ SCNil)), Is lifted) ->
+                                                                newK == UMult p
+                                                                    && oldK == UMult p
+                                                                    && newX == UMult p
+                                                                    && oldX == UMult p
+                                                                    && newZ == UMult MOne
+                                                                    && oldZ == UMult MOne
+                                                                    && lifted == RLet (RVar (Succ Zero)) (RLet (eraseTerm needAnswerLambda) (RApp (RVar Zero) (RVar (Succ (Succ (Succ (Succ Zero)))))))
+                                           )
+            _ -> False
+
+-- | The inner Many charge survives even when the outer let is One.
+testOpenNeedLiftInnerMany :: Bool
+testOpenNeedLiftInnerMany =
+    lift TMultOne MOne KMultOne MOOne (SUMult SMRefl)
+        && lift TMultMany MMany KMultMany MOMany (SUMult SMMany)
+  where
+    argUse :: TypedUsageOk [] NeedForceEnv (EVar (Succ Zero)) TMatchability [UZero, UMult MOne, UZero]
+    argUse = TUOVar (Is [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere)
+
+    valueUse :: TypedUsageOk [] (ETerm TMatchability : NeedForceEnv) needAnswerLambda oneBetaArrow [UMult MOne, UMult MOne, UZero, UZero]
+    valueUse =
+        lambdaTypedUsage
+            [ETerm TMatchability, ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+            needAnswerLambda
+            (LULam MOne LambdaOne (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere (EThere EHere))) (LUVar (EThere EHere))) (LUVar EHere)) (SUMult SMRefl))
+
+    bodyUse :: TypedUsageOk [] (ETerm oneBetaArrow : NeedForceEnv) needForceBody TMatchability [UMult MOne, UZero, UZero, UMult MOne]
+    bodyUse =
+        lambdaTypedUsage
+            [ETerm oneBetaArrow, ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+            needForceBody
+            (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere (EThere EHere)))))
+
+    lift ::
+        foreach (mp :: Ty) (p :: Mult) ->
+        HasKind [] NeedForceEnv mp (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) ->
+        MultOfTy (Succ (Succ (Succ Zero))) mp p ->
+        SubUsage (UMult MOne) (UMult p) ->
+        Bool
+    lift mp p kmp grade headBound =
+        case letIndexDec mp needForceBody of
+            Nothing -> False
+            Just index ->
+                case preserveNeedLiftInnerMany
+                    []
+                    [ETerm twoOneArrows, ETerm TMatchability, ETerm TMatchability]
+                    mp
+                    oneBetaArrow
+                    TMatchability
+                    (EVar (Succ Zero))
+                    needAnswerLambda
+                    needForceBody
+                    ( TyLet
+                        kmp
+                        (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)
+                        ( TyLet
+                            KMultMany
+                            KMatchability
+                            (TyVar (EThere EHere))
+                            ( TyLam
+                                KMultOne
+                                icrLifted
+                                KMatchability
+                                (TyApp (TyApp (TyVar (EThere (EThere EHere))) (TyVar (EThere EHere))) (TyVar EHere))
+                                (FreshTyFlag Zero TMatchability Refl)
+                                (liftedResult KMatchability)
+                            )
+                            (FreshTyFlag Zero oneBetaArrow Refl)
+                            LetIndexMany
+                        )
+                        (TyApp (TyVar EHere) (TyVar (EThere (EThere (EThere EHere)))))
+                        (FreshTyFlag Zero TMatchability Refl)
+                        index
+                    )
+                    ( TUOLet
+                        (Is p)
+                        grade
+                        (TUOLet (Is MMany) MOMany argUse valueUse (SUMult SMMany) (letIndexToTermVarOk MOMany LetIndexMany))
+                        bodyUse
+                        headBound
+                        (letIndexToTermVarOk grade index)
+                    ) of
+                    Just (LiveNeedStep (TyLet KMultMany _ _ _ _ LetIndexMany) (TUOLet _ MOMany _ _ _ _) (SCCons k originalK _ (SCCons x originalX _ (SCCons z originalZ _ SCNil))) step) ->
+                        case needStepTarget (RLet (RLet (RVar (Succ Zero)) (eraseTerm needAnswerLambda)) (eraseTerm needForceBody)) step of
+                            Is target ->
+                                k == UMult p
+                                    && originalK == UMult p
+                                    && x == UMult MMany
+                                    && originalX == UMult MMany
+                                    && z == UMult MOne
+                                    && originalZ == UMult MOne
+                                    && target == RLet (RVar (Succ Zero)) (RLet (eraseTerm needAnswerLambda) (RApp (RVar Zero) (RVar (Succ (Succ (Succ (Succ Zero)))))))
+                    _ -> False
+
+-- | Float two distinct grade variables with one charged use of the open argument.
+testOpenNeedLiftSymbolic :: Bool
+testOpenNeedLiftSymbolic =
+    case checkTypedUsage
+        []
+        [ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
+        ( ELet
+            (TVar (Succ (Succ Zero)))
+            TMatchability
+            (ELet (TVar (Succ Zero)) TMatchability (EVar Zero) (EVar Zero))
+            (EVar Zero)
+        )
+        typing of
+        Just (CheckedTypedUsage _ usage) ->
+            case preserveNeedLift
+                []
+                [ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
+                (TVar (Succ (Succ Zero)))
+                (TVar (Succ Zero))
+                TMatchability
+                TMatchability
+                (EVar Zero)
+                (EVar Zero)
+                (EVar Zero)
+                typing
+                usage of
+                Just
+                    ( LiveNeedStep
+                            ( TyLet
+                                    (KMultMul (KVarT (EThere (EThere EHere)) _) (KVarT (EThere EHere) _))
+                                    _
+                                    _
+                                    (TyLet (KVarT (EThere (EThere (EThere EHere))) _) _ _ _ _ _)
+                                    _
+                                    (LetIndexFresh _)
+                                )
+                            (TUOLet (Is (MMul (MVar Zero) (MVar (Succ Zero)))) (MOMul MOVar MOVar) _ (TUOLet (Is (MVar Zero)) MOVar _ _ _ _) _ _)
+                            (SCCons (UMult (MMul (MVar Zero) (MVar (Succ Zero)))) (UMult (MMul (MVar Zero) (MVar (Succ Zero)))) _ (SCCons UZero UZero _ (SCCons UZero UZero _ SCNil)))
+                            step
+                        ) ->
+                        case needStepTarget (RLet (RLet (RVar Zero) (RVar Zero)) (RVar Zero)) step of
+                            Is (RLet (RVar Zero) (RLet (RVar Zero) (RVar Zero))) -> True
+                _ -> False
+        Nothing -> False
+  where
+    typing ::
+        HasType
+            []
+            [ETerm TMatchability, EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity), EType (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity)]
+            ( ELet
+                (TVar (Succ (Succ Zero)))
+                TMatchability
+                (ELet (TVar (Succ Zero)) TMatchability (EVar Zero) (EVar Zero))
+                (EVar Zero)
+            )
+            TMatchability
+    typing =
+        TyLet
+            (KVarT (EThere (EThere EHere)) (WKHeadVal (liftedResult KMultiplicity)))
+            KMatchability
+            (TyLet (KVarT (EThere EHere) (WKHeadVal (liftedResult KMultiplicity))) KMatchability (TyVar EHere) (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) (LetIndexFresh TUVar))
+            (TyVar EHere)
+            (FreshTyFlag Zero TMatchability Refl)
+            (LetIndexFresh TUVar)
+
+-- | The extra result arrow keeps the open head k under the final lambda.
+threeOneArrows :: Ty
+threeOneArrows = TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability twoOneArrows
+
+-- | The final lambda calls k with all three distinct One arguments.
+needFullResult :: Expr
+needFullResult =
+    ELam
+        ModeP
+        TMultOne
+        TMatchability
+        (EApp (EApp (EApp (EVar (Succ (Succ (Succ Zero)))) (EVar (Succ (Succ Zero)))) (EVar (Succ Zero))) (EVar Zero))
+
+-- | The value becomes the RHS of f after lifting x.
+needFullFunction :: Expr
+needFullFunction = ELam ModeP TMultOne TMatchability needFullResult
+
+-- | The forced application allocates the free x.
+needFullRhs :: Expr
+needFullRhs = EApp (ELam ModeP TMultOne TMatchability needFullFunction) (EVar (Succ Zero))
+
+-- | The original z is one position deeper after x floats past f.
+needFullArgument :: Expr
+needFullArgument = EVar (Succ (Succ (Succ (Succ Zero))))
+
+type NeedFullEnv = [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
+
+type NeedFullBound = ETerm TMatchability : NeedFullEnv
+
+-- | The copied f takes its original domain under the same live parent scope.
+type NeedFullApplication = EApp (shiftE Zero needFullFunction) needFullArgument
+
+type NeedFullBeforeDeref (mp :: Ty) = ELet mp twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument)
+
+type NeedFullAfterBeta = ELet TMultOne TMatchability needFullArgument (shiftE (Succ Zero) needFullResult)
+
+-- | Complete the forced and lifted example with an additional result lambda.
+testOpenNeedFullAnswer :: Bool
+testOpenNeedFullAnswer =
+    run TMultOne MOne KMultOne MOOne (SUMult SMRefl) Refl
+        && run TMultMany MMany KMultMany MOMany (SUMult SMMany) Refl
+  where
+    functionTyping :: HasType [] NeedFullBound needFullFunction twoOneArrows
+    functionTyping =
+        TyLam
+            KMultOne
+            icrLifted
+            KMatchability
+            ( TyLam
+                KMultOne
+                icrLifted
+                KMatchability
+                (TyApp (TyApp (TyApp (TyVar (EThere (EThere (EThere EHere)))) (TyVar (EThere (EThere EHere)))) (TyVar (EThere EHere))) (TyVar EHere))
+                (FreshTyFlag Zero TMatchability Refl)
+                (liftedResult KMatchability)
+            )
+            (FreshTyFlag Zero oneBetaArrow Refl)
+            (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
+
+    functionUsage :: LambdaUsage True NeedFullBound needFullFunction twoOneArrows [UMult MOne, UMult MOne, UZero, UZero]
+    functionUsage =
+        LULam
+            MOne
+            LambdaOne
+            ( LULam
+                MOne
+                LambdaOne
+                (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere (EThere (EThere EHere)))) (LUVar (EThere (EThere EHere)))) (LUVar (EThere EHere))) (LUVar EHere))
+                (SUMult SMRefl)
+            )
+            (SUMult SMRefl)
+
+    argumentTyping :: HasType [] NeedFullEnv (EVar (Succ Zero)) TMatchability
+    argumentTyping = TyVar (EThere EHere)
+
+    argumentUse :: TypedUsageOk [] NeedFullEnv (EVar (Succ Zero)) TMatchability [UZero, UMult MOne, UZero]
+    argumentUse = TUOVar (Is [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]) (Is (Succ Zero)) (EThere EHere)
+
+    rhsTyping :: HasType [] NeedFullEnv needFullRhs twoOneArrows
+    rhsTyping =
+        TyApp (TyLam KMultOne icrLifted KMatchability functionTyping (FreshTyFlag Zero twoOneArrows Refl) (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)))) argumentTyping
+
+    rhsUse :: TypedUsageOk [] NeedFullEnv needFullRhs twoOneArrows [UMult MOne, UMult MOne, UZero]
+    rhsUse =
+        TUOApp
+            (Is MOne)
+            MOOne
+            (TUOLam (Is MOne) MOOne (Is (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) (lambdaTypedUsage (ETerm TMatchability : [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]) needFullFunction functionUsage) (SUMult SMRefl))
+            argumentUse
+
+    run ::
+        foreach (mp :: Ty) (p :: Mult) ->
+        HasKind [] NeedFullEnv mp (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMultiplicity) ->
+        MultOfTy (Succ (Succ (Succ Zero))) mp p ->
+        SubUsage (UMult MOne) (UMult p) ->
+        shiftTy Zero mp :~: mp ->
+        Bool
+    run mp p kmp grade headBound Refl =
+        case (letIndexDec mp needForceBody, letIndexDec TMultOne needFullFunction) of
+            (Just initialIndex, Just rhsIndex) ->
+                let bodyUse :: TypedUsageOk [] (ETerm twoOneArrows : NeedFullEnv) needForceBody oneBetaArrow [UMult MOne, UZero, UZero, UMult MOne]
+                    bodyUse =
+                        lambdaTypedUsage
+                            [ETerm twoOneArrows, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
+                            needForceBody
+                            (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere (EThere EHere)))))
+                    rhsStep ::
+                        TypedUsageOk [] NeedFullEnv needFullRhs twoOneArrows d ->
+                        LiveNeedStep [] NeedFullEnv needFullRhs (ELet TMultOne TMatchability (EVar (Succ Zero)) needFullFunction) twoOneArrows d
+                    rhsStep original =
+                        case preserveNeedBeta KMatchability rhsTyping original rhsIndex of
+                            (target, used, edge) -> case sameLenR (typedUsageLen used) of
+                                Is ds -> LiveNeedStep target used (subCtxRefl ds) edge
+                 in case preserveNeedSpineForce
+                        []
+                        [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
+                        mp
+                        twoOneArrows
+                        needFullRhs
+                        (ELet TMultOne TMatchability (EVar (Succ Zero)) needFullFunction)
+                        needForceBody
+                        (NCApp NCHole (RVar (Succ (Succ (Succ Zero)))))
+                        (NeedSpineApp NeedSpineHole)
+                        (NCRApp NCRHole)
+                        ( TyLet
+                            kmp
+                            (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
+                            rhsTyping
+                            (TyApp (TyVar EHere) (TyVar (EThere (EThere (EThere EHere)))))
+                            (FreshTyFlag Zero oneBetaArrow Refl)
+                            initialIndex
+                        )
+                        (TUOLet (Is p) grade rhsUse bodyUse headBound (letIndexToTermVarOk grade initialIndex))
+                        rhsStep of
+                        LiveNeedStep forcedTyping forcedUse forceBound forceStep ->
+                            case preserveNeedLiftInnerOne
+                                []
+                                [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
+                                mp
+                                twoOneArrows
+                                TMatchability
+                                (EVar (Succ Zero))
+                                needFullFunction
+                                needForceBody
+                                forcedTyping
+                                forcedUse of
+                                Nothing -> False
+                                Just (LiveNeedStep liftedTyping liftedUse liftBound liftStep) ->
+                                    case (subCtxTrans liftBound forceBound, letIndexDec mp (ELet mp twoOneArrows needFullFunction (EApp (shiftE Zero needFullFunction) needFullArgument)), letIndexDec mp (ELet mp twoOneArrows needFullFunction (ELet TMultOne TMatchability needFullArgument (shiftE (Succ Zero) needFullResult)))) of
+                                        (prefix@(SCCons (UMult k) _ _ (SCCons (UMult x) _ _ (SCCons (UMult MOne) _ _ SCNil))), Just derefIndex, Just finalIndex) ->
+                                            k == p && x == p && replay mp p forceStep liftStep prefix derefIndex finalIndex liftedTyping liftedUse
+                                        _ -> False
+            _ -> False
+
+    replay ::
+        forall forced dLift dStart.
+        foreach (mp :: Ty) (p :: Mult) ->
+        NeedStep (RLet (eraseTerm needFullRhs) (eraseTerm needForceBody)) forced ->
+        NeedStep forced (RLet (RVar (Succ Zero)) (RLet (eraseTerm needFullFunction) (RApp (RVar Zero) (RVar (Succ (Succ (Succ (Succ Zero)))))))) ->
+        SubCtx dLift dStart ->
+        LetIndexOk mp (ELet mp twoOneArrows needFullFunction NeedFullApplication) ->
+        LetIndexOk mp (ELet mp twoOneArrows needFullFunction NeedFullAfterBeta) ->
+        HasType [] NeedFullEnv (ELet mp TMatchability (EVar (Succ Zero)) (NeedFullBeforeDeref mp)) oneBetaArrow ->
+        TypedUsageOk [] NeedFullEnv (ELet mp TMatchability (EVar (Succ Zero)) (NeedFullBeforeDeref mp)) oneBetaArrow dLift ->
+        Bool
+    replay mp p forceStep liftStep prefixBudget derefIndex finalIndex liftedTyping liftedUse =
+        case (letIndexDec TMultOne (shiftE (Succ Zero) needFullResult), letIndexDec mp (ELet TMultOne TMatchability needFullArgument (shiftE (Succ Zero) needFullResult))) of
+            (Just betaIndex, Just childIndex) ->
+                case stepNeedLetBody
+                    []
+                    [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
+                    TMatchability
+                    (ELet mp twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument))
+                    liftedTyping
+                    (NeedBodyLive liftedUse)
+                    derefIndex
+                    ( stepNeedDeref
+                        []
+                        [ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
+                        twoOneArrows
+                        needFullFunction
+                        (EApp (EVar Zero) needFullArgument)
+                        (NCApp NCHole (RVar (Succ (Succ (Succ (Succ Zero))))))
+                        (NeedSpineApp NeedSpineHole)
+                        (NCRApp NCRHole)
+                        RVLam
+                    ) of
+                    Just (NeedBodyStep derefTyping derefUse derefBudget@(SCCons (UMult k) _ _ (SCCons (UMult x) _ _ (SCCons (UMult MOne) _ _ SCNil))) derefStep) ->
+                        case stepNeedLetBody
+                            []
+                            [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
+                            TMatchability
+                            (ELet mp twoOneArrows needFullFunction (EApp (shiftE Zero needFullFunction) needFullArgument))
+                            derefTyping
+                            derefUse
+                            finalIndex
+                            ( \typing used ->
+                                stepNeedLetBody
+                                    []
+                                    [ETerm TMatchability, ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
+                                    twoOneArrows
+                                    (EApp (shiftE Zero needFullFunction) needFullArgument)
+                                    typing
+                                    used
+                                    childIndex
+                                    (\typedBeta usedBeta -> Just (stepNeedBeta KMatchability typedBeta usedBeta betaIndex))
+                            ) of
+                            Just (NeedBodyStep _ finalUse finalBudget betaStep) ->
+                                k == p
+                                    && x == p
+                                    && expectedFinal p finalUse
+                                    && isNothing
+                                        ( stepNeedLetBody
+                                            []
+                                            [ETerm threeOneArrows, ETerm TMatchability, ETerm TMatchability]
+                                            TMatchability
+                                            (ELet mp twoOneArrows needFullFunction (EApp (EVar Zero) needFullArgument))
+                                            liftedTyping
+                                            (NeedBodyLive liftedUse)
+                                            derefIndex
+                                            (\_ _ -> Nothing)
+                                        )
+                                    && completeNeedAnswer p prefixBudget derefBudget finalBudget forceStep liftStep derefStep betaStep
+                            _ -> False
+                    _ -> False
+            _ -> False
+
+    expectedFinal ::
+        Mult ->
+        NeedBodyUse [] NeedFullEnv (ELet mp TMatchability (EVar (Succ Zero)) (ELet mp twoOneArrows needFullFunction NeedFullAfterBeta)) oneBetaArrow d ->
+        Bool
+    expectedFinal MOne (NeedBodyLet _ MOOne _ (NeedBodySpent _) _ _) = True
+    expectedFinal MMany (NeedBodyLet _ MOMany _ (NeedBodyLet _ MOMany _ (NeedBodyLive (TUOLet _ MOOne _ _ _ _)) _ _) _ _) = True
+    expectedFinal _ _ = False
+
+-- | The four erased edges agree on their endpoints and reach a lambda answer.
+completeNeedAnswer ::
+    Mult ->
+    SubCtx dLift dStart ->
+    SubCtx dDeref dLift ->
+    SubCtx dFinal dDeref ->
+    NeedStep (RLet (eraseTerm needFullRhs) (eraseTerm needForceBody)) forced ->
+    NeedStep forced lifted ->
+    NeedStep lifted dereferenced ->
+    NeedStep dereferenced (RLet x (RLet f (RLet y (RLam b)))) ->
+    Bool
+completeNeedAnswer p liftBudget derefBudget finalBudget forceStep liftStep derefStep betaStep =
+    case subCtxTrans finalBudget (subCtxTrans derefBudget liftBudget) of
+        SCCons k oldK _ (SCCons x oldX _ (SCCons z oldZ _ SCNil)) ->
+            case needStepTarget (RLet (eraseTerm needFullRhs) (eraseTerm needForceBody)) forceStep of
+                Is forced -> case needStepTarget forced liftStep of
+                    Is lifted -> case needStepTarget lifted derefStep of
+                        Is dereferenced -> case needStepTarget dereferenced betaStep of
+                            Is final ->
+                                case needSound
+                                    (RLet (eraseTerm needFullRhs) (eraseTerm needForceBody))
+                                    final
+                                    (StarStep forceStep (StarStep liftStep (StarStep derefStep (StarStep betaStep StarRefl))))
+                                    (AnsLet (AnsLet (AnsLet (AnsVal RVLam)))) of
+                                    NeedSoundResult _ RVLam _ ->
+                                        k == UMult p
+                                            && oldK == UMult p
+                                            && x == UMult p
+                                            && oldX == UMult p
+                                            && z == UMult MOne
+                                            && oldZ == UMult MOne
+        _ -> False
+
+-- | Actually demanding the old slot under the inner let charges it once.
+testNestedNeedScope :: Bool
+testNestedNeedScope =
+    case letBodySpineErases
+        Zero
+        (ELet TMultOne TMatchability (EVar (Succ Zero)) (EApp (EVar (Succ Zero)) (EVar Zero)))
+        (NCLet (RVar (Succ Zero)) (NCApp NCHole (RVar Zero)))
+        (LetSpineLet (LetSpineApp LetSpineVar)) of
+        Refl -> case letIndexDec TMultOne (EApp (EVar (Succ Zero)) (EVar Zero)) of
+            Nothing -> False
+            Just index ->
+                case checkTypedUsage
+                    []
+                    [ETerm oneBetaArrow, ETerm TMatchability]
+                    (ELet TMultOne TMatchability (EVar (Succ Zero)) (EApp (EVar (Succ Zero)) (EVar Zero)))
+                    ( TyLet
+                        KMultOne
+                        KMatchability
+                        (TyVar (EThere EHere))
+                        (TyApp (TyVar (EThere EHere)) (TyVar EHere))
+                        (FreshTyFlag Zero TMatchability Refl)
+                        index
+                    ) of
+                    Just (CheckedTypedUsage [UMult MOne, UMult MOne] _) -> True
+                    _ -> False
+
+-- | The demanded value crosses two RHS frames at the same lexical depth.
+testNestedNeedRhsScope :: Bool
+testNestedNeedRhsScope =
+    case letBodySpineErases
+        Zero
+        (ELet TMultMany TMatchability (EVar Zero) (ELet TMultOne TMatchability (EVar Zero) (EVar Zero)))
+        (NCLetRhs NCHole (NCLetRhs NCHole NCHole))
+        (LetSpineRhs LetSpineVar (LetSpineRhs LetSpineVar LetSpineVar)) of
+        Refl -> case letIndexDec TMultOne (EVar Zero) of
+            Nothing -> False
+            Just index ->
+                case checkTypedUsage
+                    []
+                    [ETerm TMatchability]
+                    (ELet TMultMany TMatchability (EVar Zero) (ELet TMultOne TMatchability (EVar Zero) (EVar Zero)))
+                    ( TyLet
+                        KMultMany
+                        KMatchability
+                        (TyVar EHere)
+                        (TyLet KMultOne KMatchability (TyVar EHere) (TyVar EHere) (FreshTyFlag Zero TMatchability Refl) index)
+                        (FreshTyFlag Zero TMatchability Refl)
+                        LetIndexMany
+                    ) of
+                    Just (CheckedTypedUsage [UMult MMany] _) -> True
+                    _ -> False
+
+-- | A second reference in the operand violates the live One let's usage.
+testNeedAppDerefOveruse :: Bool
+testNeedAppDerefOveruse =
+    let value = ELam ModeP TMultOne TMatchability (EVar Zero)
+        body = EApp (EVar Zero) (EApp (EVar Zero) (EMatch Matchable))
+        oneLet = ELet TMultOne oneBetaArrow value body
+        manyLet = ELet TMultMany oneBetaArrow value body
+     in case (checkClosed [] oneLet, checkClosed [] manyLet) of
+            (Just (Checked _ _ typedOne), Just (Checked _ _ typedMany)) ->
+                isNothing (checkTypedUsageClosed [] oneLet typedOne) && isJust (checkTypedUsageClosed [] manyLet typedMany)
+            _ -> False
+
+-- | The second argument has grade Many; the first and third have grade One.
+needSpineTail :: Ty
+needSpineTail = TArr ModeP unmatchableTy TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability oneBetaArrow
+
+-- | The type of the evaluated closure in the three-frame test.
+needSpineArrow :: Ty
+needSpineArrow = TArr ModeP unmatchableTy TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability needSpineTail
+
+-- | Each operand has its own slot after the two function slots.
+needSpineBody :: Expr
+needSpineBody = EApp (EApp (EApp (EVar Zero) (EVar (Succ (Succ Zero)))) (EVar (Succ (Succ (Succ Zero))))) (EVar (Succ (Succ (Succ (Succ Zero)))))
+
+-- | The actual erased application spine in operand order.
+needSpineCtx :: NeedCtx
+needSpineCtx = NCApp (NCApp (NCApp NCHole (RVar (Succ (Succ Zero)))) (RVar (Succ (Succ (Succ Zero))))) (RVar (Succ (Succ (Succ (Succ Zero)))))
+
+-- | Open context for the value and three distinct operands.
+type NeedSpineEnv = [ETerm needSpineArrow, ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]
+
+-- | The thunk and three operands retain their separate One/Many/One charges.
+testNeedSpineDeref :: Bool
+testNeedSpineDeref =
+    let valueTyping :: HasType [] NeedSpineEnv oneBetaBody needSpineArrow
+        valueTyping = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero needSpineTail Refl) (liftedResult (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability)))
+        bodyTyping :: HasType [] (ETerm needSpineArrow : NeedSpineEnv) needSpineBody TMatchability
+        bodyTyping =
+            TyApp
+                (TyApp (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere)))) (TyVar (EThere (EThere (EThere EHere)))))
+                (TyVar (EThere (EThere (EThere (EThere EHere)))))
+        valueUsage :: LambdaUsage True NeedSpineEnv oneBetaBody needSpineArrow [UMult MOne, UZero, UZero, UZero]
+        valueUsage = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
+        bodyUsage :: LambdaUsage True (ETerm needSpineArrow : NeedSpineEnv) needSpineBody TMatchability [UMult MOne, UZero, UMult MOne, UMult MMany, UMult MOne]
+        bodyUsage =
+            LUApp
+                MOne
+                LambdaOne
+                (LUApp MMany LambdaMany (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere EHere)))) (LUVar (EThere (EThere (EThere EHere)))))
+                (LUVar (EThere (EThere (EThere (EThere EHere)))))
+        kind = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultMany KMatchability (kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability))
+     in case letIndexDec TMultOne needSpineBody of
+            Nothing -> False
+            Just index ->
+                case preserveNeedSpineDeref
+                    []
+                    [ETerm needSpineArrow, ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]
+                    needSpineArrow
+                    oneBetaBody
+                    needSpineBody
+                    (NCApp (NCApp (NCApp NCHole (RVar (Succ (Succ Zero)))) (RVar (Succ (Succ (Succ Zero))))) (RVar (Succ (Succ (Succ (Succ Zero))))))
+                    (NeedSpineApp (NeedSpineApp (NeedSpineApp NeedSpineHole)))
+                    (NCRApp (NCRApp (NCRApp NCRHole)))
+                    (TyLet KMultOne kind valueTyping bodyTyping (FreshTyFlag Zero TMatchability Refl) index)
+                    valueUsage
+                    bodyUsage
+                    RVLam of
+                    (TUOLet _ MOOne _ _ _ _, SpentOneLet RVLam targetTyping _, step) ->
+                        case needStepTarget (RLet (eraseTerm oneBetaBody) (eraseTerm needSpineBody)) step of
+                            Is target ->
+                                target == RLet (eraseTerm oneBetaBody) (fillNeedCtx needSpineCtx (eraseTerm (shiftE Zero oneBetaBody)))
+                                    && isNothing
+                                        ( checkTypedUsage
+                                            []
+                                            [ETerm needSpineArrow, ETerm TMatchability, ETerm TMatchability, ETerm TMatchability]
+                                            (ELet TMultOne needSpineArrow oneBetaBody (replaceNeedHead needSpineBody (shiftE Zero oneBetaBody)))
+                                            targetTyping
+                                        )
+
+-- | The second use remains in the lazy operand of the copied function.
+manyNeedSpineBody :: Expr
+manyNeedSpineBody = EApp (EVar Zero) (EApp (EVar Zero) openNeedOperand)
+
+-- | A Many dereference keeps the RHS live and leaves its second use intact.
+testManyNeedSpineDeref :: Bool
+testManyNeedSpineDeref =
+    let valueTyping :: HasType [] [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow
+        valueTyping = TyLam KMultOne icrLifted KMatchability (TyApp (TyVar (EThere EHere)) (TyVar EHere)) (FreshTyFlag Zero TMatchability Refl) (liftedResult KMatchability)
+        bodyTyping :: HasType [] [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] manyNeedSpineBody TMatchability
+        bodyTyping = TyApp (TyVar EHere) (TyApp (TyVar EHere) (TyVar (EThere (EThere EHere))))
+        valueUsage :: LambdaUsage True [ETerm oneBetaArrow, ETerm TMatchability] oneBetaBody oneBetaArrow [UMult MOne, UZero]
+        valueUsage = LULam MOne LambdaOne (LUApp MOne LambdaOne (LUVar (EThere EHere)) (LUVar EHere)) (SUMult SMRefl)
+        bodyUsage :: LambdaUsage True [ETerm oneBetaArrow, ETerm oneBetaArrow, ETerm TMatchability] manyNeedSpineBody TMatchability [UMult MMany, UZero, UMult MOne]
+        bodyUsage = LUApp MOne LambdaOne (LUVar EHere) (LUApp MOne LambdaOne (LUVar EHere) (LUVar (EThere (EThere EHere))))
+        kind = kArrLifted (KTm TyMatch (liftedResult KMatchability) Refl) KMultOne KMatchability KMatchability
+     in case preserveManyNeedSpineDeref
+            []
+            [ETerm oneBetaArrow, ETerm TMatchability]
+            oneBetaArrow
+            oneBetaBody
+            manyNeedSpineBody
+            (NCApp NCHole (RApp (RVar Zero) (RVar (Succ (Succ Zero)))))
+            (NeedSpineApp NeedSpineHole)
+            (NCRApp NCRHole)
+            (TyLet KMultMany kind valueTyping bodyTyping (FreshTyFlag Zero TMatchability Refl) LetIndexMany)
+            valueUsage
+            bodyUsage
+            RVLam of
+            (TUOLet _ MOMany _ _ _ _, (targetTyping, TUOLet _ MOMany _ rest _ _, SCCons captured sourceCaptured _ (SCCons argument sourceArgument _ SCNil)), step) ->
+                case (typedUsageLen rest, needStepTarget (RLet (eraseTerm oneBetaBody) (eraseTerm manyNeedSpineBody)) step) of
+                    (SameLenCons _ remaining _, Is target) ->
+                        remaining == UMult MOne
+                            && captured == UMult MMany
+                            && sourceCaptured == UMult MMany
+                            && argument == UMult MOne
+                            && sourceArgument == UMult MOne
+                            && target == RLet (eraseTerm oneBetaBody) (RApp (eraseTerm (shiftE Zero oneBetaBody)) (RApp (RVar Zero) (RVar (Succ (Succ Zero)))))
+                            && isJust
+                                ( checkTypedUsage
+                                    []
+                                    [ETerm oneBetaArrow, ETerm TMatchability]
+                                    (ELet TMultMany oneBetaArrow oneBetaBody (replaceNeedHead manyNeedSpineBody (shiftE Zero oneBetaBody)))
+                                    targetTyping
+                                )
+
+-- | Reusing the demanded closure in the third operand violates One usage.
+testNeedSpineDerefOveruse :: Bool
+testNeedSpineDerefOveruse =
+    let extraUse = EApp (EApp (EApp (EVar Zero) (EMatch Matchable)) (EMatch Unmatchable)) (EMatch Matchable)
+        body = EApp (EApp (EApp (EVar Zero) (EMatch Matchable)) (EMatch Unmatchable)) extraUse
+        oneLet = ELam ModeP TMultMany needSpineArrow (ELet TMultOne needSpineArrow oneBetaBody body)
+        manyLet = ELam ModeP TMultMany needSpineArrow (ELet TMultMany needSpineArrow oneBetaBody body)
+     in case (checkClosed [] oneLet, checkClosed [] manyLet) of
+            (Just (Checked _ _ typedOne), Just (Checked _ _ typedMany)) ->
+                isNothing (checkTypedUsageClosed [] oneLet typedOne) && isJust (checkTypedUsageClosed [] manyLet typedMany)
+            _ -> False
+
+{- | The ordinary One application can use the binder in a type argument.
+The allocation rule requires a let premise that this body fails.
+-}
+testNeedAllocationIndexRefusal :: Bool
+testNeedAllocationIndexRefusal =
+    let polyTy = TAll ModeP unmatchableTy (KTy (KClassVal (TTypeHead SortType (TRepBoxed (TLevVal LevLifted)))) TMatchability) oneBetaArrow
+        body = EApp linLetTermVarBody (EVar Zero)
+        arg = EMatch Matchable
+        source = ELam ModeP TMultOne polyTy (EApp (ELam ModeP TMultOne TMatchability body) arg)
+        target = ELam ModeP TMultOne polyTy (ELet TMultOne TMatchability arg body)
+     in case checkClosed [] source of
+            Just (Checked _ _ typed) ->
+                isJust (checkTypedUsageClosed [] source typed)
+                    && isNothing (letIndexDec TMultOne body)
+                    && isNothing (checkClosed [] target)
+            Nothing -> False
+
+-- | Unfolding shares the recursive value and retains the outer capture at Many.
+testNeedFix :: Bool
+testNeedFix =
+    case Is (EFix TMatchability (ECaseMatch (EVar Zero) TMatchability (ECaseMatch (EVar Zero) TMatchability (EVar (Succ Zero)) (EVar (Succ Zero))) (EVar (Succ Zero)))) of
+        Is source ->
+            let outer = TyVar (EThere EHere)
+                repeated = TyCaseMatch (TyVar EHere) (liftedResult KMatchability) outer outer
+                typing = TyFix KMatchability (TyCaseMatch (TyVar EHere) (liftedResult KMatchability) repeated outer)
+             in case checkTypedUsage [] [ETerm TMatchability] source typing of
+                    Just (CheckedTypedUsage [UMult MMany] used@(TUOFix bodyUse)) -> case typedUsageLen bodyUse of
+                        SameLenCons _ (UMult MMany) (SameLenCons _ (UMult MOne) SameLenNil) ->
+                            case stepOfIn [] NoRoles [ETerm TMatchability] source of
+                                Just (Stepped (ECaseMatch (EFix TMatchability _) TMatchability (ECaseMatch (EFix TMatchability _) TMatchability (EVar Zero) (EVar Zero)) (EVar Zero)) SFix) ->
+                                    case preserveNeedFix TMatchability typing used of
+                                        LiveNeedStep
+                                            (TyLet KMultMany KMatchability (TyFix _ _) (TyCaseMatch (TyVar EHere) _ (TyCaseMatch (TyVar EHere) _ _ _) (TyVar (EThere EHere))) _ LetIndexMany)
+                                            (TUOLet (Is MMany) MOMany (TUOFix _) _ _ _)
+                                            (SCCons (UMult MMany) (UMult MMany) _ SCNil)
+                                            edge@NFix ->
+                                                case needStepTarget (RFix (RCase (RVar Zero) [RCase (RVar Zero) [RVar (Succ Zero), RVar (Succ Zero)], RVar (Succ Zero)])) edge of
+                                                    Is (RLet (RFix (RCase (RVar Zero) [RCase (RVar Zero) [RVar (Succ Zero), RVar (Succ Zero)], RVar (Succ Zero)])) (RCase (RVar Zero) [RCase (RVar Zero) [RVar (Succ Zero), RVar (Succ Zero)], RVar (Succ Zero)])) -> True
+                                                    _ -> False
+                                        _ -> False
+                                _ -> False
+                        _ -> False
+                    _ -> False
