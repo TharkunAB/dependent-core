@@ -86,15 +86,26 @@ superoptimized BLC. The suite also checks which CLI modes accept a primitive
 literal case. It enforces coverage for both Boolean results, ordinary cases,
 let bindings, lambda applications and pair elimination.
 
-Install `tasty` and `tasty-quickcheck` with the same compiler, using a separate
-GHC package database. Then run the suite against the
-same build directory as the kernel checks. Use `O0` or `O2` to select the
-build, and pass `--quickcheck-replay` to repeat a seed.
+The test packages must use the same compiler as the kernel. If you already
+have a package database with `tasty` and `tasty-quickcheck`, set
+`DHCORE_PROPERTY_PACKAGE_DB` to that database. Otherwise, export
+`DHCORE_GHC` and install the pinned versions into a separate Cabal store.
+Run `cabal update` first if you need to refresh the Hackage index.
 
 ```sh
-DHCORE_PROPERTY_PACKAGE_DB=/path/to/test-package-db \
+test_store=$(mktemp -d)
+cabal --store-dir="$test_store" install --ignore-project \
+  --with-compiler="$DHCORE_GHC" --lib --package-env "$test_store/environment" \
+  tasty-1.5.5 tasty-quickcheck-0.11.1 QuickCheck-2.19.0.0
+test_db=$(find "$test_store" -type d -name package.db -print -quit)
+test -n "$test_db"
+DHCORE_PROPERTY_PACKAGE_DB="$test_db" \
   scripts/check-properties.sh O2 --quickcheck-replay=1605
 ```
+
+The runner uses the kernel build directory selected by `DHCORE_BUILD_DIR`.
+Use `O0` or `O2` to select the build, and pass `--quickcheck-replay` to
+repeat a seed. Keep the Cabal store if you want to reuse its test packages.
 
 Running the decoupled `.ohs`, `.dhs`, and combinator pipeline directly after building the host tools:
 
