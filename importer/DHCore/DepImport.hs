@@ -760,6 +760,7 @@ data Bnd
     | BSharedEq SharedEqRecipe
     | BSharedUnfold Name Ty Expr
     | BSharedApplied Name Int [AppliedArg] Expr
+    | BSharedClosed Name Int Ty Expr
     | BUpDef Id Int Expr
     | BUpSlot ModuleName String Ty
     | BTransparent (Maybe Name) Ty Expr
@@ -784,6 +785,7 @@ indexOf v = findIndex is
     is BSharedEq{} = False
     is BSharedUnfold{} = False
     is BSharedApplied{} = False
+    is BSharedClosed{} = False
     is BTransparent{} = False
 
 {- | The binder of a variable, the first in scope. See Note [Functions with
@@ -2142,17 +2144,55 @@ withSharedWrapper env tys exprs buildBody = do
             extProofIds <- collectExtProofGroupIds env Set.empty tys exprs
             epgMbs <- mapM ensureExtProofGroup extProofIds
             let epgs = [epg | Just epg <- epgMbs]
+                axiomTcsRaw = concatMap exprCoRuleTyCons exprs
+            axiomFunsRaw <- mapM (sourceFun env) axiomTcsRaw
+            let axiomCounts = Map.fromListWith (+) [(idName f, 1 :: Int) | Just f <- axiomFunsRaw]
+                axiomNames = Map.keysSet axiomCounts
             if null depMbs && null epgs
-                then buildBody env
+                then do
+                    (envT, wrapT) <- pushTransparentAppliedEqs env env axiomCounts
+                    wrapT <$> buildBody envT
                 else do
                     st1 <- M (\s -> Right (s, s))
                     let allTcs = concatMap (nonDetEltsUniqSet . tyConsOfType) tys ++ concatMap exprTyCons exprs
                     blocked <- sigBlockedFuns env allTcs
-                    let axiomTcs = nub (concatMap exprCoRuleTyCons exprs)
-                    axiomFuns <- mapM (sourceFun env) axiomTcs
-                    let axiomNames = Set.fromList [idName f | Just f <- axiomFuns]
-                        alreadyBound nm = any (\case BVar w -> idName w == nm; BGroup _ ms -> any ((== nm) . idName . fst) ms; _ -> False) env
+                    let alreadyBound nm = any (\case BVar w -> idName w == nm; BGroup _ ms -> any ((== nm) . idName . fst) ms; _ -> False) env
                         epgRoots = map canonSharedKey (concatMap epgTypeDeps epgs)
+                        blockedGroupUses =
+                            Map.fromListWith
+                                (+)
+                                [ (canonSharedKey sd, Map.findWithDefault 0 (sdKey sd) axiomCounts)
+                                | Just sd <- depMbs
+                                , sdKey sd `Set.member` blocked
+                                , sdKey sd `Set.member` axiomNames
+                                ]
+                        blockedAxiomKeys =
+                            [ sdKey sd
+                            | Just sd <- depMbs
+                            , sdKey sd `Set.member` blocked
+                            , not (alreadyBound (sdKey sd))
+                            , isClosedTy (sdTy sd)
+                            , sdKey sd `Set.member` axiomNames
+                            , Map.findWithDefault 0 (canonSharedKey sd) blockedGroupUses >= 2
+                                || any (\dep -> Map.findWithDefault 0 dep blockedGroupUses >= 2) (sdDeps sd)
+                            ]
+                        blockedNonRecKeys =
+                            [ k
+                            | k <- blockedAxiomKeys
+                            , Just sd <- [Map.lookup k (stSharedDefs st1)]
+                            , SKNonRec _ <- [sdKind sd]
+                            ]
+                        blockedRoots =
+                            [ k
+                            | k <- nub (expandRecKeys (stSharedDefs st1) blockedAxiomKeys ++ blockedNonRecKeys)
+                            , not (alreadyBound k)
+                            ]
+                        blockedAllowed =
+                            Set.fromList
+                                ( map
+                                    sdKey
+                                    (topoSharedDefs (stSharedDefs st1) (stSharedGroups st1) blockedRoots)
+                                )
                         nonRecAxiomKeys =
                             [ sdKey sd
                             | Just sd <- depMbs
@@ -2163,15 +2203,18 @@ withSharedWrapper env tys exprs buildBody = do
                             , isClosedTy (sdTy sd)
                             ]
                         rootKeys =
-                            [ k
-                            | k <- nub (expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- depMbs] ++ epgRoots ++ nonRecAxiomKeys)
-                            , not (k `Set.member` blocked)
-                            , not (alreadyBound k)
-                            ]
+                            nub
+                                ( [ k
+                                  | k <- nub (expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- depMbs] ++ epgRoots ++ nonRecAxiomKeys)
+                                  , not (k `Set.member` blocked)
+                                  , not (alreadyBound k)
+                                  ]
+                                    ++ blockedRoots
+                                )
                         ordered =
                             [ sd
                             | sd <- topoSharedDefs (stSharedDefs st1) (stSharedGroups st1) rootKeys
-                            , not (sdKey sd `Set.member` blocked)
+                            , not (sdKey sd `Set.member` blocked) || sdKey sd `Set.member` blockedAllowed
                             , not (alreadyBound (sdKey sd))
                             , case sdKind sd of
                                 SKNonRec _ -> sdKey sd `Set.member` axiomNames && isClosedTy (sdTy sd)
@@ -2180,7 +2223,9 @@ withSharedWrapper env tys exprs buildBody = do
                                 _ -> isClosedTy (sdTy sd)
                             ]
                     if null ordered && null epgs
-                        then buildBody env
+                        then do
+                            (envT, wrapT) <- pushTransparentAppliedEqs env env axiomCounts
+                            wrapT <$> buildBody envT
                         else do
                             let directMembers =
                                     Set.fromList
@@ -2188,10 +2233,11 @@ withSharedWrapper env tys exprs buildBody = do
                                             ++ [sdKey sd | Just sd <- depMbs]
                                             ++ concatMap (map sdKey . epgTypeDeps) epgs
                                         )
-                            (env1, wrap1) <- if null ordered then pure (env, id) else buildWrapperLayers env axiomNames directMembers ordered
+                            (env1, wrap1) <- if null ordered then pure (env, id) else buildWrapperLayers env blocked axiomNames directMembers ordered
                             (env2, wrap2) <- bindExtProofGroups env1 epgs
                             (env3, wrap3) <- bindBridgedVars env env2 tys exprs
-                            wrap1 . wrap2 . wrap3 <$> buildBody env3
+                            (env4, wrap4) <- pushTransparentAppliedEqs env env3 axiomCounts
+                            wrap1 . wrap2 . wrap3 . wrap4 <$> buildBody env4
 
 -- | Build a flat sharing wrapper around a local mutually recursive group body.
 withSharedGroupWrapper :: [Bnd] -> Int -> [SharedDef] -> [Ty] -> [Id] -> [(Id, Core.CoreExpr)] -> M Expr
@@ -2241,7 +2287,7 @@ withSharedGroupWrapper env d typeDeps sgParamTys ids pairs = case ids of
                         ++ map sdKey typeDeps
                         ++ concatMap (map sdKey . epgTypeDeps) epgs
                     )
-        (env1, wrap1) <- buildWrapperLayers env axiomNames directMembers ordered
+        (env1, wrap1) <- buildWrapperLayers env Set.empty axiomNames directMembers ordered
         (env2, wrap2) <- bindExtProofGroups env1 epgs
         let lookupTypeArg td = case sharedVarIndex td env2 of
                 Just i -> pure (TVar (nat i))
@@ -2315,7 +2361,7 @@ buildSharedGroupProj env d typeDeps sgParamTys j = do
             ]
     when (null ordered) $ failM "no shared dependencies for group projection"
     let directMembers = Set.fromList (map sdKey typeDeps)
-    (envW, wrapW) <- buildWrapperLayers envProj Set.empty directMembers ordered
+    (envW, wrapW) <- buildWrapperLayers envProj Set.empty Set.empty directMembers ordered
     let groupIdx = j + (length envW - length envProj)
     (typeArgs, coArgs) <- fmap unzip . forM typeDeps $ \sd ->
         case sharedVarIndex sd envW of
@@ -2340,8 +2386,8 @@ data WrapperDefTask
 + 'ECoLam') with 'CoRefl' applications, followed by flat pre-proved unfolding
 equalities ('BSharedUnfold').
 -}
-buildWrapperLayers :: [Bnd] -> Set.Set Name -> Set.Set Name -> [SharedDef] -> M ([Bnd], Expr -> Expr)
-buildWrapperLayers env0 neededAxioms directMembers ordered = do
+buildWrapperLayers :: [Bnd] -> Set.Set Name -> Set.Set Name -> Set.Set Name -> [SharedDef] -> M ([Bnd], Expr -> Expr)
+buildWrapperLayers env0 blockedSet neededAxioms directMembers ordered = do
     st0 <- M (\s -> Right (s, s))
     -- Stage 1a-methods (flat across all groups): bind all closed open methods
     -- in one flat application spine so their return-type kinding derivation is
@@ -2384,7 +2430,11 @@ buildWrapperLayers env0 neededAxioms directMembers ordered = do
     -- with CoInst + CoNth instead of re-embedding and re-checking the full
     -- function body on every source-table axiom step.
     (env2c, lam2c, app2c) <- pushAppliedEqs env2a2 env2b
-    pure (env2c, \body -> wrapFlat (app2a (lam2a (app2a2 (lam2a2 (app2b (lam2b (app2c (lam2c body)))))))))
+    -- Stage 2d (flat): for sig-blocked helpers bound as BAnon, prove
+    -- v_G ~ closedG (or v_f ~ sdClosed f) once so unfoldSharedAxiom can bridge
+    -- closed references to the pre-applied equation without copying closedG.
+    (env2d, lam2d, app2d) <- pushBlockedClosedEqs env2c blockedSet neededAxioms dFlat flatRecipes
+    pure (env2d, \body -> wrapFlat (app2a (lam2a (app2a2 (lam2a2 (app2b (lam2b (app2c (lam2c (app2d (lam2d body)))))))))))
   where
     collectStage1Eqs 0 _ _ = []
     collectStage1Eqs remN idx (BSharedEq recipe : rest) = (idx, recipe) : collectStage1Eqs (remN - 1) (idx + 1) rest
@@ -2613,7 +2663,8 @@ buildWrapperLayers env0 neededAxioms directMembers ordered = do
                         openLamClosed = foldr (ELamR ModeP Specified TMultMany) openBody depTys
                         recipe = EqNonRec nm ty (sdClosed sd) openLamClosed depLvls openAtCur
                         fLvl = length eAcc
-                        (e1, l1, a1) = pushValAndEq eAcc lAcc aAcc (BVar (sdId sd)) (BSharedEq recipe) ty openAtCur openAtLevel
+                        valBnd = if nm `Set.member` blockedSet then BAnon else BVar (sdId sd)
+                        (e1, l1, a1) = pushValAndEq eAcc lAcc aAcc valBnd (BSharedEq recipe) ty openAtCur openAtLevel
                     pure (e1, l1, a1, Map.insert nm fLvl wAcc, gAcc, nextAcc)
                 TaskSingleOpen sd openLam -> do
                     let ty = sdTy sd
@@ -2637,7 +2688,8 @@ buildWrapperLayers env0 neededAxioms directMembers ordered = do
                         fixAtCur = shiftEN shiftCur fixAtLevel
                         recipe = EqSingleRec nm ty (sdClosed sd) openLvl openEqLvl openLamClosed depLvls openAtDef fixAtCur
                         fLvl = length eAcc
-                        (e1, l1, a1) = pushValAndEq eAcc lAcc aAcc (BVar (sdId sd)) (BSharedEq recipe) ty fixAtCur fixAtLevel
+                        valBnd = if nm `Set.member` blockedSet then BAnon else BVar (sdId sd)
+                        (e1, l1, a1) = pushValAndEq eAcc lAcc aAcc valBnd (BSharedEq recipe) ty fixAtCur fixAtLevel
                     pure (e1, l1, a1, Map.insert nm fLvl wAcc, gAcc, nextAcc)
                 TaskGroup sd sg -> do
                     let d = sgDecl sg
@@ -2655,7 +2707,11 @@ buildWrapperLayers env0 neededAxioms directMembers ordered = do
                         gLvl = length eAcc
                         recipe = EqGroup ids tys d (sdClosed sd) depTys mLvls [] defAtCur depVarsCur depLvls
                         members = zip ids tys
-                        (e1, l1, a1) = pushValAndEq eAcc lAcc aAcc (BGroup d members) (BSharedEq recipe) groupTy defAtCur defAtLevel
+                        valBnd =
+                            if sgKey sg `Set.member` blockedSet || any ((`Set.member` blockedSet) . idName) ids
+                                then BAnon
+                                else BGroup d members
+                        (e1, l1, a1) = pushValAndEq eAcc lAcc aAcc valBnd (BSharedEq recipe) groupTy defAtCur defAtLevel
                     pure (e1, l1, a1, Map.insert (sgKey sg) gLvl wAcc, (sgKey sg, d, gLvl, tys, sdClosed sd, members) : gAcc, nextAcc)
         (envW, lamW, appW, wMap', gInfos', revNext) <- foldM pushOne (env, id, id, wMap, gInfos, []) ready
         let wrap' inner = wrapAcc (appW (lamW inner))
@@ -2681,7 +2737,8 @@ buildWrapperLayers env0 neededAxioms directMembers ordered = do
                     projAtEnv1a = projectGroup (EVar (nat gIdx1a)) tys j
                     projClosed = projectGroup closedG tys j
                     memRecipe = EqGroupMember (idName v) t d gLvl tys j projClosed
-                    (e1, l1, a1) = pushValAndEq eAcc lAcc aAcc (BVar v) (BSharedEq memRecipe) t projAtCur projAtEnv1a
+                    valBnd = if idName v `Set.member` blockedSet then BAnon else BVar v
+                    (e1, l1, a1) = pushValAndEq eAcc lAcc aAcc valBnd (BSharedEq memRecipe) t projAtCur projAtEnv1a
                  in (e1, l1, a1, (fVLvl, fEqLvl) : lvlsAcc)
             (envF, lamF, appF, revFLvls) = foldl bindMember (curEnv, curLam, curApp, []) selected
             fMap' = if keepAll then Map.insert gKey (reverse revFLvls) fMap else fMap
@@ -2748,68 +2805,166 @@ peelApplied = go []
         | tmTy == tmE && mpTy == mpE && aTy == aE && not (isPrim aTy) = go (AppTmArg aTy : acc) bTy body
     go acc ty e = (reverse acc, ty, e)
 
+-- | Build one universally quantified pre-applied equality for a function binder and unfolding proof.
+mkAppliedEq :: Int -> Ty -> Expr -> Co -> M (Maybe (Ty, Ty, Co, [AppliedArg], Expr))
+mkAppliedEq fIdx fTy rhsInEnv cUnfoldInEnv = do
+    let isPrim (TPrim _) = True
+        isPrim _ = False
+        (argSpecs, resTy, _) = peelApplied fTy rhsInEnv
+        m = length argSpecs
+    if m == 0 || isPrim resTy
+        then pure Nothing
+        else do
+            proxyD <- ensureProxyDecl
+            sig <- currentSig
+            let fAtBody = EVar (nat (fIdx + m))
+                fTyAtBody = shiftTyN m fTy
+                unfoldAtBody = shiftCoN m cUnfoldInEnv
+                rhsAtBody = shiftEN m rhsInEnv
+                applyArgsAt offset headE = foldl step headE (zip [0 ..] argSpecs)
+                  where
+                    step acc (k, AppTyArg _) = ETApp acc (TVar (nat (m + offset - 1 - k)))
+                    step acc (k, AppTmArg _) = EApp acc (EVar (nat (m + offset - 1 - k)))
+                lhsCall = applyArgsAt 0 fAtBody
+                wrap = ELamR ModeP Specified TMultMany fTyAtBody (applyArgsAt 1 (EVar Zero))
+                reduceChain 0 cur = ([], cur)
+                reduceChain fuel cur = case stepExpr sig cur of
+                    Nothing -> ([], cur)
+                    Just nxt ->
+                        let (cs, final) = reduceChain (fuel - 1) nxt
+                         in (CoStep cur nxt : cs, final)
+            case stepExpr sig (EApp wrap rhsAtBody) of
+                Nothing -> pure Nothing
+                Just unfolded0 ->
+                    let (cSteps, finalBody) = reduceChain (m + 16) unfolded0
+                     in if length cSteps < m
+                            then pure Nothing
+                            else
+                                let argKinds = [case a of AppTyArg k -> k; AppTmArg t -> kVal t | a <- argSpecs]
+                                    cBody =
+                                        chainTrans
+                                            ( [ CoSym (CoStep (EApp wrap fAtBody) lhsCall)
+                                              , CoCall wrap [unfoldAtBody]
+                                              , CoStep (EApp wrap rhsAtBody) unfolded0
+                                              ]
+                                                ++ cSteps
+                                            )
+                                    t1 = foldr (TAll ModeP unmatchableTy) (tConApp (nat proxyD) [resTy, TTm lhsCall]) argKinds
+                                    t2 = foldr (TAll ModeP unmatchableTy) (tConApp (nat proxyD) [resTy, reflect finalBody]) argKinds
+                                    proof = foldr (CoAll ModeP unmatchableTy) (CoCon (nat proxyD) [CoRefl resTy, cBody]) argKinds
+                                 in pure (Just (t1, t2, proof, argSpecs, finalBody))
+
+-- | Function name owned by a single-function 'SharedEqRecipe'.
+eqRecipeName :: SharedEqRecipe -> Maybe Name
+eqRecipeName (EqNonRec nm _ _ _ _ _) = Just nm
+eqRecipeName (EqSingleRec nm _ _ _ _ _ _ _ _) = Just nm
+eqRecipeName (EqGroupMember nm _ _ _ _ _ _) = Just nm
+eqRecipeName EqGroup{} = Nothing
+
 -- | Stage 2c: bind one universally quantified pre-applied equality per eligible 'BSharedUnfold'.
 pushAppliedEqs :: [Bnd] -> [Bnd] -> M ([Bnd], Expr -> Expr, Expr -> Expr)
 pushAppliedEqs env2a env2b = do
     let nUnfolds = length env2b - length env2a
     foldM addApplied (env2b, id, id) [nUnfolds - 1, nUnfolds - 2 .. 0]
   where
-    isPrim (TPrim _) = True
-    isPrim _ = False
+    findValIdx nm bs =
+        findIndex (\case BVar w -> idName w == nm; _ -> False) bs
+            <|> ((+ 1) <$> findIndex (\case BSharedEq r -> eqRecipeName r == Just nm; _ -> False) bs)
     addApplied st@(curEnv, curLam, curApp) i = case env2b !! i of
         BSharedUnfold nm fTy rhsAtPush ->
-            case findIndex (\case BVar w -> idName w == nm; _ -> False) env2b of
+            case findValIdx nm env2b of
                 Nothing -> pure st
-                Just fIdx2b ->
+                Just fIdx2b -> do
                     let rhs2b = shiftEN (i + 1) rhsAtPush
-                        (argSpecs, resTy, _) = peelApplied fTy rhs2b
-                        m = length argSpecs
-                     in if m == 0 || isPrim resTy
-                            then pure st
-                            else do
-                                proxyD <- ensureProxyDecl
-                                sig <- currentSig
-                                let fAtBody = EVar (nat (fIdx2b + m))
-                                    fTyAtBody = shiftTyN m fTy
-                                    unfoldAtBody = CoVar (nat (i + m))
-                                    rhsAtBody = shiftEN m rhs2b
-                                    applyArgsAt offset headE = foldl step headE (zip [0 ..] argSpecs)
-                                      where
-                                        step acc (k, AppTyArg _) = ETApp acc (TVar (nat (m + offset - 1 - k)))
-                                        step acc (k, AppTmArg _) = EApp acc (EVar (nat (m + offset - 1 - k)))
-                                    lhsCall = applyArgsAt 0 fAtBody
-                                    wrap = ELamR ModeP Specified TMultMany fTyAtBody (applyArgsAt 1 (EVar Zero))
-                                    reduceChain 0 cur = ([], cur)
-                                    reduceChain fuel cur = case stepExpr sig cur of
-                                        Nothing -> ([], cur)
-                                        Just nxt ->
-                                            let (cs, final) = reduceChain (fuel - 1) nxt
-                                             in (CoStep cur nxt : cs, final)
-                                case stepExpr sig (EApp wrap rhsAtBody) of
-                                    Nothing -> pure st
-                                    Just unfolded0 ->
-                                        let (cSteps, finalBody) = reduceChain (m + 16) unfolded0
-                                         in if length cSteps < m
-                                                then pure st
-                                                else
-                                                    let argKinds = [case a of AppTyArg k -> k; AppTmArg t -> kVal t | a <- argSpecs]
-                                                        cBody =
-                                                            chainTrans
-                                                                ( [ CoSym (CoStep (EApp wrap fAtBody) lhsCall)
-                                                                  , CoCall wrap [unfoldAtBody]
-                                                                  , CoStep (EApp wrap rhsAtBody) unfolded0
-                                                                  ]
-                                                                    ++ cSteps
-                                                                )
-                                                        t1 = foldr (TAll ModeP unmatchableTy) (tConApp (nat proxyD) [resTy, TTm lhsCall]) argKinds
-                                                        t2 = foldr (TAll ModeP unmatchableTy) (tConApp (nat proxyD) [resTy, reflect finalBody]) argKinds
-                                                        proof = foldr (CoAll ModeP unmatchableTy) (CoCon (nat proxyD) [CoRefl resTy, cBody]) argKinds
-                                                        r = length curEnv - length env2b
-                                                        fLvl = length env2b - 1 - fIdx2b
-                                                        lam' inner = curLam (ECoLam (shiftTyN r t1) (shiftTyN r t2) inner)
-                                                        app' fn = ECoApp (curApp fn) proof
-                                                     in pure (BSharedApplied nm fLvl argSpecs (shiftByE r m finalBody) : curEnv, lam', app')
+                    mEq <- mkAppliedEq fIdx2b fTy rhs2b (CoVar (nat i))
+                    case mEq of
+                        Nothing -> pure st
+                        Just (t1, t2, proof, argSpecs, finalBody) ->
+                            let m = length argSpecs
+                                r = length curEnv - length env2b
+                                fLvl = length env2b - 1 - fIdx2b
+                                lam' inner = curLam (ECoLam (shiftTyN r t1) (shiftTyN r t2) inner)
+                                app' fn = ECoApp (curApp fn) proof
+                             in pure (BSharedApplied nm fLvl argSpecs (shiftByE r m finalBody) : curEnv, lam', app')
         _ -> pure st
+
+-- | Stage 2d: bind @v ~ closed@ equalities for sig-blocked shared groups and helpers.
+pushBlockedClosedEqs :: [Bnd] -> Set.Set Name -> Set.Set Name -> Int -> [(Int, SharedEqRecipe)] -> M ([Bnd], Expr -> Expr, Expr -> Expr)
+pushBlockedClosedEqs env2c blockedSet neededAxioms dFlat flatRecipes
+    | Set.null blockedSet = pure (env2c, id, id)
+    | otherwise = foldM addClosed (env2c, id, id) flatRecipes
+  where
+    d2c = length env2c
+    addClosed st@(curEnv, curLam, curApp) (eqIdxAtFlat, recipe) =
+        let eqLvl = dFlat - 1 - eqIdxAtFlat
+            vLvl = eqLvl - 1
+            eqIdx2c = d2c - 1 - eqLvl
+            vIdx2c = eqIdx2c + 1
+            pushOne nm vTy closedE = do
+                mCo <- tryM (sharedToClosedCo env2c eqIdx2c recipe)
+                case mCo of
+                    Left _ -> pure st
+                    Right proof2c ->
+                        let r = length curEnv - d2c
+                            lhs2c = TVar (nat vIdx2c)
+                            rhs2c = reflect closedE
+                            lam' inner = curLam (ECoLam (shiftTyN r lhs2c) (shiftTyN r rhs2c) inner)
+                            app' fn = ECoApp (curApp fn) proof2c
+                         in pure (BSharedClosed nm vLvl vTy closedE : curEnv, lam', app')
+         in case recipe of
+                EqGroup ids@(firstId : _) _ d closedG _ _ _ _ _ _
+                    | idName firstId `Set.member` blockedSet || any ((`Set.member` blockedSet) . idName) ids ->
+                        pushOne (idName firstId) (TCon (nat d)) closedG
+                EqNonRec nm fTy closedE _ _ _
+                    | nm `Set.member` blockedSet && nm `Set.member` neededAxioms ->
+                        pushOne nm fTy closedE
+                EqSingleRec nm fTy closedE _ _ _ _ _ _
+                    | nm `Set.member` blockedSet && nm `Set.member` neededAxioms ->
+                        pushOne nm fTy closedE
+                _ -> pure st
+
+{- | Pre-apply repeatedly reduced local transparent rows once in the wrapper
+prefix so multi-branch proofs do not repeat beta/let steps on every branch.
+-}
+pushTransparentAppliedEqs :: [Bnd] -> [Bnd] -> Map.Map Name Int -> M ([Bnd], Expr -> Expr)
+pushTransparentAppliedEqs envBase envW axiomCounts = do
+    let dBase = length envBase
+        dW = length envW
+        shiftBase = dW - dBase
+        alreadyApplied nm = any (\case BSharedApplied k _ _ _ -> k == nm; _ -> False) envW
+        cands =
+            [ (iBase + shiftBase, nm, fTy0, body0)
+            | (iBase, BTransparent (Just nm) fTy0 body0) <- zip [0 ..] envBase
+            , Map.findWithDefault 0 nm axiomCounts >= 4
+            , not (hasSharedWrapperSpine body0)
+            , not (alreadyApplied nm)
+            ]
+    if null cands
+        then pure (envW, id)
+        else do
+            sig <- currentSig
+            (envOut, lamOut, appOut) <- foldM (addTrans sig) (envW, id, id) cands
+            if length envOut == length envW
+                then pure (envW, id)
+                else pure (envOut, appOut . lamOut)
+  where
+    addTrans sig st@(curEnv, curLam, curApp) (ieqW, nm, fTy0, body0) = do
+        let shiftAmt = ieqW + 2
+            fIdxW = ieqW + 1
+            fTy = shiftTyN shiftAmt fTy0
+            body = shiftEN shiftAmt body0
+            fVar = EVar (nat fIdxW)
+        (fTy', rhsW, cUnfoldW) <- resolveTransparent sig envW fTy fVar fIdxW body (CoVar (nat ieqW))
+        mEq <- mkAppliedEq fIdxW fTy' rhsW cUnfoldW
+        case mEq of
+            Nothing -> pure st
+            Just (t1, t2, proof, argSpecs, finalBody) ->
+                let m = length argSpecs
+                    r = length curEnv - length envW
+                    fLvl = length envW - 1 - fIdxW
+                    lam' inner = curLam (ECoLam (shiftTyN r t1) (shiftTyN r t2) inner)
+                    app' fn = ECoApp (curApp fn) proof
+                 in pure (BSharedApplied nm fLvl argSpecs (shiftByE r m finalBody) : curEnv, lam', app')
 
 -- | Prove @v_h ~ sdClosed h@ from the flat 'BSharedEq' binders in scope.
 sharedToClosedCo :: [Bnd] -> Int -> SharedEqRecipe -> M Co
@@ -2887,6 +3042,7 @@ bridgeEnvVar env i w rawExpr =
                         _ -> pure (ECast rawExpr co)
   where
     collectAbove _ [] = []
+    collectAbove idx (BSharedEq _ : BAnon : rest) = collectAbove (idx + 2) rest
     collectAbove idx (BSharedEq recipe : valBnd : rest) = (idx, recipe, valBnd) : collectAbove (idx + 2) rest
     collectAbove idx (_ : rest) = collectAbove (idx + 1) rest
 
@@ -3396,6 +3552,20 @@ shiftFrameOne (AFTApp t) = AFTApp (shiftTy Zero t)
 shiftFrameOne (AFCoApp c) = AFCoApp (shiftCo Zero c)
 shiftFrameOne (AFCoAppR rc) = AFCoAppR (shiftRCo Zero rc)
 
+{- | Whether a stored transparent body has a 'withSharedWrapper' beta-redex
+spine whose unfolding via 'stepExpr' would destroy DAG sharing.
+-}
+hasSharedWrapperSpine :: Expr -> Bool
+hasSharedWrapperSpine (EFix _ b) = hasSharedWrapperSpine b
+hasSharedWrapperSpine ELet{} = True
+hasSharedWrapperSpine e = go False e
+  where
+    go sawCo (EApp f _) = go sawCo f
+    go _ (ECoApp f _) = go True f
+    go True ELamR{} = True
+    go True ECoLam{} = True
+    go _ _ = False
+
 {- | Unfold one call whose head is an in-scope transparent ('BTransparent') or
 shared ('BSharedUnfold') variable via the checked three-step beta wrapper.
 See Note [Joining axioms across inlined transparent helpers].
@@ -3422,7 +3592,8 @@ unfoldTransparentHead sig env e = case splitAppSpine e of
         lookupTrans valIdx fVar <|> lookupShared valIdx
     lookupTrans valIdx fVar
         | valIdx >= 1
-        , BTransparent _ fTy0 body0 : _ <- drop (valIdx - 1) env =
+        , BTransparent _ fTy0 body0 : _ <- drop (valIdx - 1) env
+        , not (hasSharedWrapperSpine body0) =
             let shiftAmt = valIdx + 1
                 fTy = shiftTyN shiftAmt fTy0
                 body = shiftEN shiftAmt body0
@@ -3660,21 +3831,80 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
                                     Just cRest -> pure (Just (if cRest == CoRefl right then cApplied else CoTrans cApplied cRest))
                                     Nothing -> pure Nothing
                             Nothing -> pure Nothing
+                Just (iApp, fLvl, argSpecs, finalBodyStored) -> do
+                    proxyD <- ensureProxyDecl
+                    case lookupBlockedClosed proxyD env (idName f) of
+                        Just (fLvl', fTy, closedE, cFClosed)
+                            | fLvl' == fLvl && closedE == fExpr -> do
+                                mInstTys <- matchAppliedArgs env (idType f) args argSpecs
+                                mResTy <- tryM (trLiftedTy env (typeKind (R.TyConApp tc args)))
+                                case (mInstTys, mResTy) of
+                                    (Just instTys, Right resTy) -> do
+                                        appAtVar <- applyCallArgs (BAnon : env) (idType f) (EVar Zero) args
+                                        let m = length instTys
+                                            bridgeAll = TAll ModeP unmatchableTy (kVal fTy) (tConApp (nat proxyD) [shiftTy Zero resTy, reflect appAtVar])
+                                            cBridgeL = CoNth (Succ Zero) (CoInst (CoRefl bridgeAll) (CoSym cFClosed))
+                                            cApplied = CoNth (Succ Zero) (foldl (\acc t -> CoInst acc (CoRefl t)) (CoVar (nat iApp)) instTys)
+                                            instBody =
+                                                foldl
+                                                    (\acc (remAfter, t) -> substE (nat remAfter) (typeRepl (shiftTyN remAfter t)) acc)
+                                                    (shiftByE (iApp + 1) m finalBodyStored)
+                                                    (zip [m - 1, m - 2 .. 0] instTys)
+                                            (mStepC, eReduced) = whnfCo sig 12 instBody
+                                            blockedEntries = collectBlockedClosed proxyD env
+                                            used = filter (\(vi, _, _, _) -> not (freshFlagE (nat vi) eReduced)) blockedEntries
+                                            (mCloseC, tClosed) =
+                                                if null used
+                                                    then (Nothing, reflect eReduced)
+                                                    else
+                                                        let k = length used
+                                                            replaceVarTy oldI newI ty =
+                                                                substTy (nat oldI) (typeRepl (TVar (nat newI))) (shiftByTy 1 (oldI + 1) ty)
+                                                            bodyAbs =
+                                                                foldl
+                                                                    (\acc (pos, (vi, _, _, _)) -> replaceVarTy (vi + k) (k - 1 - pos) acc)
+                                                                    (shiftTyN k (reflect eReduced))
+                                                                    (zip [0 ..] used)
+                                                            allTy =
+                                                                foldr
+                                                                    (\(_, ty, _, _) acc -> TAll ModeP unmatchableTy (kVal ty) acc)
+                                                                    (tConApp (nat proxyD) [shiftTyN k resTy, bodyAbs])
+                                                                    used
+                                                            cClose = CoNth (Succ Zero) (foldl (\acc (_, _, _, c) -> CoInst acc c) (CoRefl allTy) used)
+                                                            tAfter =
+                                                                foldl
+                                                                    (\acc (remAfter, (_, _, cl, _)) -> substTy (nat remAfter) (typeRepl (shiftTyN remAfter (reflect cl))) acc)
+                                                                    bodyAbs
+                                                                    (zip [k - 1, k - 2 .. 0] used)
+                                                         in (Just cClose, tAfter)
+                                        tryJoinWithProxy env tClosed right >>= \case
+                                            Just cRest ->
+                                                let pieces =
+                                                        [cBridgeL, cApplied]
+                                                            ++ maybe [] (: []) mStepC
+                                                            ++ maybe [] (: []) mCloseC
+                                                            ++ [cRest | cRest /= CoRefl right]
+                                                 in pure (Just (chainTrans pieces))
+                                            Nothing -> pure Nothing
+                                    _ -> pure Nothing
+                        _ -> pure Nothing
                 _ -> pure Nothing
             case appliedRes of
                 Just co -> pure (Just co)
                 Nothing -> do
                     (fTy, rhsInEnv, cUnfold) <- case findSharedUnfold (idName f) 0 env of
-                        Just (ieq, fTy, rhs0) -> pure (fTy, shiftEN (ieq + 1) rhs0, CoVar (nat ieq))
-                        Nothing -> case findTransparent (idName f) 0 env of
-                            Just (ieq, fTy0, body0) ->
-                                let shiftAmt = ieq + 2
-                                    fTy = shiftTyN shiftAmt fTy0
-                                    body = shiftEN shiftAmt body0
-                                    cEq = CoVar (nat ieq)
-                                    fVar = EVar (nat (ieq + 1))
-                                 in resolveTransparent sig env fTy fVar (ieq + 1) body cEq
-                            Nothing -> failM "no pre-proved shared unfolding in scope"
+                        Just (ieq, fTy, rhs0)
+                            | EVar _ <- fExpr -> pure (fTy, shiftEN (ieq + 1) rhs0, CoVar (nat ieq))
+                        _ -> case findTransparent (idName f) 0 env of
+                            Just (ieq, fTy0, body0)
+                                | not (hasSharedWrapperSpine body0) ->
+                                    let shiftAmt = ieq + 2
+                                        fTy = shiftTyN shiftAmt fTy0
+                                        body = shiftEN shiftAmt body0
+                                        cEq = CoVar (nat ieq)
+                                        fVar = EVar (nat (ieq + 1))
+                                     in resolveTransparent sig env fTy fVar (ieq + 1) body cEq
+                            _ -> failM "no pre-proved shared unfolding in scope"
                     lhsExpr <- applyCallArgs env (idType f) fExpr args
                     wrapBody <- applyCallArgs (BAnon : env) (idType f) (EVar Zero) args
                     let wrap = ELamR ModeP Specified TMultMany fTy wrapBody
@@ -3699,6 +3929,39 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
     findTransparent _ _ [] = Nothing
     findTransparent nm i (BTransparent (Just k) ty body : _) | k == nm = Just (i, ty, body)
     findTransparent nm i (_ : rest) = findTransparent nm (i + 1) rest
+    findGroupClosedIdx gLvl = go 0
+      where
+        go _ [] = Nothing
+        go i (BSharedClosed _ lvl _ _ : _) | lvl == gLvl = Just i
+        go i (_ : rest) = go (i + 1) rest
+    memberClosedCo proxyD d fTy tys j fEqIdx gClosedIdx =
+        let groupTy = TCon (nat d)
+            projAll = TAll ModeP unmatchableTy (kVal groupTy) (tConApp (nat proxyD) [shiftTy Zero fTy, TTm (projectGroup (EVar Zero) (map (shiftTy Zero) tys) j)])
+         in CoTrans (CoVar (nat fEqIdx)) (CoNth (Succ Zero) (CoInst (CoRefl projAll) (CoVar (nat gClosedIdx))))
+    lookupBlockedClosed proxyD curEnv nm = direct 0 curEnv <|> member 0 curEnv
+      where
+        dEnv = length curEnv
+        direct _ [] = Nothing
+        direct i (BSharedClosed k vLvl vTy closedE : _)
+            | k == nm = Just (vLvl, vTy, closedE, CoVar (nat i))
+        direct i (_ : rest) = direct (i + 1) rest
+        member _ [] = Nothing
+        member i (BSharedEq (EqGroupMember k fTy d gLvl tys j closedE) : BAnon : _)
+            | k == nm
+            , Just gClosedIdx <- findGroupClosedIdx gLvl curEnv =
+                let fLvl = dEnv - 1 - (i + 1)
+                 in Just (fLvl, fTy, closedE, memberClosedCo proxyD d fTy tys j i gClosedIdx)
+        member i (_ : rest) = member (i + 1) rest
+    collectBlockedClosed proxyD curEnv = go 0 curEnv
+      where
+        dEnv = length curEnv
+        go _ [] = []
+        go i (BSharedClosed _ vLvl vTy closedE : rest) =
+            (dEnv - 1 - vLvl, vTy, closedE, CoVar (nat i)) : go (i + 1) rest
+        go i (BSharedEq (EqGroupMember _ fTy d gLvl tys j closedE) : BAnon : rest)
+            | Just gClosedIdx <- findGroupClosedIdx gLvl curEnv =
+                (i + 1, fTy, closedE, memberClosedCo proxyD d fTy tys j i gClosedIdx) : go (i + 2) rest
+        go i (_ : rest) = go (i + 1) rest
     matchAppliedArgs _ _ [] [] = pure (Just [])
     matchAppliedArgs curEnv fTy (arg : rest) (spec : specs)
         | Just fTy' <- coreView fTy = matchAppliedArgs curEnv fTy' (arg : rest) (spec : specs)
@@ -6134,6 +6397,7 @@ sourceFun env tc = do
         cand _ BSharedEq{} = []
         cand _ BSharedUnfold{} = []
         cand _ BSharedApplied{} = []
+        cand _ BSharedClosed{} = []
         cand _ BTransparent{} = []
     case collect exactVar of
         v : _ -> pure (Just v)
@@ -9954,9 +10218,12 @@ selTyConIndex c k = case splitTyConApp_maybe (let Pair l _ = coercionKind c in l
         | Just dc <- isPromotedDataCon_maybe tc ->
             let nMa = promotedDataConMatchabilityArity dc
                 nu = length (dataConUnivTyVars dc)
-             in if k < nMa + nu
-                    then failM ("SelCo selecting a matchability or universal type parameter of a promoted constructor: " ++ pp c)
-                    else pure (k - nMa - nu)
+             in if not (isVanillaDataCon dc) || retainedTele dc
+                    then failM ("SelCo selecting a field of a non-vanilla promoted constructor: " ++ pp dc)
+                    else
+                        if k < nMa + nu
+                            then failM ("SelCo selecting a matchability or universal type parameter of a promoted constructor: " ++ pp c)
+                            else pure (k - nMa - nu)
         | isAlgTyCon tc || isTypeFamilyTyCon tc -> do
             let mask = maskOf tc args
             if k < length mask && isJust (mask !! k)
@@ -12064,8 +12331,8 @@ trExpr env expr = case expr of
         ELet TMultMany a (EFix a rhs') <$> trExpr (BVar b : env) body
     Core.Let (Core.Rec pairs) body -> trLetRec env (splitRecBinds pairs) body
     Core.Case scrut b resTy alts
-        | Just (tc, same, left, right) <- closedEnumTagComparison expr ->
-            trClosedEnumTagComparison env tc same left right
+        | Just (tc, tag, same, left, right) <- closedEnumTagComparison expr ->
+            trClosedEnumTagComparison env tc tag same left right
         | Just (tc, tag, left, right, matched, different) <- closedPayloadTagGuard expr ->
             trClosedPayloadTagGuard env tc tag left right matched different
         | Just complete <- completeRepeatedCases expr ->
@@ -12480,34 +12747,37 @@ checkBreakpointId env v = do
 
 {- Note [Closed enum tag comparisons]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Derived Eq evaluates two dataToTagSmall# scrutinees from left to right.
-The comparison uses the resulting Int# binders. Its result has one of
-three forms. tagToEnum# converts a comparison to Bool. A complete Bool
-case can invert that conversion. An Int# case can invert equality by
-returning False on 1# and True by default. Translate the whole spine to
-two constructor cases. Each case forces its original operand.
+Derived Eq evaluates two dataToTagSmall# or dataToTagLarge# scrutinees
+from left to right. The comparison uses the resulting Int# binders. Its
+result has one of three forms. tagToEnum# converts a comparison to Bool.
+A complete Bool case can invert that conversion. An Int# case can invert
+equality by returning False on 1# and True by default. Translate the
+whole spine to two constructor cases. Each case forces its original
+operand.
 
 Check the full native constructor table against the kernel declaration.
-Require nullary constructors with tags that fit this target's pointer tag
-bits. Each row emits the Bool constructor for its actual pair of tags.
-The kernel checks both case tables. No primitive operations or signature
-axioms are needed.
+Require nullary constructors and select the primop that fits the target
+as specified by DTT3 in Note [DataToTag overview] in
+GHC.Tc.Instance.Class. Each row emits the Bool constructor for its
+actual pair of tags. The kernel checks both case tables. No primitive
+operations or signature axioms are needed.
 -}
 
 -- | Recognize the exact simplified Core for the Bool comparison of two tags.
-closedEnumTagComparison :: Core.CoreExpr -> Maybe (TyCon, Bool, Core.CoreExpr, Core.CoreExpr)
+closedEnumTagComparison :: Core.CoreExpr -> Maybe (TyCon, Id, Bool, Core.CoreExpr, Core.CoreExpr)
 closedEnumTagComparison expr = do
     (leftCase, leftTag, inner) <- nativeTagCase boolTy expr
     (rightCase, rightTag, result) <- nativeTagCase boolTy inner
     guard (leftTag /= rightTag)
     (tag, tc, left) <- nativeTagOperand leftCase
     (tag', tc', right) <- nativeTagOperand rightCase
-    guard (wiredTagOp DataToTagSmallOp tag && wiredTagOp DataToTagSmallOp tag')
+    guard (tag == tag' && idType tag `eqType` idType tag')
+    guard (wiredTagOp DataToTagSmallOp tag || wiredTagOp DataToTagLargeOp tag)
     guard (isEnumerationTyCon tc && not (isTypeDataTyCon tc))
     guard (tc == tc')
     same <- comparison leftTag rightTag result
     guard (not (leftTag `elemVarSet` exprFreeVars right))
-    pure (tc, same, left, right)
+    pure (tc, tag, same, left, right)
   where
     comparison leftTag rightTag result =
         case result of
@@ -12678,16 +12948,17 @@ completeRepeatedCases expr = do
         pure decoded
 
 -- | Translate the native observation using complete, typed constructor cases.
-trClosedEnumTagComparison :: [Bnd] -> TyCon -> Bool -> Core.CoreExpr -> Core.CoreExpr -> M Expr
-trClosedEnumTagComparison env tc same left right = do
+trClosedEnumTagComparison :: [Bnd] -> TyCon -> Id -> Bool -> Core.CoreExpr -> Core.CoreExpr -> M Expr
+trClosedEnumTagComparison env tc tag same left right = do
     let constructors = tyConDataCons tc
         tags = map dataConTag constructors
+        size = length constructors
     limit <- M (\s -> Right (maxSmallTag (stLiteralBounds s), s))
     unless
         ( not (null constructors)
             && all (\dc -> isVanillaDataCon dc && null (dataConOrigArgTys dc)) constructors
-            && tags == [1 .. length constructors]
-            && maybe False (length constructors <=) limit
+            && tags == [1 .. size]
+            && maybe False (\bound -> wiredTagOp (if size <= bound then DataToTagSmallOp else DataToTagLargeOp) tag) limit
         )
         $ failM ("unsupported closed enum tag table: " ++ pp tc)
     (d, declSlots) <- tyConInfoMasked tc []
@@ -13113,20 +13384,23 @@ literalCStringBytes :: [Bnd] -> Core.CoreExpr -> M BS.ByteString
 literalCStringBytes _ (Core.Lit (LitString bytes)) = pure bytes
 literalCStringBytes env (Core.Var v)
     | exactBinder v
-    , isNothing (bndOf v env) = do
+    , isNothing (bndOf v env) || isAssumedLocalAddr (bndOf v env) = do
         st <- M (\st -> Right (st, st))
         case Map.lookup (idName v) (stLocalDefs st) of
             Just (live, Core.Lit (LitString bytes), False)
                 | exactBinder live && agreesLocal live bytes && agreesLocal v bytes -> pure bytes
             Just _ -> failM "string unpacking requires the exact local literal Addr# body"
             Nothing
-                | Just _ <- nameModule_maybe (idName v)
+                | isNothing (bndOf v env)
+                , Just _ <- nameModule_maybe (idName v)
                 , Just live <- Map.lookup (idName v) (extIds (stExt st))
                 , Just bytes <- literalUnfolding live
                 , agrees v bytes ->
                     pure bytes
             Nothing -> failM "string unpacking requires a live literal Addr# unfolding"
   where
+    isAssumedLocalAddr (Just (_, BVar _)) = True
+    isAssumedLocalAddr _ = False
     exactBinder live
         | VanillaId <- idDetails live = idName live == idName v && isGlobalId live && idType live `eqType` addrPrimTy
         | otherwise = False
@@ -14885,7 +15159,7 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
             FailureJoinInner _ slots -> checkLiveJoin slots
             NominalFailurePath{} -> pure ()
         q <- trMultTy env (Var.idMult b)
-        scrut' <- trExpr env scrut
+        scrut' <- trExprAt env (idType b) scrut
         decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
         let caseAlg cons = do
                 case apartness of
