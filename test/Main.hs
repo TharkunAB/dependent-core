@@ -13,7 +13,7 @@ import DHCore.Typing (Sig)
 import Data.Nat.Dependent (natToInt)
 import DepOpen ()
 import DepStatic ()
-import DepTests (depTests)
+import DepTestSuite (depTests)
 import Examples
 import Static ()
 import System.Exit (exitFailure)

@@ -414,7 +414,7 @@ validation in `scripts/check.sh`.
 
 1. **Milestone 1 — Call-by-need adequacy core (done):**
    `src/DHCore/Dep/EraseThm/CallByNeed.hs` (`105/105` `total`) + `test/DepCallByNeed.hs`
-   (wired into `test/DepTests.hs` and `test/CompileTime.hs`): `RLet`-based
+   (wired into `test/DepTestSuite.hs` and `test/CompileTime.hs`): `RLet`-based
    `NeedStep`, `flatten`, `Answer`, `SameHead`, `ParR`, `needSoundPar`,
    `needSoundStar`, `needSound`, and unconditional `needProgress` across
    arbitrary nested `RLet` stacks.

@@ -4,7 +4,7 @@ argument, retained matches with refinement coercions, casts, and dependent
 applications to variables, to constructor trees and to computed
 expressions (@tag (double n)@, slice 1b).
 -}
-module DepTests (depTests) where
+module DepTests (runDepTests) where
 
 import DHCore.Dep.Check (Checked (..), RCoChecked (..), check, checkClosed, checkKind, checkRCoClosed, checkRolesOf, wfSig)
 import DHCore.Dep.Complete (completeR)
@@ -25,59 +25,13 @@ import DHCoreHost.Prim (charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
-import DepAdjointCore (adjointCoreTests)
-import DepAdjointDependent (adjointDependentTests)
-import DepAdjointDual (adjointDualTests)
-import DepAdjointLevelNC (adjointLevelNCTests)
-import DepAdjointLogic (adjointLogicTests)
-import DepAppendixC (appendixCTests)
-import DepAsmLCCC (asmLCCCTests)
-import DepAssembly (assemblyTests)
-import DepCallByNeed (callByNeedTests)
-import DepComb (combTests)
-import DepCombMorphism (combMorphismTests)
-import DepDeclarationEndpoints (declarationEndpointTests)
-import DepDeclarationPositions (positionFormationChecks)
-import DepElevated (elevatedTests)
 import DepEndpointKinds (endpointTests)
-import DepEnv (envTests)
-import DepFacades ()
-import DepFirstDemand (firstDemandTests)
-import DepFixedUnitResult (fixedUnitResultTests)
 import DepFunFlag (funFlagTests)
-import DepGeometric (geometricTests)
-import DepHilbert (hilbertTests)
-import DepIndexedOperations (indexedOperations)
-import DepKripke (kripkeTests)
-import DepKripkeSubst (kripkeSubstTests)
-import DepLexicalFocus (lexicalFocusTests)
-import DepLinear (linearTests)
-import DepLinearTier (linearTierTests)
-import DepLogical (logicalTests)
-import DepLogicalRealizability (logicalRealizabilityTests)
-import DepMixedTier (mixedTierTests)
-import DepModeOkFix ()
 import DepNewPackage (newPackageTest)
-import DepOptionA2 (optionA2Tests)
 import DepPrivate (privateTests)
-import DepRealizability (realizabilityTests)
 import DepRepBinderTests (repBinderTests)
-import DepScope (scopeTests)
 import DepScopedSelector (selectorTests)
-import DepSessionChoreo (sessionChoreoTests)
-import DepSized (sizedTests)
-import DepSliceRel (sliceRelTests)
-import DepSmallTheorems (smallTheoremTests)
-import DepSoloResult (soloResultTests)
 import DepStrictFields (strictFieldTests)
-import DepSuperopt (superoptTests)
-import DepSurface (surfaceTests)
-import DepSystemDE (systemDETests)
-import DepSystemTCompile (systemTCompileTests)
-import DepTopos (toposTests)
-import DepTripos (triposTests)
-import DepUnitConsumer (unitConsumerTests)
-import DepWkCommute (wkCommuteTests)
 
 -- | The natural numbers @0@ through @11@, for indices and positions.
 n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11 :: Nat
@@ -4362,10 +4316,10 @@ slice9dEvalTests =
             falseE
         ]
 
--- | Run the tests of the second kernel.
-depTests :: IO [Bool]
-depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : adjointLogicTests ++ adjointDependentTests ++ adjointCoreTests ++ adjointDualTests ++ adjointLevelNCTests ++ sessionChoreoTests ++ appendixCTests ++ optionA2Tests ++ soloResultTests ++ unitConsumerTests ++ fixedUnitResultTests ++ logicalTests ++ sizedTests ++ elevatedTests ++ systemDETests ++ callByNeedTests ++ combTests ++ superoptTests ++ hilbertTests ++ smallTheoremTests ++ realizabilityTests ++ logicalRealizabilityTests ++ combMorphismTests ++ assemblyTests ++ asmLCCCTests ++ toposTests ++ triposTests ++ geometricTests ++ sliceRelTests ++ kripkeTests ++ kripkeSubstTests ++ wkCommuteTests ++ systemTCompileTests ++ firstDemandTests ++ lexicalFocusTests ++ linearTests ++ linearTierTests ++ mixedTierTests ++ scopeTests ++ envTests ++ surfaceTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
+-- | Run the supplied checks before the tests that use the kernel fixtures.
+runDepTests :: [(String, Bool)] -> IO [Bool]
+runDepTests checks = do
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (checks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests
