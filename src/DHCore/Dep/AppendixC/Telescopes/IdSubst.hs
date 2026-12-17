@@ -800,16 +800,20 @@ substParamsIdSubMultCo ::
     substParamsSubMultCoD d (idVarsPrefix (addNat d p) []) (I.forgetSubMultCo sc) :~: I.forgetSubMultCo sc
 substParamsIdSubMultCo d p (I.SMCoRefl x0) = case substParamsIdTy d p x0 of
     Refl -> Refl
-substParamsIdSubMultCo d p (I.SMCoOne _ x0 x1 x2 x3) = case substParamsIdTy d p x0 of
+substParamsIdSubMultCo d p (I.SMCoOne _ x0 x1 h1 h2 x2 x3) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
-        Refl -> case substParamsIdTy d p x2 of
-            Refl -> case substParamsIdTy d p x3 of
-                Refl -> Refl
-substParamsIdSubMultCo d p (I.SMCoArr _ x0 x1 x2 x3) = case substParamsIdTy d p x0 of
+        Refl -> case substParamsIdTy d p h1 of
+            Refl -> case substParamsIdTy d p h2 of
+                Refl -> case substParamsIdTy d p x2 of
+                    Refl -> case substParamsIdTy d p x3 of
+                        Refl -> Refl
+substParamsIdSubMultCo d p (I.SMCoArr _ x0 x1 h1 h2 x2 x3) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdTy d p x1 of
-        Refl -> case substParamsIdSubMultCo d p x2 of
-            Refl -> case substParamsIdSubMultCo d p x3 of
-                Refl -> Refl
+        Refl -> case substParamsIdTy d p h1 of
+            Refl -> case substParamsIdTy d p h2 of
+                Refl -> case substParamsIdSubMultCo d p x2 of
+                    Refl -> case substParamsIdSubMultCo d p x3 of
+                        Refl -> Refl
 substParamsIdSubMultCo d p (I.SMCoAll _ x0 x1 x2) = case substParamsIdTy d p x0 of
     Refl -> case substParamsIdK d p x1 of
         Refl -> case substParamsIdSubMultCo (Succ d) p x2 of

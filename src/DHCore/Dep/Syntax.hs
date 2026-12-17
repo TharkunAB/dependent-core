@@ -1146,10 +1146,10 @@ so that symmetry can never invert @TMultOne <: TMultMany@. See Note
 data SubMultCo
     = -- | Reflexive sub-multiplicity cast.
       SMCoRefl Ty
-    | -- | One-way weakening: @TArr mode mf TMultOne a b <: TArr mode mf w a b@.
-      SMCoOne TermMode Ty Ty Ty Ty
+    | -- | One-way weakening: @TArr mode mf TMultOne ha hb a b <: TArr mode mf w ha hb a b@.
+      SMCoOne TermMode Ty Ty Ty Ty Ty Ty
     | -- | Arrow congruence: contravariant domain, covariant codomain.
-      SMCoArr TermMode Ty Ty SubMultCo SubMultCo
+      SMCoArr TermMode Ty Ty Ty Ty SubMultCo SubMultCo
     | -- | Congruence under a universal quantifier. The body binds index 0.
       SMCoAll TermMode Ty Kind SubMultCo
     | -- | Congruence under a dependent function binder. The body binds index 0.
@@ -1161,8 +1161,8 @@ data SubMultCo
 -- | True when a 'SubMultCo' is a single-head atomic coercion (neither reflexive nor transitive).
 isAtomSubMult :: SubMultCo -> Bool
 isAtomSubMult (SMCoRefl _) = False
-isAtomSubMult (SMCoOne _ _ _ _ _) = True
-isAtomSubMult (SMCoArr _ _ _ _ _) = True
+isAtomSubMult (SMCoOne _ _ _ _ _ _ _) = True
+isAtomSubMult (SMCoArr _ _ _ _ _ _ _) = True
 isAtomSubMult (SMCoAll _ _ _ _) = True
 isAtomSubMult (SMCoPi _ _ _ _ _) = True
 isAtomSubMult (SMCoTrans _ _) = False
@@ -2200,8 +2200,8 @@ substRArgs c s (a : as) = substRArg c s a : substRArgs c s as
 -- | Make a gap for a new variable at position @c@ in a 'SubMultCo'.
 shiftSubMultCo :: Nat -> SubMultCo -> SubMultCo
 shiftSubMultCo c (SMCoRefl t) = SMCoRefl (shiftTy c t)
-shiftSubMultCo c (SMCoOne tm mf w a b) = SMCoOne tm (shiftTy c mf) (shiftTy c w) (shiftTy c a) (shiftTy c b)
-shiftSubMultCo c (SMCoArr tm mf pi sc1 sc2) = SMCoArr tm (shiftTy c mf) (shiftTy c pi) (shiftSubMultCo c sc1) (shiftSubMultCo c sc2)
+shiftSubMultCo c (SMCoOne tm mf w ha hb a b) = SMCoOne tm (shiftTy c mf) (shiftTy c w) (shiftTy c ha) (shiftTy c hb) (shiftTy c a) (shiftTy c b)
+shiftSubMultCo c (SMCoArr tm mf pi ha hb sc1 sc2) = SMCoArr tm (shiftTy c mf) (shiftTy c pi) (shiftTy c ha) (shiftTy c hb) (shiftSubMultCo c sc1) (shiftSubMultCo c sc2)
 shiftSubMultCo c (SMCoAll tm mf k sc) = SMCoAll tm (shiftTy c mf) (shiftKind c k) (shiftSubMultCo (Succ c) sc)
 shiftSubMultCo c (SMCoPi tm vis pi a sc) = SMCoPi tm vis (shiftTy c pi) (shiftTy c a) (shiftSubMultCo (Succ c) sc)
 shiftSubMultCo c (SMCoTrans c1 c2) = SMCoTrans (shiftSubMultCo c c1) (shiftSubMultCo c c2)
@@ -2209,8 +2209,8 @@ shiftSubMultCo c (SMCoTrans c1 c2) = SMCoTrans (shiftSubMultCo c c1) (shiftSubMu
 -- | 'substTy' for a 'SubMultCo'.
 substSubMultCo :: Nat -> Repl -> SubMultCo -> SubMultCo
 substSubMultCo c s (SMCoRefl t) = SMCoRefl (substTy c s t)
-substSubMultCo c s (SMCoOne tm mf w a b) = SMCoOne tm (substTy c s mf) (substTy c s w) (substTy c s a) (substTy c s b)
-substSubMultCo c s (SMCoArr tm mf pi sc1 sc2) = SMCoArr tm (substTy c s mf) (substTy c s pi) (substSubMultCo c s sc1) (substSubMultCo c s sc2)
+substSubMultCo c s (SMCoOne tm mf w ha hb a b) = SMCoOne tm (substTy c s mf) (substTy c s w) (substTy c s ha) (substTy c s hb) (substTy c s a) (substTy c s b)
+substSubMultCo c s (SMCoArr tm mf pi ha hb sc1 sc2) = SMCoArr tm (substTy c s mf) (substTy c s pi) (substTy c s ha) (substTy c s hb) (substSubMultCo c s sc1) (substSubMultCo c s sc2)
 substSubMultCo c s (SMCoAll tm mf k sc) = SMCoAll tm (substTy c s mf) (substKind c s k) (substSubMultCo (Succ c) (shiftRepl Zero s) sc)
 substSubMultCo c s (SMCoPi tm vis pi a sc) = SMCoPi tm vis (substTy c s pi) (substTy c s a) (substSubMultCo (Succ c) (shiftRepl Zero s) sc)
 substSubMultCo c s (SMCoTrans c1 c2) = SMCoTrans (substSubMultCo c s c1) (substSubMultCo c s c2)
@@ -3078,8 +3078,8 @@ substParamsRArgsD d ts (a : as) = substParamsRArgD d ts a : substParamsRArgsD d 
 -- | 'substParamsD' on a 'SubMultCo'.
 substParamsSubMultCoD :: Nat -> List Arg -> SubMultCo -> SubMultCo
 substParamsSubMultCoD d ts (SMCoRefl t) = SMCoRefl (substParamsD d ts t)
-substParamsSubMultCoD d ts (SMCoOne tm mf w a b) = SMCoOne tm (substParamsD d ts mf) (substParamsD d ts w) (substParamsD d ts a) (substParamsD d ts b)
-substParamsSubMultCoD d ts (SMCoArr tm mf pi sc1 sc2) = SMCoArr tm (substParamsD d ts mf) (substParamsD d ts pi) (substParamsSubMultCoD d ts sc1) (substParamsSubMultCoD d ts sc2)
+substParamsSubMultCoD d ts (SMCoOne tm mf w ha hb a b) = SMCoOne tm (substParamsD d ts mf) (substParamsD d ts w) (substParamsD d ts ha) (substParamsD d ts hb) (substParamsD d ts a) (substParamsD d ts b)
+substParamsSubMultCoD d ts (SMCoArr tm mf pi ha hb sc1 sc2) = SMCoArr tm (substParamsD d ts mf) (substParamsD d ts pi) (substParamsD d ts ha) (substParamsD d ts hb) (substParamsSubMultCoD d ts sc1) (substParamsSubMultCoD d ts sc2)
 substParamsSubMultCoD d ts (SMCoAll tm mf k sc) = SMCoAll tm (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsSubMultCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) sc)
 substParamsSubMultCoD d ts (SMCoPi tm vis pi a sc) = SMCoPi tm vis (substParamsD d ts pi) (substParamsD d ts a) (substParamsSubMultCoD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) sc)
 substParamsSubMultCoD d ts (SMCoTrans c1 c2) = SMCoTrans (substParamsSubMultCoD d ts c1) (substParamsSubMultCoD d ts c2)

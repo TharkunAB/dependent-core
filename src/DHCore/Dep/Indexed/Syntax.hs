@@ -267,8 +267,8 @@ data RArg s where
 type SubMultCo :: Scope -> Type
 data SubMultCo s where
     SMCoRefl :: Ty (Bounds d n) -> SubMultCo (Bounds d n)
-    SMCoOne :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> SubMultCo (Bounds d n)
-    SMCoArr :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> SubMultCo (Bounds d n) -> SubMultCo (Bounds d n) -> SubMultCo (Bounds d n)
+    SMCoOne :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> SubMultCo (Bounds d n)
+    SMCoArr :: R.TermMode -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> SubMultCo (Bounds d n) -> SubMultCo (Bounds d n) -> SubMultCo (Bounds d n)
     SMCoAll :: R.TermMode -> Ty (Bounds d n) -> Kind (Bounds d n) -> SubMultCo (Bounds (Succ d) (Succ n)) -> SubMultCo (Bounds d n)
     SMCoPi :: R.TermMode -> R.RetVis -> Ty (Bounds d n) -> Ty (Bounds d n) -> SubMultCo (Bounds (Succ d) (Succ n)) -> SubMultCo (Bounds d n)
     SMCoTrans :: SubMultCo (Bounds d n) -> SubMultCo (Bounds d n) -> SubMultCo (Bounds d n)
@@ -599,8 +599,8 @@ forgetRArg (RASizeSub x0) = R.RASizeSub (forgetSizeSub x0)
 -- | Forget the finite bounds of SubMultCo.
 forgetSubMultCo :: forall {s :: Scope}. SubMultCo s -> R.SubMultCo
 forgetSubMultCo (SMCoRefl x0) = R.SMCoRefl (forgetTy x0)
-forgetSubMultCo (SMCoOne tm x0 x1 x2 x3) = R.SMCoOne tm (forgetTy x0) (forgetTy x1) (forgetTy x2) (forgetTy x3)
-forgetSubMultCo (SMCoArr tm x0 x1 x2 x3) = R.SMCoArr tm (forgetTy x0) (forgetTy x1) (forgetSubMultCo x2) (forgetSubMultCo x3)
+forgetSubMultCo (SMCoOne tm x0 x1 h1 h2 x2 x3) = R.SMCoOne tm (forgetTy x0) (forgetTy x1) (forgetTy h1) (forgetTy h2) (forgetTy x2) (forgetTy x3)
+forgetSubMultCo (SMCoArr tm x0 x1 h1 h2 x2 x3) = R.SMCoArr tm (forgetTy x0) (forgetTy x1) (forgetTy h1) (forgetTy h2) (forgetSubMultCo x2) (forgetSubMultCo x3)
 forgetSubMultCo (SMCoAll tm x0 x1 x2) = R.SMCoAll tm (forgetTy x0) (forgetK x1) (forgetSubMultCo x2)
 forgetSubMultCo (SMCoPi tm x0 x1 x2 x3) = R.SMCoPi tm x0 (forgetTy x1) (forgetTy x2) (forgetSubMultCo x3)
 forgetSubMultCo (SMCoTrans x0 x1) = R.SMCoTrans (forgetSubMultCo x0) (forgetSubMultCo x1)

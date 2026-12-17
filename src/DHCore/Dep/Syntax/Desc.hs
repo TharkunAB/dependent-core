@@ -334,8 +334,8 @@ toDescRArg (RASizeSub a0) = DCon SRASizeSub [AOne (toDescSizeSub a0)]
 -- | Embed 'SubMultCo' into 'Tm4'.
 toDescSubMultCo :: SubMultCo -> Tm4 SynTag
 toDescSubMultCo (SMCoRefl a0) = DCon SSMCoRefl [AOne (toDescTy a0)]
-toDescSubMultCo (SMCoOne tm a0 a1 a2 a3) = DCon (SSMCoOne tm) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy a2), AOne (toDescTy a3)]
-toDescSubMultCo (SMCoArr tm a0 a1 a2 a3) = DCon (SSMCoArr tm) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescSubMultCo a2), AOne (toDescSubMultCo a3)]
+toDescSubMultCo (SMCoOne tm a0 a1 h1 h2 a2 a3) = DCon (SSMCoOne tm) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy h1), AOne (toDescTy h2), AOne (toDescTy a2), AOne (toDescTy a3)]
+toDescSubMultCo (SMCoArr tm a0 a1 h1 h2 a2 a3) = DCon (SSMCoArr tm) [AOne (toDescTy a0), AOne (toDescTy a1), AOne (toDescTy h1), AOne (toDescTy h2), AOne (toDescSubMultCo a2), AOne (toDescSubMultCo a3)]
 toDescSubMultCo (SMCoAll tm a0 a1 a2) = DCon (SSMCoAll tm) [AOne (toDescTy a0), AOne (toDescK a1), AUnder (AOne (toDescSubMultCo a2))]
 toDescSubMultCo (SMCoPi tm a0 a1 a2 a3) = DCon (SSMCoPi tm a0) [AOne (toDescTy a1), AOne (toDescTy a2), AUnder (AOne (toDescSubMultCo a3))]
 toDescSubMultCo (SMCoTrans a0 a1) = DCon SSMCoTrans [AOne (toDescSubMultCo a0), AOne (toDescSubMultCo a1)]
@@ -740,8 +740,8 @@ fromDescRArg _ = RAPhant TMatchability TMatchability
 -- | Left inverse of 'toDescSubMultCo'.
 fromDescSubMultCo :: Tm4 SynTag -> SubMultCo
 fromDescSubMultCo (DCon SSMCoRefl [AOne a0]) = SMCoRefl (fromDescTy a0)
-fromDescSubMultCo (DCon (SSMCoOne tm) [AOne a0, AOne a1, AOne a2, AOne a3]) = SMCoOne tm (fromDescTy a0) (fromDescTy a1) (fromDescTy a2) (fromDescTy a3)
-fromDescSubMultCo (DCon (SSMCoArr tm) [AOne a0, AOne a1, AOne a2, AOne a3]) = SMCoArr tm (fromDescTy a0) (fromDescTy a1) (fromDescSubMultCo a2) (fromDescSubMultCo a3)
+fromDescSubMultCo (DCon (SSMCoOne tm) [AOne a0, AOne a1, AOne h1, AOne h2, AOne a2, AOne a3]) = SMCoOne tm (fromDescTy a0) (fromDescTy a1) (fromDescTy h1) (fromDescTy h2) (fromDescTy a2) (fromDescTy a3)
+fromDescSubMultCo (DCon (SSMCoArr tm) [AOne a0, AOne a1, AOne h1, AOne h2, AOne a2, AOne a3]) = SMCoArr tm (fromDescTy a0) (fromDescTy a1) (fromDescTy h1) (fromDescTy h2) (fromDescSubMultCo a2) (fromDescSubMultCo a3)
 fromDescSubMultCo (DCon (SSMCoAll tm) [AOne a0, AOne a1, AUnder (AOne a2)]) = SMCoAll tm (fromDescTy a0) (fromDescK a1) (fromDescSubMultCo a2)
 fromDescSubMultCo (DCon (SSMCoPi tm a0) [AOne a1, AOne a2, AUnder (AOne a3)]) = SMCoPi tm a0 (fromDescTy a1) (fromDescTy a2) (fromDescSubMultCo a3)
 fromDescSubMultCo (DCon SSMCoTrans [AOne a0, AOne a1]) = SMCoTrans (fromDescSubMultCo a0) (fromDescSubMultCo a1)
@@ -1146,8 +1146,8 @@ toDescRArgInj a b eq = case fromToRArg a of
 -- | Left-inverse identity for 'SubMultCo'.
 fromToSubMultCo :: foreach (t :: SubMultCo) -> fromDescSubMultCo (toDescSubMultCo t) :~: t
 fromToSubMultCo (SMCoRefl a0) = case fromToTy a0 of Refl -> Refl
-fromToSubMultCo (SMCoOne _ a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToTy a3 of Refl -> Refl
-fromToSubMultCo (SMCoArr _ a0 a1 a2 a3) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToSubMultCo a2 of Refl -> case fromToSubMultCo a3 of Refl -> Refl
+fromToSubMultCo (SMCoOne _ a0 a1 h1 h2 a2 a3) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy h1 of Refl -> case fromToTy h2 of Refl -> case fromToTy a2 of Refl -> case fromToTy a3 of Refl -> Refl
+fromToSubMultCo (SMCoArr _ a0 a1 h1 h2 a2 a3) = case fromToTy a0 of Refl -> case fromToTy a1 of Refl -> case fromToTy h1 of Refl -> case fromToTy h2 of Refl -> case fromToSubMultCo a2 of Refl -> case fromToSubMultCo a3 of Refl -> Refl
 fromToSubMultCo (SMCoAll _ a0 a1 a2) = case fromToTy a0 of Refl -> case fromToK a1 of Refl -> case fromToSubMultCo a2 of Refl -> Refl
 fromToSubMultCo (SMCoPi _ _ a1 a2 a3) = case fromToTy a1 of Refl -> case fromToTy a2 of Refl -> case fromToSubMultCo a3 of Refl -> Refl
 fromToSubMultCo (SMCoTrans a0 a1) = case fromToSubMultCo a0 of Refl -> case fromToSubMultCo a1 of Refl -> Refl
