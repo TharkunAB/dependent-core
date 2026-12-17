@@ -324,7 +324,8 @@ run_check_module_omit() {
 echo "=== real-world self-hosting milestones (second kernel, jobs=$SELFHOST_JOBS) ==="
 
 run_typing() {
-  run_check_module 66 "DHCore.Dep.Typing" 0 23 "$ROOT/src/DHCore/Dep/Typing.hs"
+  run_check_module 66 "DHCore.Dep.Typing" 0 72 "$ROOT/src/DHCore/Dep/Typing.hs" --show-assumptions \
+    shiftEntry substEntry relEntry entryKind entryKinds
 }
 
 run_untyped() {
@@ -523,10 +524,12 @@ run_pool() {
   # Non-Context kernel self-host modules at -O0 (upstream-first).
   spawn_job run_check_module 60 "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs" '$fEqTy_$c=='
   spawn_job run_check_module 61 "DHCore.Subst" 0 14 "$ROOT/src/DHCore/Subst.hs"
-  spawn_job run_check_module 62 "DHCore.Dep.Syntax" 0 394 "$ROOT/src/DHCore/Dep/Syntax.hs" --show-assumptions \
+  spawn_job run_check_module 62 "DHCore.Dep.Syntax" 0 401 "$ROOT/src/DHCore/Dep/Syntax.hs" --show-assumptions \
     '$fEqMatchFlag_$c==' '$fEqMatchFlag_$c/=' '$fEqArg_$c==' \
     '$fEqExpr_$c==' '$fEqRArg_$c==' '$fShowMatchFlag_$cshowList' '$fShowMatchFlag_$cshowsPrec' \
-    '$fShowArg_$cshowsPrec' '$fShowExpr_$cshow' '$fShowRepl_$cshowsPrec'
+    '$fShowArg_$cshowsPrec' '$fShowExpr_$cshow' '$fShowRepl_$cshowsPrec' \
+    '$fEqEntry_$c==' '$fEqEntry_$c/=' '$fShowEntry_$cshowsPrec' '$fShowEntry_$cshow' '$fShowEntry_$cshowList' \
+    --check-only '$fEqEntry' '$fShowEntry'
   if [[ "$cold_four" -eq 0 ]]; then
     spawn_sig_untyped_ends
     if [[ "$typing_cached" -eq 0 ]]; then

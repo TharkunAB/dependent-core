@@ -366,28 +366,6 @@ coercion. See PLAN.md (slice 1b) for why the index is not the scrutinee
 itself, as in Pico.
 -}
 
--- | An entry of a context.
-data Entry
-    = -- | A type variable of a kind.
-      EType Kind
-    | -- | An ordinary term variable of a type.
-      ETerm Ty
-    | -- | A retained term variable of a type.
-      ERet Ty
-    | -- | A coercion variable for @t1 ~ t2@.
-      ECoer Ty Ty
-    | ECoerR Ty Ty
-    | {- | A type variable of the kind @KTy a@, relevant: the variable can
-      occur in expressions at type @a@. Only 'relCtx' makes it. See Note
-      [Relevance in types].
-      -}
-      ETypeR Ty
-    | -- | A zero-bit size ordering evidence binder for predicate @p@.
-      ESizeOrd Ty
-    | -- | A zero-bit size subtyping evidence binder for @SizeSub# a b@.
-      ESizeSub Ty Ty
-    deriving (Eq, Show)
-
 -- | Make a gap at position @c@ in the types of an entry.
 shiftEntry :: Nat -> Entry -> Entry
 shiftEntry c (EType k) = EType (shiftKind c k)
