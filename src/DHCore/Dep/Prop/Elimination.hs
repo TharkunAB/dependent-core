@@ -34,6 +34,7 @@ module DHCore.Dep.Prop.Elimination (
     evalRuntime,
     runtimeDeterministic,
     erasureSound,
+    observeRuntimeExtraction,
     proofHypothesesIrrelevant,
     noProofDiscriminator,
     orTopEquivalent,
@@ -41,6 +42,7 @@ module DHCore.Dep.Prop.Elimination (
     orTopNominallyDistinct,
 ) where
 
+import DHCore.Dep.NonComputable.BoxErasure (BoxRewrite (..), extractBoxRewrite)
 import Data.Kind (Type)
 import Data.List (List)
 import Data.Logic.Adjoint.HOL.Dependent (
@@ -58,8 +60,18 @@ import Data.Logic.Adjoint.HOL.Dependent (
     holSoundness,
     holVNonDegenerate,
  )
+import Data.Logic.Adjoint.NonComputable.Dependent (
+    Elem (..),
+    FullMode (..),
+    NCTerm (..),
+    NCTy (..),
+    PureLogTerm (..),
+    TotalValMode (..),
+    extractLogical (..),
+ )
 import Data.Tuple (Tuple2)
 import Data.Type.Equality ((:~:) (..))
+import Data.Type.Equality.Dependent (Inspect (Reveal))
 import Data.Void (Void)
 
 -- | In this finite model, squashing a Bool is existential truth over Bool.
@@ -327,6 +339,99 @@ erasureSound ETag STag = RConstant
 erasureSound (EUntag e) (SUntag d) = erasureSound e d
 erasureSound EAbsurd d = case d of {}
 erasureSound (ETransport e) (STransport _ d) = erasureSound e d
+
+-- | The logical embedding returns either an unreachable marker or a Bool.
+type LogicalObservation = TYSum TYUnit TYBool
+
+-- | Translate the runtime syntax directly to pure logical syntax.
+pureEmbed :: foreach (i :: Elem ctx TYBool) (runtime :: RuntimeTerm) -> PureLogTerm ctx LogicalObservation
+pureEmbed i RInput = PLInR (PLVar i)
+pureEmbed _ (RLiteral SemFalse) = PLInR PLFalse
+pureEmbed _ (RLiteral SemTrue) = PLInR PLTrue
+pureEmbed _ RUnreachable = PLInL PLUnit
+pureEmbed (i :: Elem ctx TYBool) (RIf cond yes no) =
+    PLCaseSum
+        (pureEmbed i cond)
+        (PLInL PLUnit)
+        ( PLSnd
+            ( PLPair
+                (PLBoxErase :: PureLogTerm (TYBool : ctx) (TYSquash TYBool))
+                (PLIf (PLVar ElemHere) (pureEmbed (ElemThere i) yes) (pureEmbed (ElemThere i) no))
+            )
+        )
+
+-- | The original and revised logical terms and their common pure syntax.
+type RuntimeExtraction :: forall {ctx :: List NCTy}. Elem ctx TYBool -> RuntimeTerm -> Type
+data RuntimeExtraction (i :: Elem ctx TYBool) runtime where
+    RuntimeExtraction ::
+        foreach (original :: NCTerm ctx MLogical LogicalObservation) (revised :: NCTerm ctx MLogical LogicalObservation) ->
+        BoxRewrite original revised ->
+        extractLogical original :~: pureEmbed i runtime ->
+        RuntimeExtraction i runtime
+
+-- | Put an actual non-computable choice inside a proposition box.
+type BoxOf (b :: NCTerm ctx MLogical TYBool) =
+    NCBoxPropL (NCSquash TVNonComputable (NCChoice (NCPropToNC (NCSquash TVLogical b))))
+
+-- | Construct the box and retain its exact term index.
+boxOf :: foreach (b :: NCTerm ctx MLogical TYBool) -> Inspect (BoxOf b)
+boxOf b = Reveal (NCBoxPropL (NCSquash TVNonComputable (NCChoice (NCPropToNC (NCSquash TVLogical b))))) Refl
+
+-- | Embed each runtime branch and prove its extracted syntax by induction.
+extractRuntime :: foreach (i :: Elem ctx TYBool) (runtime :: RuntimeTerm) -> RuntimeExtraction i runtime
+extractRuntime i RInput = RuntimeExtraction (NCInR (NCVar i)) (NCInR (NCVar i)) KeepTerm Refl
+extractRuntime _ (RLiteral SemFalse) = RuntimeExtraction (NCInR NCFalse) (NCInR NCFalse) KeepTerm Refl
+extractRuntime _ (RLiteral SemTrue) = RuntimeExtraction (NCInR NCTrue) (NCInR NCTrue) KeepTerm Refl
+extractRuntime _ RUnreachable = RuntimeExtraction (NCInL NCUnit) (NCInL NCUnit) KeepTerm Refl
+extractRuntime (i :: Elem ctx TYBool) (RIf cond yes no) =
+    case extractRuntime i cond of
+        RuntimeExtraction c c' dc Refl -> case extractRuntime (ElemThere i :: Elem (TYBool : ctx) TYBool) yes of
+            RuntimeExtraction y y' dy Refl -> case extractRuntime (ElemThere i :: Elem (TYBool : ctx) TYBool) no of
+                RuntimeExtraction n n' dn Refl -> case boxOf (NCVar ElemHere :: NCTerm (TYBool : ctx) MLogical TYBool) of
+                    Reveal box Refl -> case boxOf (NCIf (NCVar ElemHere) NCFalse NCTrue :: NCTerm (TYBool : ctx) MLogical TYBool) of
+                        Reveal box' Refl ->
+                            RuntimeExtraction
+                                (NCCaseSum c (NCInL NCUnit) (NCSnd (NCPair box (NCIf (NCVar ElemHere) y n))))
+                                (NCCaseSum c' (NCInL NCUnit) (NCSnd (NCPair box' (NCIf (NCVar ElemHere) y' n'))))
+                                (RewriteCaseSum dc KeepTerm (RewriteSnd (RewritePair RewriteBox (RewriteIf KeepTerm dy dn))))
+                                Refl
+
+{- Note [Runtime embedding and extraction]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The right arm of each sum case binds the guard at ElemHere. ElemThere shifts
+reads of the original input under that binder. The arm pairs a box with its
+Boolean result and selects the second component. The two embeddings give the
+box different choice payloads. Both payloads use the local guard.
+
+pureEmbed describes the exact extracted syntax, including the unit box
+marker. RuntimeResult is an observation of the same erased term. The theorem
+relates its syntax to both logical terms. Agreement with the result of
+evalPure is a separate open theorem. RUnreachable represents erasure of an
+uninhabited source case. The theorem uses only its erased runtime observation.
+-}
+
+-- | Observe an erased term and prove the exact extraction of both embeddings.
+observeRuntimeExtraction ::
+    forall {ctx} {gamma} {a} {term :: ValueTerm gamma a} r.
+    foreach (i :: Elem ctx TYBool) (input :: HOLSemBool) ->
+    Erased term ->
+    ( foreach
+        (runtime :: RuntimeTerm)
+        (original :: NCTerm ctx MLogical LogicalObservation)
+        (revised :: NCTerm ctx MLogical LogicalObservation)
+        (pureTerm :: PureLogTerm ctx LogicalObservation) ->
+      Erases term runtime ->
+      RuntimeResult input runtime ->
+      BoxRewrite original revised ->
+      extractLogical original :~: pureTerm ->
+      extractLogical revised :~: pureTerm ->
+      r
+    ) ->
+    r
+observeRuntimeExtraction i input (Erased runtime erases) k =
+    case extractRuntime i runtime of
+        RuntimeExtraction original revised rewrite extracted -> case extractBoxRewrite rewrite of
+            Refl -> k runtime original revised (pureEmbed i runtime) erases (evalRuntime input runtime) rewrite extracted extracted
 
 -- | Changing proof inhabitants for the same hypotheses preserves observation.
 proofHypothesesIrrelevant ::
