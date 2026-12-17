@@ -103,7 +103,6 @@ import DHCore.Dep.Syntax (
     Ty (..),
     TypeHeadLifted,
     instTy (..),
-    typeHeadLifted (..),
  )
 import DHCore.Dep.Typing (
     AltsOkM (..),
@@ -771,7 +770,7 @@ testNeedMultSubMultBeta =
                 f = EVar (Succ (Succ Zero))
                 x = EVar (Succ Zero)
                 p = TVar Zero
-                cast = SMCoOne ModeP (TTm (EMatch Unmatchable)) p typeHeadLifted typeHeadLifted TMatchability TMatchability
+                cast = SMCoOne ModeP (TTm (EMatch Unmatchable)) p (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability
                 fTy = TyVar (EThere (EThere EHere))
                 sm = Kernel.SMOne (KTm TyMatch (liftedResult KMatchability) Refl) (KVarT EHere (WKHeadVal (liftedResult KMultiplicity))) (liftedResult KMatchability) (liftedResult KMatchability)
                 body = EApp (ESubMult f cast) x
@@ -779,11 +778,11 @@ testNeedMultSubMultBeta =
                 flagKind = KTm TyMatch (liftedResult KMatchability) Refl
                 fnKind = kArrLifted flagKind KMultOne KMatchability KMatchability
                 wf = ExtendCtx (TypeEntry (wfKTyLifted KMultiplicity)) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult KMatchability))) (ExtendCtx (TermEntry (SomeRuntimeType (liftedResult fnKind))) EmptyCtx))
-                reversed = ESubMult (ELam ModeP TMultMany TMatchability (EVar Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultOne typeHeadLifted typeHeadLifted TMatchability TMatchability)
+                reversed = ESubMult (ELam ModeP TMultMany TMatchability (EVar Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)
              in case Is (ETApp (ETLam ModeP k body) TMultMany) of
                     Is e -> case (checkTypedUsage [] g e (TyTApp (TyTLam (wfKTyLifted KMultiplicity) KMatchability typing) KMultMany), stepOfIn [] NoRoles g e) of
                         (Just (CheckedTypedUsage [UMult (MVar (Succ (Succ Zero))), UMult MOne] (TUOTApp (TUOTLam checkedUse SUZero))), Just (Stepped target STBeta)) ->
-                            case (eqE target (EApp (ESubMult (EVar (Succ Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultMany typeHeadLifted typeHeadLifted TMatchability TMatchability)) (EVar Zero)), recoverMultAppTree [] h body wf typing checkedUse) of
+                            case (eqE target (EApp (ESubMult (EVar (Succ Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultMany (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) TMatchability TMatchability)) (EVar Zero)), recoverMultAppTree [] h body wf typing checkedUse) of
                                 (Just Refl, Just (Refl, tree)) -> case preserveNeedMultTreeBeta [] g TMultMany MMany body KMultMany MOMany typing tree of
                                     LiveNeedStep
                                         (TyApp (TySubMult (TyVar (EThere EHere)) (Kernel.SMOne _ KMultMany _ _)) (TyVar EHere))
