@@ -390,11 +390,13 @@ run_pool() {
   spawn_job run_check_module 4 "Data.Function.Dependent" 0 8 "$DEPENDENT_BASE/Data/Function/Dependent.hs"
   spawn_job run_check_module 5 "Data.Sigma.Dependent" 0 4 "$DEPENDENT_BASE/Data/Sigma/Dependent.hs"
   spawn_job run_check_module 6 "Data.Type.Equality.Dependent" 0 15 "$DEPENDENT_BASE/Data/Type/Equality/Dependent.hs"
-  spawn_job run_check_module 7 "Data.Nat.Dependent" 0 43 "$DEPENDENT_BASE/Data/Nat/Dependent.hs" \
-    '$fEqNat_$c==' '$fNumNat3' '$fNumNat5' '$fNumNat7' '$fNumNat9' '$fNumNat13' '$fNumNat15' '$fNumNat17' '$fNumNat19'
+  spawn_job run_check_module 7 "Data.Nat.Dependent" 0 45 "$DEPENDENT_BASE/Data/Nat/Dependent.hs" --show-assumptions \
+    '$fEqNat_$c==' '$fNumNat3' '$fNumNat5' '$fNumNat7' '$fNumNat9' '$fNumNat13' '$fNumNat15' '$fNumNat17' '$fNumNat19' \
+    '$fShowNat_$cshowsPrec' '$fShowLE_$cshowsPrec'
   spawn_job run_check_module 8 "Data.Decision" 0 32 "$DEPENDENT_BASE/Data/Decision.hs"
   spawn_job run_check_module 9 "Data.Fin.Dependent" 0 8 "$DEPENDENT_BASE/Data/Fin/Dependent.hs"
-  spawn_job run_check_module 10 "Data.Vec.Dependent" 0 16 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
+  spawn_job run_check_module 10 "Data.Vec.Dependent" 0 30 "$DEPENDENT_BASE/Data/Vec/Dependent.hs" --show-assumptions \
+    '$fShowVec_$cshowsPrec' mkFinVec
   spawn_job run_check_module_omit 11 "Data.Vec.Dependent" 20 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
   spawn_job run_check_module 12 "Data.Nat.Dependent.Properties" 0 21 "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs" plusComm mulComm
   spawn_job run_check_module 13 "Data.List.Dependent.Properties" 0 2 "$DEPENDENT_BASE/Data/List/Dependent/Properties.hs" \
@@ -494,9 +496,10 @@ run_pool() {
   # Non-Context kernel self-host modules at -O0 (upstream-first).
   spawn_job run_check_module 60 "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs" '$fEqTy_$c=='
   spawn_job run_check_module 61 "DHCore.Subst" 0 14 "$ROOT/src/DHCore/Subst.hs"
-  spawn_job run_check_module 62 "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs" \
+  spawn_job run_check_module 62 "DHCore.Dep.Syntax" 0 394 "$ROOT/src/DHCore/Dep/Syntax.hs" --show-assumptions \
     '$fEqMatchFlag_$c==' '$fEqMatchFlag_$c/=' '$fEqArg_$c==' \
-    '$fEqExpr_$c==' '$fEqRArg_$c==' '$fShowMatchFlag_$cshowList' '$fShowMatchFlag_$cshowsPrec'
+    '$fEqExpr_$c==' '$fEqRArg_$c==' '$fShowMatchFlag_$cshowList' '$fShowMatchFlag_$cshowsPrec' \
+    '$fShowArg_$cshowsPrec' '$fShowExpr_$cshow' '$fShowRepl_$cshowsPrec'
   if [[ "$cold_four" -eq 0 ]]; then
     spawn_sig_untyped_ends
     if [[ "$typing_cached" -eq 0 ]]; then
