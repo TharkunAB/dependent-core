@@ -135,6 +135,7 @@ linearTests =
     , ("linear preservation: retained multiplicity beta preserves its result index", testNeedMultRetainedBeta)
     , ("linear preservation: multiplicity beta transports the checked let index", testNeedMultLetBeta)
     , ("linear preservation: one let cannot be used in a type index", testNeedMultLetIndex)
+    , ("linear determinacy: the mixed cast fixes both classifiers and endpoints", testSubMultShape)
     , ("linear preservation: directed submultiplicity exposes the new grade", testNeedMultSubMultBeta)
     , ("linear preservation: both cast roles preserve the substituted arrow and charge", testNeedMultCastsBeta)
     , ("linear preservation: an absurd arm receives the substituted sibling bound", testNeedMultAbsurdBeta)

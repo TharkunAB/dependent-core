@@ -17,6 +17,7 @@ module DepLinear.Multiplicity (
     testNeedMultRetainedBeta,
     testNeedMultLetBeta,
     testNeedMultLetIndex,
+    testSubMultShape,
     testNeedMultSubMultBeta,
     testNeedMultCastsBeta,
     testNeedMultAbsurdBeta,
@@ -37,6 +38,7 @@ module DepLinear.Multiplicity (
 ) where
 
 import DHCore.Arith (Neq (NeqLt), ltZeroSucc)
+import DHCore.Dep.AppendixC.Determinacy (SameSubMultShape (SameSMOne), SubMultAgreement (SubMultAgreement), subMultShapeUnique)
 import DHCore.Dep.AppendixC.Scoping (kindTyScopedU)
 import DHCore.Dep.Check (CheckRoles (NoRoles), Stepped (..), checkClosed, stepOfIn, synth)
 import DHCore.Dep.Eq (eqE, eqTy)
@@ -80,7 +82,7 @@ import DHCore.Dep.Sig (
     MultProd (MPManyL, MPOneL, MPOneR),
     Slot (..),
  )
-import DHCore.Dep.Step (Step (..))
+import DHCore.Dep.Step (CtxAgree (CtxAgreeNilL), Step (..))
 import DHCore.Dep.Syntax (
     Arg (ArgTy),
     Co (..),
@@ -99,8 +101,9 @@ import DHCore.Dep.Syntax (
     SubMultCo (..),
     TermMode (..),
     Ty (..),
-    typeHeadLifted (..),
+    TypeHeadLifted,
     instTy (..),
+    typeHeadLifted (..),
  )
 import DHCore.Dep.Typing (
     AltsOkM (..),
@@ -133,7 +136,16 @@ import DHCore.Dep.Typing (
     wfKTyLifted,
     wfKType,
  )
-import DHCore.Dep.Typing qualified as Kernel (SubMultHas (SMOne))
+import DHCore.Dep.Typing qualified as Kernel (
+    KRepTys (KRepTysNil),
+    KUTupleTys (KUTupleTysNil),
+    RoleExpr (REMatch),
+    RoleSubMultCo (RSMOne),
+    RoleTy (RTMatchability, RTMultMany, RTRepBoxed, RTRepTuple, RTTm, RTTypeHead, RTUTuple, RTLevVal),
+    RoleTys (RTysNil),
+    RuntimeType (RuntimeType),
+    SubMultHas (SMOne),
+ )
 import Data.Nat.Dependent (Nat (..))
 import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality ((:~:) (Refl))
@@ -716,6 +728,38 @@ testNeedMultLetIndex =
         body = ETApp (EVar (Succ Zero)) (TVar Zero)
      in isNothing (checkClosed [] (ELam ModeP TMultOne f (ELet TMultOne TMultiplicity EMultOne body)))
             && isJust (checkClosed [] (ELam ModeP TMultOne f (ELet TMultMany TMultiplicity EMultOne body)))
+
+type TupleHead = TTypeHead SortType (TRepTuple [])
+type EmptyTuple = TUnboxedTuple [] []
+type MixedArrow p = TArr ModeP (TTm (EMatch Unmatchable)) p TypeHeadLifted TupleHead TMatchability EmptyTuple
+type MixedCast = SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TupleHead TMatchability EmptyTuple
+
+-- | The domain is lifted. The result is an unboxed tuple.
+mixedCast :: Kernel.SubMultHas [] g MixedCast (MixedArrow TMultOne) (MixedArrow TMultMany)
+mixedCast =
+    Kernel.SMOne
+        (KTm TyMatch (liftedResult KMatchability) Refl)
+        KMultMany
+        (liftedResult KMatchability)
+        (Kernel.RuntimeType (KRepTuple Kernel.KRepTysNil) (KUTuple Kernel.KUTupleTysNil))
+
+-- | Both classifier positions require nominal roles.
+mixedRoles :: Kernel.RoleSubMultCo [] [] MixedCast
+mixedRoles =
+    Kernel.RSMOne
+        (Kernel.RTTm Kernel.REMatch)
+        Kernel.RTMultMany
+        (Kernel.RTTypeHead (Kernel.RTRepBoxed Kernel.RTLevVal))
+        (Kernel.RTTypeHead (Kernel.RTRepTuple Kernel.RTysNil))
+        Kernel.RTMatchability
+        (Kernel.RTUTuple Kernel.RTysNil Kernel.RTysNil)
+
+-- | Recover the classifier and endpoint equalities across agreeing contexts.
+testSubMultShape :: Bool
+testSubMultShape = case mixedRoles of
+    Kernel.RSMOne _ _ ha hb _ _ ->
+        case subMultShapeUnique (CtxAgreeNilL :: CtxAgree [] [ETerm TMatchability]) SameSMOne mixedCast mixedCast of
+            SubMultAgreement -> ha `seq` hb `seq` True
 
 -- | A directed coercion exposes the instantiated grade on application.
 testNeedMultSubMultBeta :: Bool

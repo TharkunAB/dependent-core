@@ -24,11 +24,15 @@ module DHCore.Dep.AppendixC.Determinacy (
     rcoUnique (..),
     rcoArgsUnique (..),
     subMultUnique (..),
+    SameSubMultShape (..),
+    SubMultAgreement (..),
+    subMultShapeUnique (..),
 ) where
 
 import DHCore.Dep.Context (lookupEntryUnique)
 import DHCore.Dep.Step (Eq2 (..))
 import DHCore.Dep.Step qualified as Step
+import DHCore.Dep.Syntax (SubMultCo (..), Ty)
 import DHCore.Dep.Typing (
     CoArgs,
     CoHas,
@@ -37,10 +41,11 @@ import DHCore.Dep.Typing (
     KCoHas,
     RCoArgs,
     RCoHas,
-    SubMultHas,
+    RuntimeType (..),
+    SubMultHas (..),
  )
 import Data.Kind (Type)
-import Data.Type.Equality ((:~:))
+import Data.Type.Equality ((:~:) (Refl))
 
 -- | Equality of both endpoints of two coercion derivations.
 type CoEndsEq :: a -> a -> a -> a -> Type
@@ -89,3 +94,60 @@ rcoArgsUnique ds1 ds2 = case Step.rcoArgsUnique ds1 ds2 of
 subMultUnique :: SubMultHas sig g sc l1 r1 -> SubMultHas sig g sc l2 r2 -> CoEndsEq l1 r1 l2 r2
 subMultUnique d1 d2 = case Step.subMultUnique d1 d2 of
     Eq2 eqL eqR -> CoEndsEq eqL eqR
+
+{- | Compare the syntax obtained by omitting the two stored arrow
+classifiers at each 'SMCoOne' and 'SMCoArr'. The relation descends only
+through 'SubMultCo' children. All other fields, including any expressions
+inside types, must be identical.
+-}
+type SameSubMultShape :: SubMultCo -> SubMultCo -> Type
+data SameSubMultShape sc sc' where
+    SameSMRefl :: SameSubMultShape (SMCoRefl t) (SMCoRefl t)
+    SameSMOne :: SameSubMultShape (SMCoOne tm mf w ha hb a b) (SMCoOne tm mf w ha' hb' a b)
+    SameSMArr ::
+        SameSubMultShape ca ca' ->
+        SameSubMultShape cb cb' ->
+        SameSubMultShape (SMCoArr tm mf mp ha hb ca cb) (SMCoArr tm mf mp ha' hb' ca' cb')
+    SameSMAll :: SameSubMultShape c c' -> SameSubMultShape (SMCoAll tm mf k c) (SMCoAll tm mf k c')
+    SameSMPi :: SameSubMultShape c c' -> SameSubMultShape (SMCoPi tm vis mp a c) (SMCoPi tm vis mp a c')
+    SameSMTrans ::
+        SameSubMultShape ca ca' ->
+        SameSubMultShape cb cb' ->
+        SameSubMultShape (SMCoTrans ca cb) (SMCoTrans ca' cb')
+
+-- | The annotated coercions and both of their endpoints coincide.
+type SubMultAgreement :: SubMultCo -> SubMultCo -> Ty -> Ty -> Ty -> Ty -> Type
+data SubMultAgreement sc sc' l r l' r' where
+    SubMultAgreement :: SubMultAgreement sc sc l r l r
+
+{- | Typing determines the omitted classifiers in agreeing contexts.
+For an arrow, first identify the child endpoints. Then compare the
+classifiers of their common domain and codomain by kind determinacy.
+-}
+subMultShapeUnique ::
+    Step.CtxAgree g g' ->
+    SameSubMultShape sc sc' ->
+    SubMultHas sig g sc l r ->
+    SubMultHas sig g' sc' l' r' ->
+    SubMultAgreement sc sc' l r l' r'
+subMultShapeUnique _ SameSMRefl SMRefl SMRefl = SubMultAgreement
+subMultShapeUnique ag SameSMOne (SMOne _ _ (RuntimeType _ ka) (RuntimeType _ kb)) (SMOne _ _ (RuntimeType _ ka') (RuntimeType _ kb')) =
+    case Step.kindUniqueAgree ag ka ka' of
+        Refl -> case Step.kindUniqueAgree ag kb kb' of
+            Refl -> SubMultAgreement
+subMultShapeUnique ag (SameSMArr ca cb) (SMArr _ _ (RuntimeType _ ka) _ (RuntimeType _ kb) _ da db) (SMArr _ _ (RuntimeType _ ka') _ (RuntimeType _ kb') _ da' db') =
+    case subMultShapeUnique ag ca da da' of
+        SubMultAgreement -> case subMultShapeUnique ag cb db db' of
+            SubMultAgreement -> case Step.kindUniqueAgree ag ka ka' of
+                Refl -> case Step.kindUniqueAgree ag kb kb' of
+                    Refl -> SubMultAgreement
+subMultShapeUnique ag (SameSMAll c) (SMAll _ _ _ _ d) (SMAll _ _ _ _ d') =
+    case subMultShapeUnique (Step.CtxAgreeCons ag) c d d' of
+        SubMultAgreement -> SubMultAgreement
+subMultShapeUnique ag (SameSMPi c) (SMPi _ _ _ _ _ _ d) (SMPi _ _ _ _ _ _ d') =
+    case subMultShapeUnique (Step.CtxAgreeCons ag) c d d' of
+        SubMultAgreement -> SubMultAgreement
+subMultShapeUnique ag (SameSMTrans ca cb) (SMTrans da db) (SMTrans da' db') =
+    case subMultShapeUnique ag ca da da' of
+        SubMultAgreement -> case subMultShapeUnique ag cb db db' of
+            SubMultAgreement -> SubMultAgreement
