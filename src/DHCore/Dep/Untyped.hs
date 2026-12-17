@@ -7,8 +7,7 @@
 [Erased terms] in "DHCore.Dep.Erase"): one syntax for types and
 expressions, without type annotations, casts and coercions.
 
-All structural shift, substitution, and parameter-substitution commutation laws
-transport generically from "Data.Syntax.DeBruijn.Dependent".
+Several commutation laws use the generic proofs in "Data.Syntax.DeBruijn.Dependent".
 -}
 module DHCore.Dep.Untyped (
     VisibilityClass (..),
@@ -61,7 +60,7 @@ module DHCore.Dep.Untyped (
     substSubstUs (..),
 ) where
 
-import DHCore.Arith (LE (..), shiftVarShiftVarE)
+import DHCore.Arith (LE (..), shiftVarShiftVarE, thickShiftVar)
 import DHCore.Dep.Prim (PrimLit (..), Signed)
 import DHCore.Dep.Prim.IntAdd (IntWidth)
 import DHCore.Dep.Prim.Ops (PrimOp1, PrimOp2)
@@ -82,7 +81,6 @@ import Data.Syntax.DeBruijn.Dependent (
     singleRepl (..),
     substParams1With (..),
     substParamsList1With (..),
-    substShiftTm,
     substSubstParams1With,
     substSubstTm,
     substTm (..),
@@ -727,13 +725,51 @@ substSubstParamsUs _ _ _ [] = Refl
 substSubstParamsUs c s us (a : as) = case substSubstParamsU c s us a of
     Refl -> case substSubstParamsUs c s us as of Refl -> Refl
 
+{- | Cancel the shift in the embedding by induction on the original term.
+At each binder, check the shift of the replacement as in 'toSubstU'.
+This keeps the demand on the replacement even when the body ignores it.
+-}
+cancelShiftU :: foreach (c :: Nat) (s :: U) (t :: U) -> toDescU (substU c s (shiftU c t)) :~: toDescU t
+cancelShiftU c _ (UVar x) = case thickShiftVar c x of Refl -> Refl
+cancelShiftU _ _ (UVisibility _) = Refl
+cancelShiftU _ _ (ULit _) = Refl
+cancelShiftU c s (ULam b) = case toShiftU Zero s of
+    Refl -> case cancelShiftU (Succ c) (shiftU Zero s) b of Refl -> Refl
+cancelShiftU c s (UPack w x) = case cancelShiftU c s w of Refl -> case cancelShiftU c s x of Refl -> Refl
+cancelShiftU c s (UOpen p b) = case cancelShiftU c s p of
+    Refl -> case toShiftU Zero s of
+        Refl -> case toShiftU Zero (shiftU Zero s) of
+            Refl -> case cancelShiftU (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) b of Refl -> Refl
+cancelShiftU c s (UIntAdd _ f a) = case cancelShiftU c s f of Refl -> case cancelShiftU c s a of Refl -> Refl
+cancelShiftU c s (UPrimOp1 _ _ a) = case cancelShiftU c s a of Refl -> Refl
+cancelShiftU c s (UPrimOp2 _ _ f a) = case cancelShiftU c s f of Refl -> case cancelShiftU c s a of Refl -> Refl
+cancelShiftU c s (UUSum _ a) = case cancelShiftU c s a of Refl -> Refl
+cancelShiftU c s (UCaseUSum scr alts) = case cancelShiftU c s scr of Refl -> case cancelShiftUs c s alts of Refl -> Refl
+cancelShiftU c s (UApp f a) = case cancelShiftU c s f of Refl -> case cancelShiftU c s a of Refl -> Refl
+cancelShiftU c s (UCon _ _ as) = case cancelShiftUs c s as of Refl -> Refl
+cancelShiftU c s (UNode _ _ as) = case cancelShiftUs c s as of Refl -> Refl
+cancelShiftU c s (UTyApp f a) = case cancelShiftU c s f of Refl -> case cancelShiftU c s a of Refl -> Refl
+cancelShiftU c s (UBind b) = case toShiftU Zero s of
+    Refl -> case cancelShiftU (Succ c) (shiftU Zero s) b of Refl -> Refl
+cancelShiftU c s (UNom a) = case cancelShiftU c s a of Refl -> Refl
+cancelShiftU c s (UCase scr alts) = case cancelShiftU c s scr of Refl -> case cancelShiftUs c s alts of Refl -> Refl
+cancelShiftU c s (UCaseLit scr _ alts def) = case cancelShiftU c s scr of
+    Refl -> case toShiftU Zero s of
+        Refl -> case cancelShiftUs (Succ c) (shiftU Zero s) alts of
+            Refl -> case cancelShiftU (Succ c) (shiftU Zero s) def of Refl -> Refl
+cancelShiftU c s (UCaseR scr alts) = case cancelShiftU c s scr of Refl -> case cancelShiftUs c s alts of Refl -> Refl
+cancelShiftU c s (UFam _ args) = case cancelShiftUs c s args of Refl -> Refl
+cancelShiftU c s (UFix b) = case toShiftU Zero s of
+    Refl -> case cancelShiftU (Succ c) (shiftU Zero s) b of Refl -> Refl
+
+-- | Cancel the shift on each term of an embedded list.
+cancelShiftUs :: foreach (c :: Nat) (s :: U) (ts :: List U) -> toDescUs (substUs c s (shiftUs c ts)) :~: toDescUs ts
+cancelShiftUs _ _ [] = Refl
+cancelShiftUs c s (t : ts) = case cancelShiftU c s t of Refl -> case cancelShiftUs c s ts of Refl -> Refl
+
 -- | A substitution at a fresh variable cancels a shift.
 substShiftU :: foreach (c :: Nat) (s :: U) (t :: U) -> substU c s (shiftU c t) :~: t
-substShiftU c s t =
-    toDescUInj (substU c s (shiftU c t)) t $
-        case toSubstU c s (shiftU c t) of
-            Refl -> case toShiftU c t of
-                Refl -> substShiftTm c (singleRepl (toDescU s)) (toDescU t)
+substShiftU c s t = toDescUInj (substU c s (shiftU c t)) t (cancelShiftU c s t)
 
 -- | 'substShiftU' on each term of a list.
 substShiftUs :: foreach (c :: Nat) (s :: U) (t :: List U) -> substUs c s (shiftUs c t) :~: t
