@@ -12,6 +12,7 @@ import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
+import GHC.Builtin.WiredIn.Prim (intPrimTy)
 import GHC.Builtin.WiredIn.Size qualified as Size
 import GHC.Builtin.WiredIn.Types (boolTy, liftedRepTy, liftedTypeKind, manyDataConTy, matchableDataConTy, multiplicityTy, oneDataConTy, trueDataCon, tupleTyCon, unitTy, unmatchableDataConTy)
 import GHC.Core qualified as Core
@@ -179,6 +180,12 @@ checkSubMultiplicity flags = do
                     Right (Imported _ [Binding _ ty out _]) -> fail (label ++ ": unexpected binding type result " ++ show (ty, out))
                     _ -> fail (label ++ ": missing binding")
     acceptRep "repRelax" (repCast one (exprType many) R.SubMultProv [])
+    -- Relaxation permits a primitive result but still requires a lifted source domain.
+    let relaxArrow a b =
+            let f = mkSysLocal (fsLit "f") arg manyDataConTy (R.FunTy R.FTF_T_T unmatchableDataConTy oneDataConTy a b)
+             in Core.Lam f (repCast (Core.Var f) (R.mkVisFunTyMany unmatchableDataConTy a b) R.SubMultProv [])
+    acceptRep "primitiveResult" (relaxArrow boolTy intPrimTy)
+    rejectRepWith "value type requires a lifted representation:" "primitiveDomain" (relaxArrow intPrimTy boolTy)
     -- Inverted SymCo SubMultProv MUST fail closed at both nominal and representational roles.
     let symNom = Core.Cast many (R.SubCo (R.SymCo (mkUnivCo R.SubMultProv [] R.Nominal (exprType one) (exprType many))))
         symRep = Core.Cast many (R.SymCo (mkUnivCo R.SubMultProv [] R.Representational (exprType one) (exprType many)))

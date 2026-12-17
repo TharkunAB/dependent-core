@@ -939,7 +939,7 @@ testOldFormat = do
         -- v9 graded multiplicity and directed sub-multiplicity nodes.
         mArr1 = tArrLifted ModeP uFlag TMultOne TMatchability TMatchability
         mArrW = tArrLifted ModeP uFlag TMultMany TMatchability TMatchability
-        smOne = SMCoOne ModeP uFlag TMultMany TMatchability TMatchability
+        smOne = SMCoOne ModeP uFlag TMultMany typeHeadLifted typeHeadLifted TMatchability TMatchability
         tySubMultOne = tArrLifted ModeP uFlag TMultMany mArr1 mArrW
         subMultOneExpr = ELam ModeP TMultMany mArr1 (ESubMult (EVar n0) (SMCoTrans (SMCoRefl mArr1) smOne))
         tySubMultArr =
@@ -954,7 +954,7 @@ testOldFormat = do
                 ModeP
                 TMultMany
                 (tArrLifted ModeP uFlag TMultOne mArrW mArr1)
-                (ESubMult (EVar n0) (SMCoArr ModeP uFlag TMultOne smOne smOne))
+                (ESubMult (EVar n0) (SMCoArr ModeP uFlag TMultOne typeHeadLifted typeHeadLifted smOne smOne))
         tySubMultAll =
             tArrLifted
                 ModeP
@@ -967,7 +967,7 @@ testOldFormat = do
                 ModeP
                 TMultMany
                 (TAll ModeP uFlag kType (tArrLifted ModeP uFlag TMultOne (TVar n0) (TVar n0)))
-                (ESubMult (EVar n0) (SMCoAll ModeP uFlag kType (SMCoOne ModeP uFlag TMultMany (TVar n0) (TVar n0))))
+                (ESubMult (EVar n0) (SMCoAll ModeP uFlag kType (SMCoOne ModeP uFlag TMultMany typeHeadLifted typeHeadLifted (TVar n0) (TVar n0))))
         tySubMultPi =
             tArrLifted
                 ModeP
@@ -1856,8 +1856,8 @@ countFreeVars = goE
         TTm e -> goE c e
     goSM c sc = case sc of
         SMCoRefl t -> goT c t
-        SMCoOne _ mf w a b -> goT c mf + goT c w + goT c a + goT c b
-        SMCoArr _ mf mp sc1 sc2 -> goT c mf + goT c mp + goSM c sc1 + goSM c sc2
+        SMCoOne _ mf w ha hb a b -> goT c mf + goT c w + goT c ha + goT c hb + goT c a + goT c b
+        SMCoArr _ mf mp ha hb sc1 sc2 -> goT c mf + goT c mp + goT c ha + goT c hb + goSM c sc1 + goSM c sc2
         SMCoAll _ mf k sc0 -> goT c mf + goK c k + goSM (c + 1) sc0
         SMCoPi _ _ mp a sc0 -> goT c mp + goT c a + goSM (c + 1) sc0
         SMCoTrans sc1 sc2 -> goSM c sc1 + goSM c sc2
@@ -3843,9 +3843,9 @@ testKCoKindV24 = do
     expectLeftWith "verification failed in V24BadKinds" (checkLinkedOhs True False False [] badMod{ohsKernelChecked = True}) "mismatched TCoArr endpoint kinds must fail"
     putStrLn "PASS TestOhsLink: KCoKind & explicit TCoArr/SEq/TDelayed round-trip, .ohs <-> .dhs, stale v23 rejection, and negative control"
 
--- | Test v25 Option A2 wire round-trip, stale v24 rejection, lossless .dhs round-trip, and primop target-width checks.
-testOptionA2V25 :: IO ()
-testOptionA2V25 = do
+-- | Test v26 wire round-trip, stale headers, explicit submultiplicity classifiers, lossless .dhs round-trip, and primop target-width checks.
+testOptionA2V26 :: IO ()
+testOptionA2V26 = do
     let intRep = TRepScalar SIntRep
         liftedRep = TRepBoxed (TLevVal LevLifted)
         zeroBitRep = TRepTuple []
@@ -3913,41 +3913,63 @@ testOptionA2V25 = do
         exprSumCong =
             ELam ModeP TMultMany (TUnboxedSum sumRs sumTs) $
                 ECastR (EVar n0) (RCoUSum sumRs [RCoRefl (TPrim PInt), RCoRefl TMatchability])
-    v25Mod0 <-
+        -- Both heads differ. Reversing them cannot preserve the endpoint types.
+        inner w = TArr ModeP uFlag w hInt hInt8 (TPrim PInt) (TPrim PInt8)
+        relax ha hb = SMCoOne ModeP uFlag TMultMany ha hb (TPrim PInt) (TPrim PInt8)
+        outer w = TArr ModeP uFlag TMultMany hWord64 typeHeadLifted (TPrim PWord64) (inner w)
+        lifted ha hb = SMCoArr ModeP uFlag TMultMany ha hb (SMCoRefl (TPrim PWord64)) (relax hInt hInt8)
+        tyOf arr = tArrLifted ModeP uFlag TMultMany (arr TMultOne) (arr TMultMany)
+        weaken arr sc = ELam ModeP TMultMany (arr TMultOne) (ESubMult (EVar n0) sc)
+        oneBody = weaken inner (relax hInt hInt8)
+        arrBody = weaken outer (lifted hWord64 typeHeadLifted)
+    v26Mod0 <-
         mkMod
-            "V25OptionA2"
+            "V26OptionA2"
             []
             []
             []
-            [ mkBind "V25OptionA2" "negInt" OhsVerified (Just tyPrim1) (Just exprPrim1)
-            , mkBind "V25OptionA2" "addInt8" OhsVerified (Just tyPrim2) (Just exprPrim2)
-            , mkBind "V25OptionA2" "fixedLits" OhsVerified (Just tyFixedLits) (Just exprFixedLits)
-            , mkBind "V25OptionA2" "nullAddrVal" OhsVerified (Just tyNullAddr) (Just exprNullAddr)
-            , mkBind "V25OptionA2" "word64Val" OhsVerified (Just tyWord64Const) (Just exprWord64Const)
-            , mkBind "V25OptionA2" "tupleRound" OhsVerified (Just tyTupleRound) (Just exprTupleRound)
-            , mkBind "V25OptionA2" "sumRound" OhsVerified (Just tySumRound) (Just exprSumRound)
-            , mkBind "V25OptionA2" "mkSum0" OhsVerified (Just tyMkSum) (Just exprMkSum)
-            , mkBind "V25OptionA2" "passState" OhsVerified (Just tyPassState) (Just exprPassState)
-            , mkBind "V25OptionA2" "repPolyEndo" OhsVerified (Just tyRepPolyEndo) (Just exprRepPolyEndo)
-            , mkBind "V25OptionA2" "tupleCong" OhsVerified (Just tyTupleCong) (Just exprTupleCong)
-            , mkBind "V25OptionA2" "sumCong" OhsVerified (Just tySumCong) (Just exprSumCong)
+            [ mkBind "V26OptionA2" "negInt" OhsVerified (Just tyPrim1) (Just exprPrim1)
+            , mkBind "V26OptionA2" "addInt8" OhsVerified (Just tyPrim2) (Just exprPrim2)
+            , mkBind "V26OptionA2" "fixedLits" OhsVerified (Just tyFixedLits) (Just exprFixedLits)
+            , mkBind "V26OptionA2" "nullAddrVal" OhsVerified (Just tyNullAddr) (Just exprNullAddr)
+            , mkBind "V26OptionA2" "word64Val" OhsVerified (Just tyWord64Const) (Just exprWord64Const)
+            , mkBind "V26OptionA2" "tupleRound" OhsVerified (Just tyTupleRound) (Just exprTupleRound)
+            , mkBind "V26OptionA2" "sumRound" OhsVerified (Just tySumRound) (Just exprSumRound)
+            , mkBind "V26OptionA2" "mkSum0" OhsVerified (Just tyMkSum) (Just exprMkSum)
+            , mkBind "V26OptionA2" "passState" OhsVerified (Just tyPassState) (Just exprPassState)
+            , mkBind "V26OptionA2" "repPolyEndo" OhsVerified (Just tyRepPolyEndo) (Just exprRepPolyEndo)
+            , mkBind "V26OptionA2" "tupleCong" OhsVerified (Just tyTupleCong) (Just exprTupleCong)
+            , mkBind "V26OptionA2" "sumCong" OhsVerified (Just tySumCong) (Just exprSumCong)
+            , mkBind "V26OptionA2" "relaxOne" OhsVerified (Just (tyOf inner)) (Just oneBody)
+            , mkBind "V26OptionA2" "relaxArr" OhsVerified (Just (tyOf outer)) (Just arrBody)
             ]
-    let v25Mod = v25Mod0{ohsTargetWidth = Just Int64Bits}
-    v25Bytes <- expectRight (encodeOhs v25Mod) "encode v25Mod"
-    v25Stats <- expectRight (inspectOhsBytes v25Bytes) "inspect v25Mod bytes"
-    expect (stVersion v25Stats == ohsVersion && stVersion v25Stats == 25) "inspect must report v25"
-    let staleV24 = LBS.take 4 v25Bytes <> LBS.pack [0, 0, 0, 24] <> LBS.drop 8 v25Bytes
+    let v26Mod = v26Mod0{ohsTargetWidth = Just Int64Bits}
+    v26Bytes <- expectRight (encodeOhs v26Mod) "encode v26Mod"
+    v26Stats <- expectRight (inspectOhsBytes v26Bytes) "inspect v26Mod bytes"
+    expect (stVersion v26Stats == ohsVersion && stVersion v26Stats == 26) "inspect must report v26"
+    let staleV25 = LBS.take 4 v26Bytes <> LBS.pack [0, 0, 0, 25] <> LBS.drop 8 v26Bytes
+    expectLeftWith "unsupported .ohs version 25" (decodeOhs staleV25) "reject stale v25 header"
+    expectLeftWith "unsupported .ohs version 25" (inspectOhsBytes staleV25) "do not inspect stale v25 nodes as v26"
+    let staleV24 = LBS.take 4 v26Bytes <> LBS.pack [0, 0, 0, 24] <> LBS.drop 8 v26Bytes
     expectLeftWith "unsupported .ohs version 24" (decodeOhs staleV24) "reject stale v24 header"
-    let wrongWidth32 = LBS.take 8 v25Bytes <> LBS.singleton 32 <> LBS.drop 9 v25Bytes
+    let wrongWidth32 = LBS.take 8 v26Bytes <> LBS.singleton 32 <> LBS.drop 9 v26Bytes
     expectLeftWith "PrimOp1 width disagrees" (decodeOhs wrongWidth32) "reject mismatched target width on PrimOp1"
-    v25Rt <- expectRight (decodeOhs v25Bytes) "decode v25Mod"
-    expect (v25Rt == v25Mod) "v25Mod wire round-trip mismatch"
-    _ <- expectRight (checkLinkedOhs True True False [] v25Rt) "v25Mod kernel check"
-    v25Dhs <- expectRight (renderOhsToDhs Nothing v25Rt) "v25 renderOhsToDhs"
-    v25Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v25Dhs))) "v25 parseSurfaceFileBytes"
-    v25FromDhs <- expectRight (surfaceFileToOhs "V25OptionA2" "" v25Parsed) "v25 surfaceFileToOhs"
-    _ <- expectRight (checkLinkedOhs True True False [] v25FromDhs) "v25 lossless .ohs <-> .dhs kernel check"
-    putStrLn "PASS TestOhsLink: v25 Option A2 (Kind/TTypeHead, 172 primops, unboxed tuples/sums, State#, stale v24 rejection, .ohs <-> .dhs)"
+    v26Rt <- expectRight (decodeOhs v26Bytes) "decode v26Mod"
+    expect (v26Rt == v26Mod) "v26Mod wire round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True True False [] v26Rt) "v26Mod kernel check"
+    v26Dhs <- expectRight (renderOhsToDhs Nothing v26Rt) "v26 renderOhsToDhs"
+    expect ("smOneHead " `isInfixOf` v26Dhs && "smArrHead " `isInfixOf` v26Dhs) "v26 must print both classifiers"
+    v26Parsed <- expectRight (parseSurfaceFileBytes (BS.pack (map (fromIntegral . fromEnum) v26Dhs))) "v26 parseSurfaceFileBytes"
+    v26FromDhs <- expectRight (surfaceFileToOhs "V26OptionA2" "" v26Parsed) "v26 surfaceFileToOhs"
+    _ <- expectRight (checkLinkedOhs True True False [] v26FromDhs) "v26 lossless .ohs <-> .dhs kernel check"
+    let bodies = map ohbBody (ohsBindings v26FromDhs)
+    expect (Just oneBody `elem` bodies && Just arrBody `elem` bodies) "submultiplicity bodies must survive .dhs round-trip"
+    let swapped label arr sc = do
+            bad <- mkMod label [] [] [] [mkBind label "swapped" OhsVerified (Just (tyOf arr)) (Just (weaken arr sc))]
+            expectLeftWith ("verification failed in " ++ label) (checkLinkedOhs True False False [] bad{ohsKernelChecked = True}) "reject swapped classifier heads"
+    swapped "BadOneHead" inner (relax hInt8 hInt)
+    swapped "BadArrHead" outer (lifted typeHeadLifted hWord64)
+    putStrLn "PASS TestOhsLink: v26 (Kind/TTypeHead, 172 primops, unboxed tuples/sums, State#, stale v24/v25 rejection, submultiplicity heads, .ohs <-> .dhs)"
 
 main :: IO ()
 main = do
@@ -3972,7 +3994,7 @@ main = do
     testPromotedGadtV22
     testSizedPhase2V23
     testKCoKindV24
-    testOptionA2V25
+    testOptionA2V26
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath

@@ -458,6 +458,9 @@ dhsOptionA2Module =
         , "def useUSum2 :: Bool = @caseUSum (@usum { IntRep; BoxedRep Lifted } { Int#; Bool } 1 False) Bool { \\(x :: Int#) -> True; \\(b :: Bool) -> b };"
         , "def useState :: forall (s :: Type). State# s -> State# s = /\\(s :: Type) -> \\(st :: State# s) -> cast st (statePrim (refl s));"
         , "def useRepHead :: forall (r1 :: RuntimeRep) (r2 :: RuntimeRep) (a1 :: TYPE r1) (a2 :: TYPE r2). (c :: a1 ~@(TYPE r1) @(TYPE r2) a2) => (forall (b :: TYPE r1). Bool) -> (forall (b :: TYPE r2). Bool) = /\\(r1 :: RuntimeRep) -> /\\(r2 :: RuntimeRep) -> /\\(a1 :: TYPE r1) -> /\\(a2 :: TYPE r2) -> \\~(c :: a1 ~ a2) -> \\(f :: forall (b :: TYPE r1). Bool) -> cast f (allD (refl [Unmatchable]) (b :: kty (typeHead (typeHeadRep (kindDom (kkind c))))) (refl Bool));"
+        , "def changeOne :: (Int# %1 -> Int8#) -> (Int# -> Int8#) = \\(f :: Int# %1 -> Int8#) -> submult f (smOneHead [Unmatchable] Many (TYPE IntRep) (TYPE Int8Rep) Int# Int8#);"
+        , "def changeArr :: (Int# -> Int8# %1 -> Int#) -> (Int# -> Int8# -> Int#) = \\(f :: Int# -> Int8# %1 -> Int#) -> submult f (smArrHead %P [Unmatchable] Many (TYPE IntRep) (TYPE (BoxedRep Lifted)) (smRefl Int#) (smOne [Unmatchable] Many Int8# Int#));"
+        , "def inferArr :: (Int# -> Int8#) -> (Int# -> Int8#) = \\(f :: Int# -> Int8#) -> submult f (smArr [Unmatchable] Many (smTrans (smRefl Int#) (smRefl Int#)) (smRefl Int8#));"
         , "def useRepPolyTy :: forall (r :: RuntimeRep) (a :: TYPE r). ArrHead [Unmatchable] Many (TYPE r) (TYPE (BoxedRep Lifted)) a Bool -> ArrHead [Unmatchable] Many (TYPE r) (TYPE (BoxedRep Lifted)) a Bool = /\\(r :: RuntimeRep) -> /\\(a :: TYPE r) -> \\(f :: ArrHead [Unmatchable] Many (TYPE r) (TYPE (BoxedRep Lifted)) a Bool) -> f;"
         , "def useUTupleRCo :: UTuple# { IntRep; BoxedRep Lifted } { Int#; WrapBool } -> UTuple# { IntRep; BoxedRep Lifted } { Int#; Bool } = \\(p :: UTuple# { IntRep; BoxedRep Lifted } { Int#; WrapBool }) -> castR p (utupleRCo { IntRep; BoxedRep Lifted } { refl Int#; new WrapBool });"
         , "def useUSumRCo :: USum# { IntRep; BoxedRep Lifted } { Int#; WrapBool } -> USum# { IntRep; BoxedRep Lifted } { Int#; Bool } = \\(s :: USum# { IntRep; BoxedRep Lifted } { Int#; WrapBool }) -> castR s (usumRCo { IntRep; BoxedRep Lifted } { refl Int#; new WrapBool });"
@@ -492,6 +495,8 @@ testOptionA2SurfaceForms =
             && rej dhsOptionA2BadRetUnboxed
             && rej dhsOptionA2BadLetUnboxed
             && rej dhsOptionA2BadFixUnboxed
+            && rej "def bad :: (Int# %1 -> Int8#) -> (Int# -> Int8#) = \\(f :: Int# %1 -> Int8#) -> submult f (smOneHead [Unmatchable] Many (TYPE Int8Rep) (TYPE IntRep) Int# Int8#);"
+            && rej "def bad :: (Int# -> Int8#) -> (Int# -> Int8#) = \\(f :: Int# -> Int8#) -> submult f (smArrHead [Unmatchable] Many (TYPE Int8Rep) (TYPE IntRep) (smRefl Int#) (smRefl Int8#));"
 
 -- | Runtime tests for "DHCore.Dep.Surface".
 surfaceTests :: [(String, Bool)]
