@@ -177,7 +177,7 @@ run_numbered_import() {
   "$selfhost_importer" +RTS -M10500m "-F$gc_factor" -A4m "${compact[@]}" -RTS --no-eval "$@"
 }
 
-# run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF]... [--show-assumptions] [REQUIRED_BINDINGS...] [--check-only BINDINGS...]
+# run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF]... [--check-local-projection NAME] [--show-assumptions] [REQUIRED_BINDINGS...] [--check-only BINDINGS...]
 run_check_module() {
   local idx=$1 label=$2 opt=$3 min_checked=$4 file=$5
   shift 5
@@ -186,6 +186,12 @@ run_check_module() {
     proof_flags+=(--dep "$2" -I "${2%/*}")
     shift 2
   done
+  local projection=
+  if [[ ${1:-} == --check-local-projection ]]; then
+    projection=$2
+    proof_flags+=(--check-local-projection "$projection")
+    shift 2
+  fi
   if [[ ${1:-} == --show-assumptions ]]; then
     proof_flags+=(--show-assumptions)
     shift
@@ -234,6 +240,16 @@ run_check_module() {
       echo "FAIL $label (-O$opt mutate): expected 0 accepted, got: ${rejected:-?} rejected, ${accepted:-?} accepted"
       echo "$out"
     } >"$WORK/logs/$tag.log"
+    echo "$label" >"$WORK/failed/$tag"
+    return 0
+  fi
+  if [[ -n "$projection" ]] && ! awk -v name="$projection" -v checked="$checked" '
+      $1 == "CHECKED" && $2 == "LOCAL" && $3 == "PROJECTION" && $4 == name &&
+        NF == 5 && length($5) == 32 && $5 ~ /^[0-9a-f]+$/ { count++ }
+      /^LOCAL ASSUMPTIONS .*: none$/ { clean++ }
+      END { exit(count != 1 || clean != checked) }
+    ' "$full_log"; then
+    echo "FAIL $label (-O$opt): missing local projection or conditional row" >"$WORK/logs/$tag.log"
     echo "$label" >"$WORK/failed/$tag"
     return 0
   fi
@@ -424,8 +440,12 @@ run_pool() {
     '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' '$fCategorykDiscrete' \
     '$fCategoryTYPEHask' '$fCategoryTYPEHask_$cidLeft' '$fCategoryTYPEHask_$cidRight' '$fCategoryTYPEHask_$ccompAssoc' \
     haskCatIsoToIso isoToHaskCatIso unHaskCatIso
-  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 141 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
-    unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' '$ceqSym1' '$ceqTrans1' evalHask evalHaskSpec genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso \
+  spawn_job run_check_module 33 "Data.Category.Functor.Dependent" 0 156 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs" \
+    --check-local-projection unOpCat --show-assumptions \
+    '$fGenCatobjOpCat' '$fGenCatobjOpCat_$ccompSpec' '$fGenCatobjOpCat_$ccompCong' '$fGenCatobjOpCat_$cidLeftE' '$fGenCatobjOpCat_$cidRightE' '$fGenCatobjOpCat_$ccompAssocE' \
+    '$ceqSym' '$ceqTrans' '$fPropagatesObjobjOpCat_$cp1PropagatesObj' '$fPropagatesObjobjOpCat' '$cp1GenFunctor' '$cp2GenFunctor' \
+    '$fGenFunctorobjCobjDOpFOpCatOpCat' '$fGenFunctorobjCobjDOpFOpCatOpCat1' '$fGenFunctorobjCobjDOpFOpCatOpCat_$cfMapComp' '$fGenFunctorobjCobjDOpFOpCatOpCat_$cfMapSpec' \
+    unOpCat unEqMor unEqMor1 unOpCatSpec '$ceqRefl2' '$ceqSym1' '$ceqTrans1' evalHask evalHaskSpec genCatIsoTrans functorPreservesIso fullFaithfulReflectsIso \
     idGenNT vCompGenNT natIsoRefl natIsoSym natIsoTrans \
     '$fGenCatTYPEHaskCat' '$fGenCatTYPEHaskCat_$ccompCong' '$fGenCatTYPEHaskCat1' '$fGenCatTYPEHaskCat2' '$fGenCatTYPEHaskCat3' \
     evalFunSpec '$fGenCatTYPEFunCat' '$fGenCatTYPEFunCat_$ccompCong' '$fGenCatTYPEFunCat_$cidLeftE' '$fGenCatTYPEFunCat_$cidRightE' '$fGenCatTYPEFunCat_$ccompAssocE' '$fPropagatesObjTYPEFunCat' \

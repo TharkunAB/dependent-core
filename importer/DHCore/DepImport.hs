@@ -26,6 +26,7 @@ module DHCore.DepImport (
     importBindsForCheckWithUpstream,
     importBindsForCheckWithUpstreamNamed,
     importBindsForCheckWithEquations,
+    importBindsForLocalProjection,
 ) where
 
 import Control.Monad (unless)
@@ -33,7 +34,7 @@ import DHCore.Dep.Syntax (IntWidth (..))
 import DHCore.Dep.Typing (Sig)
 import DHCore.DepImport.CoreDependencies (exprCoAxiomRules, exprGlobalIds, splitRecBinds, splitRecBindsExact)
 import DHCore.DepImport.Family qualified as Fam
-import DHCore.DepImport.Translate (Binding (..), Bnd, CheckImportResult (..), ExtEnv (..), LiteralBounds (LiteralBounds), M (..), St, UpstreamBinding (..), UpstreamEnv (..), currentSig, emptyExtEnv, emptyUpstreamEnv, finishImport, importGroup, initUpstreamEnv, installedEquationPrefix, prepareImport, seedImport)
+import DHCore.DepImport.Translate (Binding (..), Bnd, CheckImportResult (..), ExtEnv (..), LiteralBounds (LiteralBounds), M (..), St, UpstreamBinding (..), UpstreamEnv (..), currentSig, emptyExtEnv, emptyUpstreamEnv, finishImport, importGroup, initUpstreamEnv, installedEquationPrefix, pinLocalProjection, prepareImport, seedImport)
 import DHCoreHost.OHS (GlobalKey, ModuleName)
 import Data.Set qualified as Set
 import GHC.Core qualified as Core
@@ -140,7 +141,17 @@ importBindsForCheckWithUpstreamNamed ::
 importBindsForCheckWithUpstreamNamed = importBindsForCheckWithEquations Set.empty
 
 -- | Check a producer with exact equation groups from its native publication.
-importBindsForCheckWithEquations ::
+importBindsForCheckWithEquations :: EquationCheck
+importBindsForCheckWithEquations requested mMod platform families ext up binds
+    | Set.null requested && null (ueSig up) && null (ueBindings up) = importBindsForCheckNamed mMod platform families ext binds
+    | otherwise = checkEquationGroups Right requested mMod platform families ext up binds
+
+-- | Check a local projection. Never publish the resulting rows.
+importBindsForLocalProjection :: EquationCheck
+importBindsForLocalProjection = checkEquationGroups pinLocalProjection
+
+-- | Check exact native groups in an import with its actual upstream context.
+type EquationCheck =
     Set.Set (Set.Set Name) ->
     Maybe ModuleName ->
     Platform ->
@@ -149,19 +160,20 @@ importBindsForCheckWithEquations ::
     UpstreamEnv ->
     [Core.CoreBind] ->
     Either String CheckImportResult
-importBindsForCheckWithEquations requested mMod platform families ext up binds
-    | Set.null requested && null (ueSig up) && null (ueBindings up) = importBindsForCheckNamed mMod platform families ext binds
-    | otherwise = do
-        let (initial0, groups) = prepareImport mMod (Just platform) (targetBounds platform) families ext binds
-            initial = seedImport requested up initial0
-            M discover = do
-                env0 <- initUpstreamEnv ext up binds
-                collectForCheck [] env0 groups
-        unless (Set.null requested) $ do
-            let imported = Set.fromList (map (Set.fromList . map idName . Core.bindersOfBinds . pure) groups)
-            unless (requested `Set.isSubsetOf` imported) $
-                Left "requested native equation group differs from the translated group"
-        fst <$> discover initial
+
+-- | Apply the selected local view after seeding the checked upstream declarations.
+checkEquationGroups :: (St -> Either String St) -> EquationCheck
+checkEquationGroups prepare requested mMod platform families ext up binds = do
+    let (initial0, groups) = prepareImport mMod (Just platform) (targetBounds platform) families ext binds
+    initial <- prepare (seedImport requested up initial0)
+    let M discover = do
+            env0 <- initUpstreamEnv ext up binds
+            collectForCheck [] env0 groups
+    unless (Set.null requested) $ do
+        let imported = Set.fromList (map (Set.fromList . map idName . Core.bindersOfBinds . pure) groups)
+        unless (requested `Set.isSubsetOf` imported) $
+            Left "requested native equation group differs from the translated group"
+    fst <$> discover initial
 
 collectForCheck :: [ReplayGroup] -> [Bnd] -> [Core.CoreBind] -> M CheckImportResult
 collectForCheck plans _ [] =

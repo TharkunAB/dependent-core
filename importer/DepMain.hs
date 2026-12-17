@@ -4,7 +4,7 @@
 
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
 
-Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--installed-proof-dir DIR] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [--publish-native-equation NAME ...] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
+Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--installed-proof-dir DIR] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [--publish-native-equation NAME ... | --check-local-projection NAME] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
 
 The program compiles FILE to Core with the GHC API (with Core Lint, and with
 build products in OUTDIR), translates each top-level binding with
@@ -38,6 +38,12 @@ the exact native equation group that contains NAME. Use it with
 table with rewrite rules disabled and rejects a request without a checked
 equation and a rejected mutation for each member and group.
 
+With @--check-local-projection NAME@, the program checks one native
+projection using its closed definition in the producer. Use @--no-eval@
+and mode @both@. The program cannot emit a target artifact or registry
+references in this mode. See Note [Closed projections in family declarations]
+in "DHCore.DepImport.Translate".
+
 With @--dep UPSTREAM.ohs@, the program links the upstream artifacts, verifies
 their rows again, and binds them before the bindings of FILE, as
 @dhcore-export --dep@ followed by @dhcore-check --dep@ does. The written
@@ -63,6 +69,7 @@ import DHCore.DepImport (
     importBindsForCheckWithEquations,
     importBindsForCheckWithUpstreamNamed,
     importBindsForFamiliesNamed,
+    importBindsForLocalProjection,
     targetIntWidth,
  )
 import DHCoreHost.CheckedEnv (
@@ -127,11 +134,12 @@ data MainOpts = MainOpts
     , moEmitRegistryRefs :: !(Maybe FilePath)
     , moInstalledProofs :: !(Maybe FilePath)
     , moRequestedEquations :: ![String]
+    , moLocalProjection :: !Bool
     }
 
 -- | Read importer options before the positional arguments.
 parseFlags :: [String] -> (MainOpts, [String])
-parseFlags = go (MainOpts [] [] [] True False False False Nothing [] [] [] Nothing Nothing [])
+parseFlags = go (MainOpts [] [] [] True False False False Nothing [] [] [] Nothing Nothing [] False)
   where
     go o ("-I" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
     go o ("-i" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
@@ -147,6 +155,7 @@ parseFlags = go (MainOpts [] [] [] True False False False Nothing [] [] [] Nothi
     go o ("--emit-registry-refs" : dir : rest) = go o{moEmitRegistryRefs = Just dir} rest
     go o ("--installed-proof-dir" : dir : rest) = go o{moInstalledProofs = Just dir} rest
     go o ("--publish-native-equation" : name : rest) = go o{moRequestedEquations = name : moRequestedEquations o} rest
+    go o ("--check-local-projection" : name : rest) = go o{moLocalProjection = True, moRequestedEquations = name : moRequestedEquations o} rest
     go o ("--no-eval" : rest) = go o{moEval = False} rest
     go o ("--check-linear" : rest) = go o{moCheckLinear = True} rest
     go o ("--check-logical" : rest) = go o{moCheckLogical = True} rest
@@ -299,9 +308,13 @@ main = do
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
         [l, d, o, f, "both"] -> pure (l, d, read o, f, Both)
         [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
-        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--installed-proof-dir DIR] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [--publish-native-equation NAME ...] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
+        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--installed-proof-dir DIR] [--no-eval] [--check-linear] [--check-logical] [--show-assumptions] [--emit-ohs OUT.ohs] [--publish-native-equation NAME ... | --check-local-projection NAME] [-I DIR ...] [-i DIR ...] [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
     let requests = moRequestedEquations opts
-    unless (null requests || (mode == Both && not (moEval opts) && isJust (moEmitOhs opts))) $ do
+        local = moLocalProjection opts
+    when (local && (length requests /= 1 || mode /= Both || moEval opts || isJust (moEmitOhs opts) || isJust (moEmitRegistryRefs opts))) $ do
+        putStrLn "--check-local-projection requires a single request, --no-eval, both mode and no publication"
+        exitFailure
+    unless (local || null requests || (mode == Both && not (moEval opts) && isJust (moEmitOhs opts))) $ do
         putStrLn "--publish-native-equation requires --no-eval, --emit-ohs, and both mode"
         exitFailure
     depMods <-
@@ -337,7 +350,8 @@ main = do
         termSlots = Map.unions (map itpSlots installed)
         equationIds = Map.unions (map itpEquationIds installed)
         explicitDeclKeys = maybe Set.empty (Set.fromList . IntMap.elems . luDeclKeys) explicitUp
-        keepOhs = isJust (moEmitOhs opts)
+        keepOhs = local || isJust (moEmitOhs opts)
+        importRequested = if local then importBindsForLocalProjection else importBindsForCheckWithEquations
         upstream =
             (maybe emptyUpstreamEnv toUpstreamEnv linkedUp)
                 { ueExplicitDeclKeys = explicitDeclKeys
@@ -353,8 +367,8 @@ main = do
                     , let names = sort (map getOccString (Set.toList group))
                     ]
         imported
-            | not (Set.null requested) =
-                importBindsForCheckWithEquations requested (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) upstream binds
+            | local || not (Set.null requested) =
+                importRequested requested (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) upstream binds
             | Just _ <- linkedUp =
                 importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) upstream binds
             | moEval opts =
@@ -390,8 +404,8 @@ main = do
             mapM_ (maybe (pure ()) putStrLn . snd) lresults
             reportLinearMut (map fst lresults)
     case moEmitOhs opts of
-        Nothing -> pure ()
-        Just outPath -> do
+        Nothing | not local -> pure ()
+        output -> do
             checkedOhs <-
                 case packOhsModuleAtWidthWithRegistered (Just width) (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) (mode /= Mutate) linkedUp sig (cirDeclKeys res) (cirRegisteredDecls res) (reverse ohsRev) of
                     Left err -> putStrLn ("failed to pack .ohs: " ++ err) >> exitFailure
@@ -407,7 +421,7 @@ main = do
             unless (Set.null missing) $ do
                 putStrLn ("missing requested checked native equations: " ++ show (Set.toAscList missing))
                 exitFailure
-            writeOhsFile outPath checkedOhs
+            forM_ output $ \outPath -> writeOhsFile outPath checkedOhs
             forM_ (moEmitRegistryRefs opts) $ \refDir -> do
                 let emittedRegs = [(dk, reg) | DeclRegistered dk reg _ <- ohsDecls checkedOhs]
                 createDirectoryIfMissing True refDir
@@ -415,8 +429,9 @@ main = do
                     case registryRefFileName dk of
                         Nothing -> putStrLn ("cannot name registry reference for " ++ show dk) >> exitFailure
                         Just rel -> writeFile (refDir ++ "/" ++ rel) (show reg ++ "\n")
-            mapM_ (\(key, fingerprint) -> putStrLn ("CHECKED NATIVE EQUATION " ++ equationName key ++ " " ++ show fingerprint)) (Map.toAscList published)
-            putStrLn ("WROTE checked .ohs -> " ++ outPath)
+            let prefix = if local then "CHECKED LOCAL PROJECTION " else "CHECKED NATIVE EQUATION "
+            mapM_ (\(key, fingerprint) -> putStrLn (prefix ++ equationName key ++ " " ++ show fingerprint)) (Map.toAscList published)
+            forM_ output $ \outPath -> putStrLn ("WROTE checked .ohs -> " ++ outPath)
   where
     equationName (GKGroup _ ns) = intercalate "+" ns
     equationName (GKBinding _ n) = n

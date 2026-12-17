@@ -24,6 +24,7 @@ module DHCore.DepImport.Translate (
     importGroup,
     initUpstreamEnv,
     prepareImport,
+    pinLocalProjection,
     seedImport,
 ) where
 
@@ -15770,18 +15771,77 @@ proofs need its local definition. The anonymous slot accounts for the
 published equation without making it available to those local proofs.
 -}
 
+{- Note [Closed projections in family declarations]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An open family can mix equations at Type with polymorphic equations.
+Its unmasked declaration can omit the former and keep the latter. One
+such equation for CompMor uses a closed projection. Adding a value slot
+to the family would add it to the payload of a retained sum. That
+payload must be closed. See Note [Form A declarations over slots].
+
+For a local check, copy the closed case in declarations and ordinary
+uses alike. Keep the case on its argument. Use the existing BDef path
+after binding order is fixed. The native issuer still checks the group.
+See Note [Requested native equations].
+
+Never publish this local view. For example, a producer can copy a
+projection into the field type Tag (peel x). A client of a transparent
+equation uses a value slot for peel. A constructor or selector in that
+client would then disagree with the producer's declaration.
+-}
+
+-- | Pin exactly one requested projection for a producer-local check.
+pinLocalProjection :: St -> Either String St
+pinLocalProjection st = case Set.toList (stRequestedEquationGroups st) of
+    [group]
+        | [name] <- Set.toList group
+        , Just (v, rhs, False) <- Map.lookup name (stLocalDefs st)
+        , idName v == name
+        , nativeTableOwner st v
+        , closedProjection v rhs ->
+            Right st{stPinnedDefs = Set.insert name (stPinnedDefs st)}
+    _ -> Left "expected a single closed native projection"
+
+-- | Recognize a closed projection of the only field of a data constructor.
+closedProjection :: Id -> Core.CoreExpr -> Bool
+closedProjection v rhs = case Core.collectBinders rhs of
+    (bs, Core.Case (Core.Var x) _ result [Core.Alt (Core.DataAlt dc) [field] (Core.Var y)])
+        | (_, [arg]) <- span isTyVar bs
+        , Var.isNonCoVarId arg
+        , x == arg
+        , Var.isNonCoVarId field
+        , y == field
+        , result `eqType` idType field
+        , Just (tc, _) <- splitTyConApp_maybe (coreFullView (idType arg))
+        , tc == dataConTyCon dc
+        , not (isClassTyCon tc || isNewTyCon tc)
+        , tyConDataCons tc == [dc]
+        , isVanillaDataCon dc
+        , not (retainedTele dc)
+        , dataConSourceArity dc == 1
+        , dataConRepArity dc == 1
+        , all (not . isMarkedStrict) (dataConRepStrictness dc)
+        , isEmptyVarSet (tyCoVarsOfType (idType v))
+        , isEmptyVarSet (exprFreeVars rhs)
+        , null (exprGlobalIds rhs) ->
+            True
+    _ -> False
+
+-- | Require the exact local owner of a nominal source table.
+nativeTableOwner :: St -> Id -> Bool
+nativeTableOwner st v = isJust $ do
+    owner <- nameModule_maybe (idName v)
+    tc <- sourceTableId_maybe v
+    live <- Map.lookup (tyConName tc) (stLocalSourceTcs st)
+    ax <- closedFamilyTyConCoAxiom_maybe tc
+    guard (idName live == idName v && idType live `eqType` idType v)
+    guard (nameModule_maybe (tyConName tc) == Just owner && coAxiomRole ax == R.Nominal)
+
 -- | Check that the translated group is the exact native group that was requested.
 requestedNativeGroup :: [Id] -> M Bool
 requestedNativeGroup ids = M $ \st ->
     let requested = Set.fromList (map idName ids) `Set.member` stRequestedEquationGroups st
-        matches v = do
-            owner <- nameModule_maybe (idName v)
-            tc <- sourceTableId_maybe v
-            live <- Map.lookup (tyConName tc) (stLocalSourceTcs st)
-            ax <- closedFamilyTyConCoAxiom_maybe tc
-            guard (idName live == idName v && idType live `eqType` idType v)
-            guard (nameModule_maybe (tyConName tc) == Just owner && coAxiomRole ax == R.Nominal)
-     in Right (requested && all (isJust . matches) ids, st)
+     in Right (requested && all (nativeTableOwner st) ids, st)
 
 -- | Check row transparency and whether to keep its local pinned definition.
 rowTransparency :: Var -> Either String Ty -> Either String Expr -> M (Bool, Bool)
