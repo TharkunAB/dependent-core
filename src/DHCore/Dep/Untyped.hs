@@ -7,7 +7,7 @@
 [Erased terms] in "DHCore.Dep.Erase"): one syntax for types and
 expressions, without type annotations, casts and coercions.
 
-Several commutation laws use the generic proofs in "Data.Syntax.DeBruijn.Dependent".
+The commutation proofs use the single-sorted embedding from "Data.Syntax.DeBruijn.Dependent".
 -}
 module DHCore.Dep.Untyped (
     VisibilityClass (..),
@@ -60,7 +60,26 @@ module DHCore.Dep.Untyped (
     substSubstUs (..),
 ) where
 
-import DHCore.Arith (LE (..), shiftVarShiftVarE, thickShiftVar)
+import DHCore.Arith (
+    Dich (..),
+    LE (..),
+    Tri (..),
+    dich,
+    leShiftVar,
+    leSuccR,
+    leToLtSucc,
+    leTrans,
+    ltLeTrans,
+    ltSuccR,
+    shiftVarGe,
+    shiftVarLt,
+    shiftVarShiftVarE,
+    thickEq,
+    thickGt,
+    thickLt,
+    thickShiftVar,
+    tri,
+ )
 import DHCore.Dep.Prim (PrimLit (..), Signed)
 import DHCore.Dep.Prim.IntAdd (IntWidth)
 import DHCore.Dep.Prim.Ops (PrimOp1, PrimOp2)
@@ -73,21 +92,15 @@ import Data.Syntax.DeBruijn.Dependent (
     Tm (..),
     Tm1,
     nthTm1 (..),
-    shiftInstTm,
-    shiftParams1With,
-    shiftSubstTm,
     shiftTm (..),
     shiftTms (..),
     singleRepl (..),
-    substParams1With (..),
-    substParamsList1With (..),
-    substSubstParams1With,
     substSubstTm,
     substTm (..),
     substTms (..),
     substVar (..),
  )
-import Data.Type.Equality (sym, (:~:) (Refl))
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | Nominal classes of value and private dictionary binders.
@@ -652,56 +665,65 @@ toNthU [] _ = Refl
 toNthU (_ : _) Zero = Refl
 toNthU (_ : us) (Succ i) = toNthU us i
 
-toSubstParamsU :: foreach (us :: List U) (t :: U) -> toDescU (substParamsU us t) :~: substParams1With UBullet1 (toDescUs us) (toDescU t)
-toSubstParamsU us (UVar x) = toNthU us x
-toSubstParamsU _ (UVisibility _) = Refl
-toSubstParamsU _ (ULit _) = Refl
-toSubstParamsU us (ULam b) = case toShiftUs Zero us of
-    Refl -> case toSubstParamsU (UVar Zero : shiftUs Zero us) b of Refl -> Refl
-toSubstParamsU us (UPack w x) = case toSubstParamsU us w of Refl -> case toSubstParamsU us x of Refl -> Refl
-toSubstParamsU us (UOpen p b) = case toSubstParamsU us p of
-    Refl -> case toShiftUs Zero us of
-        Refl -> case toShiftUs Zero (UVar Zero : shiftUs Zero us) of
-            Refl -> case toSubstParamsU (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b of Refl -> Refl
-toSubstParamsU us (UIntAdd _ f a) = case toSubstParamsU us f of Refl -> case toSubstParamsU us a of Refl -> Refl
-toSubstParamsU us (UPrimOp1 _ _ a) = case toSubstParamsU us a of Refl -> Refl
-toSubstParamsU us (UPrimOp2 _ _ f a) = case toSubstParamsU us f of Refl -> case toSubstParamsU us a of Refl -> Refl
-toSubstParamsU us (UUSum _ a) = case toSubstParamsU us a of Refl -> Refl
-toSubstParamsU us (UCaseUSum s alts) = case toSubstParamsU us s of Refl -> case toSubstParamsUs us alts of Refl -> Refl
-toSubstParamsU us (UApp f a) = case toSubstParamsU us f of Refl -> case toSubstParamsU us a of Refl -> Refl
-toSubstParamsU us (UCon _ _ as) = case toSubstParamsUs us as of Refl -> Refl
-toSubstParamsU us (UNode _ _ as) = case toSubstParamsUs us as of Refl -> Refl
-toSubstParamsU us (UTyApp f a) = case toSubstParamsU us f of Refl -> case toSubstParamsU us a of Refl -> Refl
-toSubstParamsU us (UBind b) = case toShiftUs Zero us of
-    Refl -> case toSubstParamsU (UVar Zero : shiftUs Zero us) b of Refl -> Refl
-toSubstParamsU us (UNom a) = case toSubstParamsU us a of Refl -> Refl
-toSubstParamsU us (UCase s alts) = case toSubstParamsU us s of Refl -> case toSubstParamsUs us alts of Refl -> Refl
-toSubstParamsU us (UCaseLit s _ alts def) = case toSubstParamsU us s of
-    Refl -> case toShiftUs Zero us of
-        Refl -> case toSubstParamsUs (UVar Zero : shiftUs Zero us) alts of
-            Refl -> case toSubstParamsU (UVar Zero : shiftUs Zero us) def of Refl -> Refl
-toSubstParamsU us (UCaseR s alts) = case toSubstParamsU us s of Refl -> case toSubstParamsUs us alts of Refl -> Refl
-toSubstParamsU us (UFam _ args) = case toSubstParamsUs us args of Refl -> Refl
-toSubstParamsU us (UFix b) = case toShiftUs Zero us of
-    Refl -> case toSubstParamsU (UVar Zero : shiftUs Zero us) b of Refl -> Refl
+-- | Shift the selected term in the embedding, including the default for an empty list.
+shiftNthDesc :: foreach (c :: Nat) (us :: List U) (x :: Nat) -> toDescU (shiftU c (nthU us x)) :~: nthTm1 UBullet1 (toDescUs (shiftUs c us)) x
+shiftNthDesc _ [] _ = Refl
+shiftNthDesc _ (_ : _) Zero = Refl
+shiftNthDesc c (_ : us) (Succ x) = shiftNthDesc c us x
 
-toSubstParamsUs :: foreach (us :: List U) (ts :: List U) -> toDescUs (substParamsUs us ts) :~: substParamsList1With UBullet1 (toDescUs us) (toDescUs ts)
-toSubstParamsUs _ [] = Refl
-toSubstParamsUs us (t : ts) = case toSubstParamsU us t of Refl -> case toSubstParamsUs us ts of Refl -> Refl
+{- Note [Commutation in the erased syntax]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Keep the endpoint order of 'toDescUInj'. The public laws also check the
+shift of each replacement, even for an unused parameter. Under a binder,
+the substitution laws need the equality for the lifted replacement itself.
+They use 'commuteShiftU' directly to avoid traversing both endpoints again.
+-}
 
--- ---------------------------------------------------------------------------
--- Transported commutation laws (proved generically in Data.Syntax.DeBruijn.Dependent)
--- ---------------------------------------------------------------------------
+-- | Structural induction for 'shiftParamsU'. See Note [Commutation in the erased syntax].
+shiftParamsDesc :: foreach (c :: Nat) (us :: List U) (u :: U) -> toDescU (shiftU c (substParamsU us u)) :~: toDescU (substParamsU (shiftUs c us) u)
+shiftParamsDesc _ _ (UVisibility _) = Refl
+shiftParamsDesc _ _ (ULit _) = Refl
+shiftParamsDesc c us (UVar x) = case toNthU (shiftUs c us) x of Refl -> shiftNthDesc c us x
+shiftParamsDesc c us (ULam b) = case shiftShiftUs (LEZero :: LE Zero c) us of
+    Refl -> case shiftParamsDesc (Succ c) (UVar Zero : shiftUs Zero us) b of Refl -> Refl
+shiftParamsDesc c us (UPack w x) = case shiftParamsDesc c us w of Refl -> case shiftParamsDesc c us x of Refl -> Refl
+shiftParamsDesc c us (UOpen p b) = case shiftParamsDesc c us p of
+    Refl -> case shiftShiftUs (LEZero :: LE Zero c) us of
+        Refl -> case shiftShiftUs (LEZero :: LE Zero (Succ c)) (UVar Zero : shiftUs Zero us) of
+            Refl -> case shiftParamsDesc (Succ (Succ c)) (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b of Refl -> Refl
+shiftParamsDesc c us (UIntAdd _ f a) = case shiftParamsDesc c us f of Refl -> case shiftParamsDesc c us a of Refl -> Refl
+shiftParamsDesc c us (UPrimOp2 _ _ f a) = case shiftParamsDesc c us f of Refl -> case shiftParamsDesc c us a of Refl -> Refl
+shiftParamsDesc c us (UApp f a) = case shiftParamsDesc c us f of Refl -> case shiftParamsDesc c us a of Refl -> Refl
+shiftParamsDesc c us (UCon _ _ as) = case shiftParamsDescs c us as of Refl -> Refl
+shiftParamsDesc c us (UNode _ _ as) = case shiftParamsDescs c us as of Refl -> Refl
+shiftParamsDesc c us (UTyApp f a) = case shiftParamsDesc c us f of Refl -> case shiftParamsDesc c us a of Refl -> Refl
+shiftParamsDesc c us (UBind b) = case shiftShiftUs (LEZero :: LE Zero c) us of
+    Refl -> case shiftParamsDesc (Succ c) (UVar Zero : shiftUs Zero us) b of Refl -> Refl
+shiftParamsDesc c us (UPrimOp1 _ _ a) = case shiftParamsDesc c us a of Refl -> Refl
+shiftParamsDesc c us (UUSum _ a) = case shiftParamsDesc c us a of Refl -> Refl
+shiftParamsDesc c us (UNom a) = case shiftParamsDesc c us a of Refl -> Refl
+shiftParamsDesc c us (UCaseUSum s alts) = case shiftParamsDesc c us s of Refl -> case shiftParamsDescs c us alts of Refl -> Refl
+shiftParamsDesc c us (UCase s alts) = case shiftParamsDesc c us s of Refl -> case shiftParamsDescs c us alts of Refl -> Refl
+shiftParamsDesc c us (UCaseLit s _ alts def) = case shiftParamsDesc c us s of
+    Refl -> case shiftShiftUs (LEZero :: LE Zero c) us of
+        Refl -> case shiftParamsDescs (Succ c) (UVar Zero : shiftUs Zero us) alts of
+            Refl -> case shiftParamsDesc (Succ c) (UVar Zero : shiftUs Zero us) def of Refl -> Refl
+shiftParamsDesc c us (UCaseR s alts) = case shiftParamsDesc c us s of Refl -> case shiftParamsDescs c us alts of Refl -> Refl
+shiftParamsDesc c us (UFam _ args) = case shiftParamsDescs c us args of Refl -> Refl
+shiftParamsDesc c us (UFix b) = case shiftShiftUs (LEZero :: LE Zero c) us of
+    Refl -> case shiftParamsDesc (Succ c) (UVar Zero : shiftUs Zero us) b of Refl -> Refl
+
+-- | 'shiftParamsDesc' on each term of a list.
+shiftParamsDescs :: foreach (c :: Nat) (us :: List U) (as :: List U) -> toDescUs (shiftUs c (substParamsUs us as)) :~: toDescUs (substParamsUs (shiftUs c us) as)
+shiftParamsDescs _ _ [] = Refl
+shiftParamsDescs c us (a : as) = case shiftParamsDesc c us a of Refl -> case shiftParamsDescs c us as of Refl -> Refl
 
 -- | A shift moves into parameter substitution on erased terms.
 shiftParamsU :: foreach (c :: Nat) (us :: List U) (u :: U) -> shiftU c (substParamsU us u) :~: substParamsU (shiftUs c us) u
 shiftParamsU c us u =
     toDescUInj (shiftU c (substParamsU us u)) (substParamsU (shiftUs c us) u) $
-        case toShiftU c (substParamsU us u) of
-            Refl -> case toSubstParamsU us u of
-                Refl -> case toSubstParamsU (shiftUs c us) u of
-                    Refl -> case toShiftUs c us of
-                        Refl -> shiftParams1With @UBullet1 (\_ -> Refl) c (toDescUs us) (toDescU u)
+        case shiftParamsDesc c us u of
+            Refl -> case toShiftUs c us of Refl -> Refl
 
 -- | 'shiftParamsU' on each term of a list.
 shiftParamsUs :: foreach (c :: Nat) (us :: List U) (as :: List U) -> shiftUs c (substParamsUs us as) :~: substParamsUs (shiftUs c us) as
@@ -709,15 +731,56 @@ shiftParamsUs _ _ [] = Refl
 shiftParamsUs c us (a : as) = case shiftParamsU c us a of
     Refl -> case shiftParamsUs c us as of Refl -> Refl
 
+-- | Structural induction for 'substSubstParamsU'. See Note [Commutation in the erased syntax].
+substParamsDesc :: foreach (c :: Nat) (s :: U) (us :: List U) (u :: U) -> toDescU (substU c s (substParamsU us u)) :~: toDescU (substParamsU (substUs c s us) u)
+substParamsDesc _ _ _ (UVisibility _) = Refl
+substParamsDesc _ _ _ (ULit _) = Refl
+substParamsDesc c s us (UVar x) = case substNthU c s us x of Refl -> Refl
+substParamsDesc c s us (ULam b) = case toShiftU Zero s of
+    Refl -> case commuteShiftUs Zero c LEZero s us of
+        Refl -> case substParamsDesc (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of Refl -> Refl
+substParamsDesc c s us (UPack w x) = case substParamsDesc c s us w of Refl -> case substParamsDesc c s us x of Refl -> Refl
+substParamsDesc c s us (UOpen p b) = case substParamsDesc c s us p of
+    Refl -> case toShiftU Zero s of
+        Refl -> case commuteShiftUs Zero c LEZero s us of
+            Refl -> case commuteShiftUs Zero (Succ c) LEZero (shiftU Zero s) (UVar Zero : shiftUs Zero us) of
+                Refl -> case substParamsDesc (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b of Refl -> Refl
+substParamsDesc c s us (UIntAdd _ f a) = case substParamsDesc c s us f of Refl -> case substParamsDesc c s us a of Refl -> Refl
+substParamsDesc c s us (UPrimOp2 _ _ f a) = case substParamsDesc c s us f of Refl -> case substParamsDesc c s us a of Refl -> Refl
+substParamsDesc c s us (UApp f a) = case substParamsDesc c s us f of Refl -> case substParamsDesc c s us a of Refl -> Refl
+substParamsDesc c s us (UCon _ _ as) = case substParamsDescs c s us as of Refl -> Refl
+substParamsDesc c s us (UNode _ _ as) = case substParamsDescs c s us as of Refl -> Refl
+substParamsDesc c s us (UTyApp f a) = case substParamsDesc c s us f of Refl -> case substParamsDesc c s us a of Refl -> Refl
+substParamsDesc c s us (UBind b) = case toShiftU Zero s of
+    Refl -> case commuteShiftUs Zero c LEZero s us of
+        Refl -> case substParamsDesc (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of Refl -> Refl
+substParamsDesc c s us (UPrimOp1 _ _ a) = case substParamsDesc c s us a of Refl -> Refl
+substParamsDesc c s us (UUSum _ a) = case substParamsDesc c s us a of Refl -> Refl
+substParamsDesc c s us (UNom a) = case substParamsDesc c s us a of Refl -> Refl
+substParamsDesc c s us (UCaseUSum s0 alts) = case substParamsDesc c s us s0 of Refl -> case substParamsDescs c s us alts of Refl -> Refl
+substParamsDesc c s us (UCase s0 alts) = case substParamsDesc c s us s0 of Refl -> case substParamsDescs c s us alts of Refl -> Refl
+substParamsDesc c s us (UCaseLit s0 _ alts def) = case substParamsDesc c s us s0 of
+    Refl -> case toShiftU Zero s of
+        Refl -> case commuteShiftUs Zero c LEZero s us of
+            Refl -> case substParamsDescs (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) alts of
+                Refl -> case substParamsDesc (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) def of Refl -> Refl
+substParamsDesc c s us (UCaseR s0 alts) = case substParamsDesc c s us s0 of Refl -> case substParamsDescs c s us alts of Refl -> Refl
+substParamsDesc c s us (UFam _ args) = case substParamsDescs c s us args of Refl -> Refl
+substParamsDesc c s us (UFix b) = case toShiftU Zero s of
+    Refl -> case commuteShiftUs Zero c LEZero s us of
+        Refl -> case substParamsDesc (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of Refl -> Refl
+
+-- | 'substParamsDesc' on each term of a list.
+substParamsDescs :: foreach (c :: Nat) (s :: U) (us :: List U) (as :: List U) -> toDescUs (substUs c s (substParamsUs us as)) :~: toDescUs (substParamsUs (substUs c s us) as)
+substParamsDescs _ _ _ [] = Refl
+substParamsDescs c s us (a : as) = case substParamsDesc c s us a of Refl -> case substParamsDescs c s us as of Refl -> Refl
+
 -- | A substitution moves into parameter substitution on erased terms.
 substSubstParamsU :: foreach (c :: Nat) (s :: U) (us :: List U) (u :: U) -> substU c s (substParamsU us u) :~: substParamsU (substUs c s us) u
 substSubstParamsU c s us u =
     toDescUInj (substU c s (substParamsU us u)) (substParamsU (substUs c s us) u) $
-        case toSubstU c s (substParamsU us u) of
-            Refl -> case toSubstParamsU us u of
-                Refl -> case toSubstParamsU (substUs c s us) u of
-                    Refl -> case toSubstUs c s us of
-                        Refl -> substSubstParams1With @UBullet1 (\_ _ -> Refl) c (singleRepl (toDescU s)) (toDescUs us) (toDescU u)
+        case substParamsDesc c s us u of
+            Refl -> case commuteShiftUs Zero c LEZero s us of Refl -> Refl
 
 -- | 'substSubstParamsU' on each term of a list.
 substSubstParamsUs :: foreach (c :: Nat) (s :: U) (us :: List U) (as :: List U) -> substUs c s (substParamsUs us as) :~: substParamsUs (substUs c s us) as
@@ -817,6 +880,53 @@ shiftShiftUs _ [] = Refl
 shiftShiftUs le (x : xs) = case shiftShiftU le x of
     Refl -> case shiftShiftUs le xs of Refl -> Refl
 
+-- | Structural induction for 'shiftSubstU'. See Note [Commutation in the erased syntax].
+commuteShiftU ::
+    foreach (i :: Nat) (c :: Nat) ->
+    LE i c ->
+    foreach (s :: U) (t :: U) ->
+    substU (Succ c) (shiftU i s) (shiftU i t) :~: shiftU i (substU c s t)
+commuteShiftU i c le s (UVar x) = shiftSubstVarU x i c le s (tri x c) (dich i x)
+commuteShiftU _ _ _ _ (UVisibility _) = Refl
+commuteShiftU _ _ _ _ (ULit _) = Refl
+commuteShiftU i c le s (ULam a0) = case shiftShiftU (LEZero :: LE Zero i) s of
+    Refl -> case commuteShiftU (Succ i) (Succ c) (LESucc le) (shiftU Zero s) a0 of Refl -> Refl
+commuteShiftU i c le s (UPack a0 a1) = case commuteShiftU i c le s a0 of Refl -> case commuteShiftU i c le s a1 of Refl -> Refl
+commuteShiftU i c le s (UOpen a0 a1) = case commuteShiftU i c le s a0 of
+    Refl -> case shiftShiftU (LEZero :: LE Zero i) s of
+        Refl -> case shiftShiftU (LEZero :: LE Zero (Succ i)) (shiftU Zero s) of
+            Refl -> case commuteShiftU (Succ (Succ i)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftU Zero (shiftU Zero s)) a1 of Refl -> Refl
+commuteShiftU i c le s (UIntAdd _ a0 a1) = case commuteShiftU i c le s a0 of Refl -> case commuteShiftU i c le s a1 of Refl -> Refl
+commuteShiftU i c le s (UPrimOp2 _ _ a0 a1) = case commuteShiftU i c le s a0 of Refl -> case commuteShiftU i c le s a1 of Refl -> Refl
+commuteShiftU i c le s (UApp a0 a1) = case commuteShiftU i c le s a0 of Refl -> case commuteShiftU i c le s a1 of Refl -> Refl
+commuteShiftU i c le s (UCon _ _ a2) = case commuteShiftUs i c le s a2 of Refl -> Refl
+commuteShiftU i c le s (UNode _ _ a2) = case commuteShiftUs i c le s a2 of Refl -> Refl
+commuteShiftU i c le s (UTyApp a0 a1) = case commuteShiftU i c le s a0 of Refl -> case commuteShiftU i c le s a1 of Refl -> Refl
+commuteShiftU i c le s (UBind a0) = case shiftShiftU (LEZero :: LE Zero i) s of
+    Refl -> case commuteShiftU (Succ i) (Succ c) (LESucc le) (shiftU Zero s) a0 of Refl -> Refl
+commuteShiftU i c le s (UPrimOp1 _ _ a0) = case commuteShiftU i c le s a0 of Refl -> Refl
+commuteShiftU i c le s (UUSum _ a0) = case commuteShiftU i c le s a0 of Refl -> Refl
+commuteShiftU i c le s (UNom a0) = case commuteShiftU i c le s a0 of Refl -> Refl
+commuteShiftU i c le s (UCaseUSum a0 a1) = case commuteShiftU i c le s a0 of Refl -> case commuteShiftUs i c le s a1 of Refl -> Refl
+commuteShiftU i c le s (UCase a0 a1) = case commuteShiftU i c le s a0 of Refl -> case commuteShiftUs i c le s a1 of Refl -> Refl
+commuteShiftU i c le s (UCaseLit a0 _ a2 a3) = case commuteShiftU i c le s a0 of
+    Refl -> case shiftShiftU (LEZero :: LE Zero i) s of
+        Refl -> case commuteShiftUs (Succ i) (Succ c) (LESucc le) (shiftU Zero s) a2 of
+            Refl -> case commuteShiftU (Succ i) (Succ c) (LESucc le) (shiftU Zero s) a3 of Refl -> Refl
+commuteShiftU i c le s (UCaseR a0 a1) = case commuteShiftU i c le s a0 of Refl -> case commuteShiftUs i c le s a1 of Refl -> Refl
+commuteShiftU i c le s (UFam _ a1) = case commuteShiftUs i c le s a1 of Refl -> Refl
+commuteShiftU i c le s (UFix a0) = case shiftShiftU (LEZero :: LE Zero i) s of
+    Refl -> case commuteShiftU (Succ i) (Succ c) (LESucc le) (shiftU Zero s) a0 of Refl -> Refl
+
+-- | 'commuteShiftU' on each term of a list.
+commuteShiftUs ::
+    foreach (i :: Nat) (c :: Nat) ->
+    LE i c ->
+    foreach (s :: U) (t :: List U) ->
+    substUs (Succ c) (shiftU i s) (shiftUs i t) :~: shiftUs i (substUs c s t)
+commuteShiftUs _ _ _ _ [] = Refl
+commuteShiftUs i c le s (x : xs) = case commuteShiftU i c le s x of Refl -> case commuteShiftUs i c le s xs of Refl -> Refl
+
 -- | A shift commutes with a substitution above it: for @i <= c@.
 shiftSubstU ::
     foreach (i :: Nat) (c :: Nat) ->
@@ -825,12 +935,8 @@ shiftSubstU ::
     substU (Succ c) (shiftU i s) (shiftU i t) :~: shiftU i (substU c s t)
 shiftSubstU i c le s t =
     toDescUInj (substU (Succ c) (shiftU i s) (shiftU i t)) (shiftU i (substU c s t)) $
-        case toSubstU (Succ c) (shiftU i s) (shiftU i t) of
-            Refl -> case toShiftU i s of
-                Refl -> case toShiftU i t of
-                    Refl -> case toShiftU i (substU c s t) of
-                        Refl -> case toSubstU c s t of
-                            Refl -> sym (shiftSubstTm i c le (singleRepl (toDescU s)) (toDescU t))
+        case commuteShiftU i c le s t of
+            Refl -> case toShiftU i s of Refl -> Refl
 
 -- | 'shiftSubstU' on each term of a list.
 shiftSubstUs ::
@@ -842,6 +948,53 @@ shiftSubstUs _ _ _ _ [] = Refl
 shiftSubstUs i c le s (x : xs) = case shiftSubstU i c le s x of
     Refl -> case shiftSubstUs i c le s xs of Refl -> Refl
 
+-- | Structural induction for 'shiftInstU'. See Note [Commutation in the erased syntax].
+shiftInstDesc ::
+    foreach (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (t :: U) (b :: U) ->
+    toDescU (shiftU c (substU j t b)) :~: toDescU (substU j (shiftU c t) (shiftU (Succ c) b))
+shiftInstDesc j c le t (UVar x) = case shiftInstVarU x j c le t (tri x j) of Refl -> Refl
+shiftInstDesc _ _ _ _ (UVisibility _) = Refl
+shiftInstDesc _ _ _ _ (ULit _) = Refl
+shiftInstDesc j c le t (ULam a0) = case shiftShiftU (LEZero :: LE Zero c) t of
+    Refl -> case shiftInstDesc (Succ j) (Succ c) (LESucc le) (shiftU Zero t) a0 of Refl -> Refl
+shiftInstDesc j c le t (UPack a0 a1) = case shiftInstDesc j c le t a0 of Refl -> case shiftInstDesc j c le t a1 of Refl -> Refl
+shiftInstDesc j c le t (UOpen a0 a1) = case shiftInstDesc j c le t a0 of
+    Refl -> case shiftShiftU (LEZero :: LE Zero c) t of
+        Refl -> case shiftShiftU (LEZero :: LE Zero (Succ c)) (shiftU Zero t) of
+            Refl -> case shiftInstDesc (Succ (Succ j)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftU Zero (shiftU Zero t)) a1 of Refl -> Refl
+shiftInstDesc j c le t (UIntAdd _ a0 a1) = case shiftInstDesc j c le t a0 of Refl -> case shiftInstDesc j c le t a1 of Refl -> Refl
+shiftInstDesc j c le t (UPrimOp2 _ _ a0 a1) = case shiftInstDesc j c le t a0 of Refl -> case shiftInstDesc j c le t a1 of Refl -> Refl
+shiftInstDesc j c le t (UApp a0 a1) = case shiftInstDesc j c le t a0 of Refl -> case shiftInstDesc j c le t a1 of Refl -> Refl
+shiftInstDesc j c le t (UCon _ _ a2) = case shiftInstDescs j c le t a2 of Refl -> Refl
+shiftInstDesc j c le t (UNode _ _ a2) = case shiftInstDescs j c le t a2 of Refl -> Refl
+shiftInstDesc j c le t (UTyApp a0 a1) = case shiftInstDesc j c le t a0 of Refl -> case shiftInstDesc j c le t a1 of Refl -> Refl
+shiftInstDesc j c le t (UBind a0) = case shiftShiftU (LEZero :: LE Zero c) t of
+    Refl -> case shiftInstDesc (Succ j) (Succ c) (LESucc le) (shiftU Zero t) a0 of Refl -> Refl
+shiftInstDesc j c le t (UPrimOp1 _ _ a0) = case shiftInstDesc j c le t a0 of Refl -> Refl
+shiftInstDesc j c le t (UUSum _ a0) = case shiftInstDesc j c le t a0 of Refl -> Refl
+shiftInstDesc j c le t (UNom a0) = case shiftInstDesc j c le t a0 of Refl -> Refl
+shiftInstDesc j c le t (UCaseUSum a0 a1) = case shiftInstDesc j c le t a0 of Refl -> case shiftInstDescs j c le t a1 of Refl -> Refl
+shiftInstDesc j c le t (UCase a0 a1) = case shiftInstDesc j c le t a0 of Refl -> case shiftInstDescs j c le t a1 of Refl -> Refl
+shiftInstDesc j c le t (UCaseLit a0 _ a2 a3) = case shiftInstDesc j c le t a0 of
+    Refl -> case shiftShiftU (LEZero :: LE Zero c) t of
+        Refl -> case shiftInstDescs (Succ j) (Succ c) (LESucc le) (shiftU Zero t) a2 of
+            Refl -> case shiftInstDesc (Succ j) (Succ c) (LESucc le) (shiftU Zero t) a3 of Refl -> Refl
+shiftInstDesc j c le t (UCaseR a0 a1) = case shiftInstDesc j c le t a0 of Refl -> case shiftInstDescs j c le t a1 of Refl -> Refl
+shiftInstDesc j c le t (UFam _ a1) = case shiftInstDescs j c le t a1 of Refl -> Refl
+shiftInstDesc j c le t (UFix a0) = case shiftShiftU (LEZero :: LE Zero c) t of
+    Refl -> case shiftInstDesc (Succ j) (Succ c) (LESucc le) (shiftU Zero t) a0 of Refl -> Refl
+
+-- | 'shiftInstDesc' on each term of a list.
+shiftInstDescs ::
+    foreach (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (t :: U) (b :: List U) ->
+    toDescUs (shiftUs c (substUs j t b)) :~: toDescUs (substUs j (shiftU c t) (shiftUs (Succ c) b))
+shiftInstDescs _ _ _ _ [] = Refl
+shiftInstDescs j c le t (x : xs) = case shiftInstDesc j c le t x of Refl -> case shiftInstDescs j c le t xs of Refl -> Refl
+
 -- | A shift above a substitution moves into it: for @j <= c@.
 shiftInstU ::
     foreach (j :: Nat) (c :: Nat) ->
@@ -851,11 +1004,8 @@ shiftInstU ::
 shiftInstU j c le t b =
     toDescUInj (shiftU c (substU j t b)) (substU j (shiftU c t) (shiftU (Succ c) b)) $
         case toShiftU c (substU j t b) of
-            Refl -> case toSubstU j t b of
-                Refl -> case toSubstU j (shiftU c t) (shiftU (Succ c) b) of
-                    Refl -> case toShiftU c t of
-                        Refl -> case toShiftU (Succ c) b of
-                            Refl -> shiftInstTm j c le (singleRepl (toDescU t)) (toDescU b)
+            Refl -> case toShiftU c t of
+                Refl -> shiftInstDesc j c le t b
 
 -- | 'shiftInstU' on each term of a list.
 shiftInstUs ::
@@ -892,3 +1042,47 @@ substSubstUs ::
 substSubstUs _ _ _ _ _ [] = Refl
 substSubstUs j c le s t (x : xs) = case substSubstU j c le s t x of
     Refl -> case substSubstUs j c le s t xs of Refl -> Refl
+
+-- | The variable case of 'shiftSubstU'.
+shiftSubstVarU ::
+    foreach (x :: Nat) (i :: Nat) (c :: Nat) ->
+    LE i c ->
+    foreach (s :: U) ->
+    Tri x c ->
+    Dich i x ->
+    substVarU (shiftU i s) (thick (Succ c) (shiftVar i x)) :~: shiftU i (substVarU s (thick c x))
+shiftSubstVarU x i c _ _ (TriLt xc) (DichGt xi) = case thickLt c x xc of
+    Refl -> case shiftVarLt i x xi of
+        Refl -> case thickLt (Succ c) x (ltSuccR xc) of
+            Refl -> Refl
+shiftSubstVarU x i c _ _ (TriLt xc) (DichLe ix) = case thickLt c x xc of
+    Refl -> case shiftVarGe i x ix of
+        Refl -> case thickLt (Succ c) (Succ x) (LESucc xc) of
+            Refl -> Refl
+shiftSubstVarU _ i c le _ (TriEq Refl) _ = case thickEq c of
+    Refl -> case shiftVarGe i c le of
+        Refl -> case thickEq (Succ c) of
+            Refl -> Refl
+shiftSubstVarU _ i c le _ (TriGt y Refl cy) _ = case thickGt c y cy of
+    Refl -> case shiftVarGe i y (leTrans le cy) of
+        Refl -> case shiftVarGe i (Succ y) (leSuccR (leTrans le cy)) of
+            Refl -> case thickGt (Succ c) (Succ y) (LESucc cy) of
+                Refl -> Refl
+
+-- | The variable case of 'shiftInstU'.
+shiftInstVarU ::
+    foreach (x :: Nat) (j :: Nat) (c :: Nat) ->
+    LE j c ->
+    foreach (t :: U) ->
+    Tri x j ->
+    shiftU c (substVarU t (thick j x)) :~: substVarU (shiftU c t) (thick j (shiftVar (Succ c) x))
+shiftInstVarU x j c le _ (TriLt xj) = case thickLt j x xj of
+    Refl -> case shiftVarLt c x (ltLeTrans xj le) of
+        Refl -> case shiftVarLt (Succ c) x (ltSuccR (ltLeTrans xj le)) of
+            Refl -> Refl
+shiftInstVarU _ j c le _ (TriEq Refl) = case thickEq j of
+    Refl -> case shiftVarLt (Succ c) j (leToLtSucc le) of
+        Refl -> Refl
+shiftInstVarU _ j c _ _ (TriGt y Refl jy) = case thickGt j y jy of
+    Refl -> case thickGt j (shiftVar c y) (leTrans jy (leShiftVar c y)) of
+        Refl -> Refl
