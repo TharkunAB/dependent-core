@@ -1159,27 +1159,88 @@ sizeOrdView (SO_ExtMaxLubLe left right) = OrderBinaryView left right
 sizeOrdUnique :: SizeOrdHas sig g ev p1 -> SizeOrdHas sig g ev p2 -> p1 :~: p2
 sizeOrdUnique = sizeOrdUniqueAgree CtxAgreeRefl
 
+{- Note [Delayed endpoint comparison]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The family in a 'SubDelay' fixes the matchability of its 'TDelayed'
+endpoint. Both comparisons below use the same subtyping rules. Inside the
+mutual typing proof, compare the given family derivations directly. A call
+on a constructed coercion would lose the structural decrease there.
+
+For the separate same-context proof use 'CoDelayed' at size zero.
+'KSize0' supplies the size premise independently of the family kind.
+Both proofs have the same coercion syntax, which names the family but
+omits its matchability. Equality of the left endpoints thus identifies
+the flags by injectivity of 'TDelayed'. The result holds at any size.
+This uses nominal endpoint uniqueness, as for 'SubCast'. The nominal
+proof compares the same family twice. It leaves the flag derivation
+and the ordering and pointwise evidence lazy.
+-}
+
+-- | Build reflexive delayed congruence at size zero.
+delayFamilyRefl ::
+    HasKind sig g mf (KVal TMatchability) ->
+    HasKind sig g f (KFun mf (KVal TSize) KType) ->
+    CoHas
+        sig
+        g
+        (CoDelayed SortSize (CoRefl TSize0) (CoRefl f))
+        (TDelayed SortSize mf TSize0 f)
+        (TDelayed SortSize mf TSize0 f)
+delayFamilyRefl km kf = CDelayed (CRefl KSize0) (CRefl kf) km km KSize0 KSize0 kf kf
+
+-- | Compare subtyping endpoints with the supplied family, cast and child comparisons.
+sizeSubUniqueWith ::
+    CtxAgree g1 g2 ->
+    ( forall mf1 mf2 f.
+      HasKind sig g1 mf1 (KVal TMatchability) ->
+      HasKind sig g2 mf2 (KVal TMatchability) ->
+      HasKind sig g1 f (KFun mf1 (KVal TSize) KType) ->
+      HasKind sig g2 f (KFun mf2 (KVal TSize) KType) ->
+      mf1 :~: mf2
+    ) ->
+    (forall co a b c d. CoHas sig g1 co a b -> CoHas sig g2 co c d -> Eq2 a c b d) ->
+    (forall ev a b c d. SizeSubHas sig g1 ev a b -> SizeSubHas sig g2 ev c d -> Eq2 a c b d) ->
+    SizeSubHas sig g1 sc a1 b1 ->
+    SizeSubHas sig g2 sc a2 b2 ->
+    Eq2 a1 a2 b1 b2
+sizeSubUniqueWith ag _ _ _ (SSubVarEv l1) (SSubVarEv l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Eq2 Refl Refl
+sizeSubUniqueWith _ _ nominal _ (SSubCast _ c1 _ _ _) (SSubCast _ c2 _ _ _) = case nominal c1 c2 of
+    Eq2 _ Refl -> Eq2 Refl Refl
+sizeSubUniqueWith _ _ _ _ (SSubRefl _) (SSubRefl _) = Eq2 Refl Refl
+sizeSubUniqueWith _ _ _ child (SSubTrans a1 b1) (SSubTrans a2 b2) = case child a1 a2 of
+    Eq2 Refl _ -> case child b1 b2 of
+        Eq2 _ Refl -> Eq2 Refl Refl
+sizeSubUniqueWith _ _ _ child (SSubFun _ _ _ _ _ _ a1 b1) (SSubFun _ _ _ _ _ _ a2 b2) = case child a1 a2 of
+    Eq2 Refl Refl -> case child b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+sizeSubUniqueWith _ match _ _ (SSubDelay m1 n1 _ _ kf1 kh1 _ _) (SSubDelay m2 n2 _ _ kf2 kh2 _ _) = case match m1 m2 kf1 kf2 of
+    Refl -> case match n1 n2 kh1 kh2 of
+        Refl -> Eq2 Refl Refl
+sizeSubUniqueWith _ _ _ _ SSubCov{} SSubCov{} = Eq2 Refl Refl
+sizeSubUniqueWith _ _ _ _ SSubContra{} SSubContra{} = Eq2 Refl Refl
+{-# NOINLINE sizeSubUniqueWith #-}
+
 -- | Size-subtyping evidence endpoints are unique across agreeing contexts.
 sizeSubUniqueAgree :: CtxAgree g1 g2 -> SizeSubHas sig g1 sc a1 b1 -> SizeSubHas sig g2 sc a2 b2 -> Eq2 a1 a2 b1 b2
-sizeSubUniqueAgree ag (SSubVarEv l1) (SSubVarEv l2) = case ctxAgreeLookup ag l1 l2 of Refl -> Eq2 Refl Refl
-sizeSubUniqueAgree ag (SSubCast _ c1 _ _ _) (SSubCast _ c2 _ _ _) = case coUniqueAgree ag c1 c2 of
-    Eq2 _ Refl -> Eq2 Refl Refl
-sizeSubUniqueAgree _ (SSubRefl _) (SSubRefl _) = Eq2 Refl Refl
-sizeSubUniqueAgree ag (SSubTrans a1 b1) (SSubTrans a2 b2) = case sizeSubUniqueAgree ag a1 a2 of
-    Eq2 Refl _ -> case sizeSubUniqueAgree ag b1 b2 of
-        Eq2 _ Refl -> Eq2 Refl Refl
-sizeSubUniqueAgree ag (SSubFun _ _ _ _ _ _ a1 b1) (SSubFun _ _ _ _ _ _ a2 b2) = case sizeSubUniqueAgree ag a1 a2 of
-    Eq2 Refl Refl -> case sizeSubUniqueAgree ag b1 b2 of
-        Eq2 Refl Refl -> Eq2 Refl Refl
-sizeSubUniqueAgree ag (SSubDelay _ _ _ _ kf1 kh1 _ _) (SSubDelay _ _ _ _ kf2 kh2 _ _) = case kindUniqueAgree ag kf1 kf2 of
-    Refl -> case kindUniqueAgree ag kh1 kh2 of
-        Refl -> Eq2 Refl Refl
-sizeSubUniqueAgree _ SSubCov{} SSubCov{} = Eq2 Refl Refl
-sizeSubUniqueAgree _ SSubContra{} SSubContra{} = Eq2 Refl Refl
+sizeSubUniqueAgree ag left right =
+    sizeSubUniqueWith
+        ag
+        (\_ _ l r -> case kindUniqueAgree ag l r of Refl -> Refl)
+        (\l r -> coUniqueAgree ag l r)
+        (\l r -> sizeSubUniqueAgree ag l r)
+        left
+        right
 
 -- | Size-subtyping evidence endpoints are unique in every context @g@.
 sizeSubUnique :: SizeSubHas sig g sc a1 b1 -> SizeSubHas sig g sc a2 b2 -> Eq2 a1 a2 b1 b2
-sizeSubUnique left right = sizeSubUniqueAgree CtxAgreeRefl left right
+sizeSubUnique left right =
+    sizeSubUniqueWith
+        CtxAgreeRefl
+        (\m1 m2 l r -> case coUniqueAgree CtxAgreeRefl (delayFamilyRefl m1 l) (delayFamilyRefl m2 r) of Eq2 Refl _ -> Refl)
+        (\l r -> coUniqueAgree CtxAgreeRefl l r)
+        (\l r -> sizeSubUnique l r)
+        left
+        right
 
 -- | A value does not step in any context @g@.
 valueNoStepAgree :: CtxAgree g1 g2 -> Value sig g1 e -> Step sig g2 e e' -> a
