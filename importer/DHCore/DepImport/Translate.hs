@@ -9544,8 +9544,8 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
             , laf == R.FTF_T_T || laf == R.FTF_Logical -> do
                 flag <- trMatchFlag curEnv lm
                 w <- trMultTy curEnv rmult
-                (ha, a) <- endpoint curEnv la ra
-                (hb, b) <- endpoint curEnv lb rb
+                (ha, a) <- endpoint curEnv trLiftedTy la ra
+                (hb, b) <- endpoint curEnv trTy lb rb
                 pure (SMCoOne (trTermMode (Var.funTyTermMode laf)) flag w ha hb a b)
         R.FunCo role af1 af2 ma mult cArg cRes
             | role == R.Nominal || role == R.Representational
@@ -9556,9 +9556,12 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
                 mRelax <- subMultRelaxTarget curEnv p mult
                 let Pair argL argR = coercionKind cArg
                     Pair resL resR = coercionKind cRes
-                    directed l r = if p then endpoint curEnv l r else endpoint curEnv r l
-                (ha, aTy) <- directed argL argR
-                (hb, bTy) <- directed resL resR
+                    domain = case mRelax of
+                        Just _ -> trLiftedTy
+                        Nothing -> trTy
+                    directed tr l r = if p then endpoint curEnv tr l r else endpoint curEnv tr r l
+                (ha, aTy) <- directed domain argL argR
+                (hb, bTy) <- directed trTy resL resR
                 case mRelax of
                     Just w -> do
                         scArg <- go curEnv (not p) cArg
@@ -9590,9 +9593,9 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
         _ -> failM ("unsupported sub-multiplicity coercion: " ++ pp c)
 
     -- Each endpoint must keep its classifier, including in a contravariant argument.
-    endpoint :: [Bnd] -> R.Type -> R.Type -> M (Ty, Ty)
-    endpoint curEnv src dst = do
-        a <- trTy curEnv src
+    endpoint :: [Bnd] -> ([Bnd] -> R.Type -> M Ty) -> R.Type -> R.Type -> M (Ty, Ty)
+    endpoint curEnv trSrc src dst = do
+        a <- trSrc curEnv src
         ha <- kernelTypeHead curEnv src a
         hb <- trTy curEnv dst >>= kernelTypeHead curEnv dst
         unless (ha == hb) $ failM ("sub-multiplicity changes an arrow classifier: " ++ pp src ++ " to " ++ pp dst)
