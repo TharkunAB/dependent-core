@@ -724,8 +724,8 @@ localAssumptions ty mBody past
         | IntMap.null (fst st) = st
         | otherwise = case sc of
             SMCoRefl t -> goTy d t st
-            SMCoOne _ mf w a b -> goTy d b (goTy d a (goTy d w (goTy d mf st)))
-            SMCoArr _ mf mp sc1 sc2 -> goSubMultCo d sc2 (goSubMultCo d sc1 (goTy d mp (goTy d mf st)))
+            SMCoOne _ mf w ha hb a b -> goTy d b (goTy d a (goTy d hb (goTy d ha (goTy d w (goTy d mf st)))))
+            SMCoArr _ mf mp ha hb sc1 sc2 -> goSubMultCo d sc2 (goSubMultCo d sc1 (goTy d hb (goTy d ha (goTy d mp (goTy d mf st)))))
             SMCoAll _ mf k sc1 -> goSubMultCo (d + 1) sc1 (goKind d k (goTy d mf st))
             SMCoPi _ _ mp a sc1 -> goSubMultCo (d + 1) sc1 (goTy d a (goTy d mp st))
             SMCoTrans sc1 sc2 -> goSubMultCo d sc2 (goSubMultCo d sc1 st)

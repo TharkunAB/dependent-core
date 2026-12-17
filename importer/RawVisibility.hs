@@ -7,7 +7,7 @@ module RawVisibility (main) where
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), Expr (..), RCo (..), RetVis (..), SubMultCo (..), TermMode (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), RCo (..), RetVis (..), SubMultCo (..), TermMode (..), Ty (..), typeHeadLifted)
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
@@ -139,8 +139,10 @@ checkSubMultiplicity flags = do
                 _ -> fail (label ++ ": unexpected nominal evidence " ++ show e)
     (sig, t, e) <- submit "relax" one (exprType many) R.SubMultProv []
     case e of
-        Right rhs@(ESubMult _ (SMCoOne _ _ TMultMany _ _))
-            | Just (Checked _ actual _) <- checkClosed sig rhs, actual == t -> pure ()
+        Right rhs@(ESubMult _ (SMCoOne ModeP _ TMultMany ha hb _ _))
+            | ha == typeHeadLifted
+            , hb == typeHeadLifted
+            , Just (Checked _ actual _) <- checkClosed sig rhs, actual == t -> pure ()
         _ -> fail ("relax: expected checked ESubMult (SMCoOne ModeP ... TMultMany ...), got " ++ show e)
     rejectsWith "unsupported nominal coercion:" "wrongOrigin" one (exprType many) (R.PluginProv "role control") []
     rejectsWith "unsupported sub-multiplicity coercion:" "reverse" many (exprType one) R.SubMultProv []

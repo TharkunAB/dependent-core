@@ -534,9 +534,9 @@ traverseDeclsCloseCoTarget f (CCTArr tm mf mp a tgt) =
 -- | Traverse all declaration indices inside a directed sub-multiplicity coercion.
 traverseDeclsSubMultCo :: (Applicative f) => (Nat -> f Nat) -> SubMultCo -> f SubMultCo
 traverseDeclsSubMultCo f (SMCoRefl t) = SMCoRefl <$> traverseDeclsTy f t
-traverseDeclsSubMultCo f (SMCoOne tm mf w a b) = SMCoOne tm <$> traverseDeclsTy f mf <*> traverseDeclsTy f w <*> traverseDeclsTy f a <*> traverseDeclsTy f b
-traverseDeclsSubMultCo f (SMCoArr tm mf mp sc1 sc2) =
-    SMCoArr tm <$> traverseDeclsTy f mf <*> traverseDeclsTy f mp <*> traverseDeclsSubMultCo f sc1 <*> traverseDeclsSubMultCo f sc2
+traverseDeclsSubMultCo f (SMCoOne tm mf w ha hb a b) = SMCoOne tm <$> traverseDeclsTy f mf <*> traverseDeclsTy f w <*> traverseDeclsTy f ha <*> traverseDeclsTy f hb <*> traverseDeclsTy f a <*> traverseDeclsTy f b
+traverseDeclsSubMultCo f (SMCoArr tm mf mp ha hb sc1 sc2) =
+    SMCoArr tm <$> traverseDeclsTy f mf <*> traverseDeclsTy f mp <*> traverseDeclsTy f ha <*> traverseDeclsTy f hb <*> traverseDeclsSubMultCo f sc1 <*> traverseDeclsSubMultCo f sc2
 traverseDeclsSubMultCo f (SMCoAll tm mf k sc) = SMCoAll tm <$> traverseDeclsTy f mf <*> traverseDeclsKind f k <*> traverseDeclsSubMultCo f sc
 traverseDeclsSubMultCo f (SMCoPi tm vis mp a sc) = SMCoPi tm vis <$> traverseDeclsTy f mp <*> traverseDeclsTy f a <*> traverseDeclsSubMultCo f sc
 traverseDeclsSubMultCo f (SMCoTrans sc1 sc2) = SMCoTrans <$> traverseDeclsSubMultCo f sc1 <*> traverseDeclsSubMultCo f sc2
@@ -1083,10 +1083,10 @@ traverseVarsCloseCoTarget f c (CCTArr tm mf mp a tgt) =
 -- | Traverse de Bruijn variables inside a directed sub-multiplicity coercion with the current binder depth.
 traverseVarsSubMultCo :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> SubMultCo -> f SubMultCo
 traverseVarsSubMultCo f c (SMCoRefl t) = SMCoRefl <$> traverseVarsTy f c t
-traverseVarsSubMultCo f c (SMCoOne tm mf w a b) =
-    SMCoOne tm <$> traverseVarsTy f c mf <*> traverseVarsTy f c w <*> traverseVarsTy f c a <*> traverseVarsTy f c b
-traverseVarsSubMultCo f c (SMCoArr tm mf mp sc1 sc2) =
-    SMCoArr tm <$> traverseVarsTy f c mf <*> traverseVarsTy f c mp <*> traverseVarsSubMultCo f c sc1 <*> traverseVarsSubMultCo f c sc2
+traverseVarsSubMultCo f c (SMCoOne tm mf w ha hb a b) =
+    SMCoOne tm <$> traverseVarsTy f c mf <*> traverseVarsTy f c w <*> traverseVarsTy f c ha <*> traverseVarsTy f c hb <*> traverseVarsTy f c a <*> traverseVarsTy f c b
+traverseVarsSubMultCo f c (SMCoArr tm mf mp ha hb sc1 sc2) =
+    SMCoArr tm <$> traverseVarsTy f c mf <*> traverseVarsTy f c mp <*> traverseVarsTy f c ha <*> traverseVarsTy f c hb <*> traverseVarsSubMultCo f c sc1 <*> traverseVarsSubMultCo f c sc2
 traverseVarsSubMultCo f c (SMCoAll tm mf k sc) =
     SMCoAll tm <$> traverseVarsTy f c mf <*> traverseVarsKind f c k <*> traverseVarsSubMultCo f (c + 1) sc
 traverseVarsSubMultCo f c (SMCoPi tm vis mp a sc) =

@@ -355,8 +355,8 @@ shiftByCloseCoTarget k c (CCTArr tm mf mp a tgt) =
 -- | Shift a directed sub-multiplicity witness by @k@ binders at cutoff @c@.
 shiftBySubMultCo :: Int -> Int -> SubMultCo -> SubMultCo
 shiftBySubMultCo k c (SMCoRefl t) = SMCoRefl (shiftByTy k c t)
-shiftBySubMultCo k c (SMCoOne tm mf w a b) = SMCoOne tm (shiftByTy k c mf) (shiftByTy k c w) (shiftByTy k c a) (shiftByTy k c b)
-shiftBySubMultCo k c (SMCoArr tm mf mp sc1 sc2) = SMCoArr tm (shiftByTy k c mf) (shiftByTy k c mp) (shiftBySubMultCo k c sc1) (shiftBySubMultCo k c sc2)
+shiftBySubMultCo k c (SMCoOne tm mf w ha hb a b) = SMCoOne tm (shiftByTy k c mf) (shiftByTy k c w) (shiftByTy k c ha) (shiftByTy k c hb) (shiftByTy k c a) (shiftByTy k c b)
+shiftBySubMultCo k c (SMCoArr tm mf mp ha hb sc1 sc2) = SMCoArr tm (shiftByTy k c mf) (shiftByTy k c mp) (shiftByTy k c ha) (shiftByTy k c hb) (shiftBySubMultCo k c sc1) (shiftBySubMultCo k c sc2)
 shiftBySubMultCo k c (SMCoAll tm mf ka sc) = SMCoAll tm (shiftByTy k c mf) (shiftByKind k c ka) (shiftBySubMultCo k (c + 1) sc)
 shiftBySubMultCo k c (SMCoPi tm vis mp a sc) = SMCoPi tm vis (shiftByTy k c mp) (shiftByTy k c a) (shiftBySubMultCo k (c + 1) sc)
 shiftBySubMultCo k c (SMCoTrans sc1 sc2) = SMCoTrans (shiftBySubMultCo k c sc1) (shiftBySubMultCo k c sc2)

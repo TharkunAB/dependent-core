@@ -189,8 +189,8 @@ isReflKernelRCo rvs rco = case rco of
 isReflKernelSubMultCo :: SubMultCo -> Bool
 isReflKernelSubMultCo = \case
     SMCoRefl _ -> True
-    SMCoOne _ _ w _ _ -> w == TMultOne
-    SMCoArr _ _ _ sc1 sc2 -> isReflKernelSubMultCo sc1 && isReflKernelSubMultCo sc2
+    SMCoOne _ _ w _ _ _ _ -> w == TMultOne
+    SMCoArr _ _ _ _ _ sc1 sc2 -> isReflKernelSubMultCo sc1 && isReflKernelSubMultCo sc2
     SMCoAll _ _ _ sc -> isReflKernelSubMultCo sc
     SMCoPi _ _ _ _ sc -> isReflKernelSubMultCo sc
     SMCoTrans sc1 sc2 -> isReflKernelSubMultCo sc1 && isReflKernelSubMultCo sc2

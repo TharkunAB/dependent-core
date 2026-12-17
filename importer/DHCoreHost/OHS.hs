@@ -234,6 +234,8 @@ Version history:
   'NCoTypeHead'..'NCoUSumElemNth', 'NRCoUTuple'..'NRCoUSumElem',
   'NEPrimOp1'..'NECaseUSum'), and extends 'FPrimTy' and 'FPrimLit' to all 16
   pure machine primitive types.
+- v26: stores the domain and codomain classifier heads in 'NSMCoOne' and
+  'NSMCoArr', after the multiplicity and before the operands.
 -}
 
 {- Note [Named .ohs and per-item ABI hashes]
@@ -287,7 +289,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version. See Note [OHS format version].
 ohsVersion :: Word32
-ohsVersion = 25
+ohsVersion = 26
 
 -- | GHC-free unit identifier used in unit-qualified declaration keys.
 type UnitId = String
@@ -1017,8 +1019,8 @@ data FlatNode
     | NRASizeSub !NodeId
     | -- SubMultCo
       NSMCoRefl !NodeId
-    | NSMCoOne !FTermMode !NodeId !NodeId !NodeId !NodeId
-    | NSMCoArr !FTermMode !NodeId !NodeId !NodeId !NodeId
+    | NSMCoOne !FTermMode !NodeId !NodeId !NodeId !NodeId !NodeId !NodeId
+    | NSMCoArr !FTermMode !NodeId !NodeId !NodeId !NodeId !NodeId !NodeId
     | NSMCoAll !FTermMode !NodeId !NodeId !NodeId
     | NSMCoPi !FTermMode !FRetVis !NodeId !NodeId !NodeId
     | NSMCoTrans !NodeId !NodeId
@@ -2174,18 +2176,22 @@ internCloseCoTarget tgt = case tgt of
 internSubMultCo :: SubMultCo -> IM NodeId
 internSubMultCo sc = case sc of
     SMCoRefl t -> internTy t >>= internNode . NSMCoRefl
-    SMCoOne tm mf w a b -> do
+    SMCoOne tm mf w ha hb a b -> do
         mf' <- internTy mf
         w' <- internTy w
+        ha' <- internTy ha
+        hb' <- internTy hb
         a' <- internTy a
         b' <- internTy b
-        internNode (NSMCoOne (toFTermMode tm) mf' w' a' b')
-    SMCoArr tm mf mp sc1 sc2 -> do
+        internNode (NSMCoOne (toFTermMode tm) mf' w' ha' hb' a' b')
+    SMCoArr tm mf mp ha hb sc1 sc2 -> do
         mf' <- internTy mf
         mp' <- internTy mp
+        ha' <- internTy ha
+        hb' <- internTy hb
         sc1' <- internSubMultCo sc1
         sc2' <- internSubMultCo sc2
-        internNode (NSMCoArr (toFTermMode tm) mf' mp' sc1' sc2')
+        internNode (NSMCoArr (toFTermMode tm) mf' mp' ha' hb' sc1' sc2')
     SMCoAll tm mf k sc1 -> do
         mf' <- internTy mf
         k' <- internKind k
@@ -2772,8 +2778,8 @@ decodeTableFast total flatNodes = do
             NRASizeOrd ev -> DA . RASizeOrd <$> getSO ev
             NRASizeSub ev -> DA . RASizeSub <$> getSS ev
             NSMCoRefl t -> DSM . SMCoRefl <$> getT t
-            NSMCoOne tm mf w a b -> (\mf' w' a' b' -> DSM (SMCoOne (fromFTermMode tm) mf' w' a' b')) <$> getT mf <*> getT w <*> getT a <*> getT b
-            NSMCoArr tm mf mp sc1 sc2 -> (\mf' mp' sc1' sc2' -> DSM (SMCoArr (fromFTermMode tm) mf' mp' sc1' sc2')) <$> getT mf <*> getT mp <*> getSM sc1 <*> getSM sc2
+            NSMCoOne tm mf w ha hb a b -> (\mf' w' ha' hb' a' b' -> DSM (SMCoOne (fromFTermMode tm) mf' w' ha' hb' a' b')) <$> getT mf <*> getT w <*> getT ha <*> getT hb <*> getT a <*> getT b
+            NSMCoArr tm mf mp ha hb sc1 sc2 -> (\mf' mp' ha' hb' sc1' sc2' -> DSM (SMCoArr (fromFTermMode tm) mf' mp' ha' hb' sc1' sc2')) <$> getT mf <*> getT mp <*> getT ha <*> getT hb <*> getSM sc1 <*> getSM sc2
             NSMCoAll tm mf k sc -> (\mf' k' sc' -> DSM (SMCoAll (fromFTermMode tm) mf' k' sc')) <$> getT mf <*> getK k <*> getSM sc
             NSMCoPi tm vis mp a sc -> (\mp' a' sc' -> DSM (SMCoPi (fromFTermMode tm) (fromFRetVis vis) mp' a' sc')) <$> getT mp <*> getT a <*> getSM sc
             NSMCoTrans sc1 sc2 -> (\sc1' sc2' -> DSM (SMCoTrans sc1' sc2')) <$> getSM sc1 <*> getSM sc2

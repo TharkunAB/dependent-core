@@ -4131,8 +4131,8 @@ inferSigRoles sig = go (map initDecl sig)
 
     bumpSubMult rt d sc rs = case sc of
         SMCoRefl _ -> rs
-        SMCoOne _ mf w a b -> bumpTy rt d b D.RNom (bumpTy rt d a D.RNom (bumpTy rt d w D.RNom (bumpTy rt d mf D.RNom rs)))
-        SMCoArr _ mf mp c1 c2 -> bumpSubMult rt d c2 (bumpSubMult rt d c1 (bumpTy rt d mp D.RNom (bumpTy rt d mf D.RNom rs)))
+        SMCoOne _ mf w ha hb a b -> bumpTy rt d b D.RNom (bumpTy rt d a D.RNom (bumpTy rt d hb D.RNom (bumpTy rt d ha D.RNom (bumpTy rt d w D.RNom (bumpTy rt d mf D.RNom rs)))))
+        SMCoArr _ mf mp ha hb c1 c2 -> bumpSubMult rt d c2 (bumpSubMult rt d c1 (bumpTy rt d hb D.RNom (bumpTy rt d ha D.RNom (bumpTy rt d mp D.RNom (bumpTy rt d mf D.RNom rs)))))
         SMCoAll _ mf k c -> bumpSubMult rt (d + 1) c (bumpKind rt d k (bumpTy rt d mf D.RNom rs))
         SMCoPi _ _ mp a c -> bumpSubMult rt (d + 1) c (bumpTy rt d a D.RNom (bumpTy rt d mp D.RNom rs))
         SMCoTrans c1 c2 -> bumpSubMult rt d c2 (bumpSubMult rt d c1 rs)
@@ -9539,10 +9539,14 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
             , role == R.Nominal || role == R.Representational
             , isValidSubMultArrow curEnv l r
             , R.FunTy laf lm _ la lb <- coreFullView l
-            , R.FunTy raf _ rmult _ _ <- coreFullView r
+            , R.FunTy raf _ rmult ra rb <- coreFullView r
             , laf == raf
-            , laf == R.FTF_T_T || laf == R.FTF_Logical ->
-                SMCoOne (trTermMode (Var.funTyTermMode laf)) <$> trMatchFlag curEnv lm <*> trMultTy curEnv rmult <*> trLiftedTy curEnv la <*> trTy curEnv lb
+            , laf == R.FTF_T_T || laf == R.FTF_Logical -> do
+                flag <- trMatchFlag curEnv lm
+                w <- trMultTy curEnv rmult
+                (ha, a) <- endpoint curEnv la ra
+                (hb, b) <- endpoint curEnv lb rb
+                pure (SMCoOne (trTermMode (Var.funTyTermMode laf)) flag w ha hb a b)
         R.FunCo role af1 af2 ma mult cArg cRes
             | role == R.Nominal || role == R.Representational
             , isKernelArrCo af1 af2 cArg -> do
@@ -9550,21 +9554,21 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
                 let tm = trTermMode (Var.funTyTermMode af1)
                 flag <- trMatchFlagCo curEnv ma
                 mRelax <- subMultRelaxTarget curEnv p mult
+                let Pair argL argR = coercionKind cArg
+                    Pair resL resR = coercionKind cRes
+                    directed l r = if p then endpoint curEnv l r else endpoint curEnv r l
+                (ha, aTy) <- directed argL argR
+                (hb, bTy) <- directed resL resR
                 case mRelax of
                     Just w -> do
-                        let Pair argL argR = coercionKind cArg
-                            Pair resL resR = coercionKind cRes
-                            (aSrc, bSrc) = if p then (argL, resL) else (argR, resR)
-                        aTy <- trLiftedTy curEnv aSrc
-                        bTy <- trTy curEnv bSrc
                         scArg <- go curEnv (not p) cArg
                         scRes <- go curEnv p cRes
-                        pure (SMCoTrans (SMCoOne tm flag w aTy bTy) (SMCoArr tm flag w scArg scRes))
+                        pure (SMCoTrans (SMCoOne tm flag w ha hb aTy bTy) (SMCoArr tm flag w ha hb scArg scRes))
                     Nothing -> do
                         cpi <- trMultCo curEnv mult
                         case cpi of
                             CoRefl mp ->
-                                SMCoArr tm flag mp <$> go curEnv (not p) cArg <*> go curEnv p cRes
+                                SMCoArr tm flag mp ha hb <$> go curEnv (not p) cArg <*> go curEnv p cRes
                             _ -> failM ("unsupported sub-multiplicity coercion: " ++ pp c)
         R.ForAllCo tv fl1 fl2 ma R.MRefl bodyCo
             | not (isCoVar tv)
@@ -9584,6 +9588,15 @@ trSubMultCo env pos co = inTypeContext (go env pos co)
                 a <- trLiftedTy curEnv (idType b)
                 SMCoPi (trTermMode (Var.depFunTermMode vl)) (trRetVis vl) mp a <$> go (BVar b : curEnv) p bodyCo
         _ -> failM ("unsupported sub-multiplicity coercion: " ++ pp c)
+
+    -- Each endpoint must keep its classifier, including in a contravariant argument.
+    endpoint :: [Bnd] -> R.Type -> R.Type -> M (Ty, Ty)
+    endpoint curEnv src dst = do
+        a <- trTy curEnv src
+        ha <- kernelTypeHead curEnv src a
+        hb <- trTy curEnv dst >>= kernelTypeHead curEnv dst
+        unless (ha == hb) $ failM ("sub-multiplicity changes an arrow classifier: " ++ pp src ++ " to " ++ pp dst)
+        pure (ha, a)
 
     subMultRelaxTarget :: [Bnd] -> Bool -> R.Coercion -> M (Maybe Ty)
     subMultRelaxTarget curEnv p c = case c of
@@ -9706,14 +9719,14 @@ bridgeSubMultTy t1 t2
 bridgeSubMultTy (TArr tm1 mf1 mp1 h1a h1b a1 b1) (TArr tm2 mf2 mp2 h2a h2b a2 b2)
     | tm1 == tm2 && mf1 == mf2 && h1a == typeHeadLifted && h1b == typeHeadLifted && h2a == typeHeadLifted && h2b == typeHeadLifted =
         if mp1 == mp2
-            then SMCoArr tm1 mf1 mp1 <$> bridgeSubMultTy a2 a1 <*> bridgeSubMultTy b1 b2
+            then SMCoArr tm1 mf1 mp1 h1a h1b <$> bridgeSubMultTy a2 a1 <*> bridgeSubMultTy b1 b2
             else case mp1 of
                 TMultOne -> do
-                    let step1 = SMCoOne tm1 mf1 mp2 a1 b1
+                    let step1 = SMCoOne tm1 mf1 mp2 h1a h1b a1 b1
                     if a1 == a2 && b1 == b2
                         then Just step1
                         else do
-                            step2 <- SMCoArr tm1 mf1 mp2 <$> bridgeSubMultTy a2 a1 <*> bridgeSubMultTy b1 b2
+                            step2 <- SMCoArr tm1 mf1 mp2 h1a h1b <$> bridgeSubMultTy a2 a1 <*> bridgeSubMultTy b1 b2
                             Just (SMCoTrans step1 step2)
                 _ -> Nothing
 bridgeSubMultTy (TAll tm1 mf1 k1 b1) (TAll tm2 mf2 k2 b2)
