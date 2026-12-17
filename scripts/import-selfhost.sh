@@ -345,11 +345,13 @@ run_untyped() {
       return 1
     fi
   done
-  run_check_module 64 "DHCore.Dep.Untyped" 0 109 "$ROOT/src/DHCore/Dep/Untyped.hs" \
+  run_check_module 64 "DHCore.Dep.Untyped" 0 114 "$ROOT/src/DHCore/Dep/Untyped.hs" \
     --dep "$debruijn_proof" toShiftU toShiftUs toShiftU+toShiftUs toNthU \
     cancelShiftU+cancelShiftUs cancelShiftU cancelShiftUs substShiftU substShiftUs \
     shiftParamsU shiftParamsUs shiftSubstU shiftSubstUs shiftInstU shiftInstUs \
     substSubstParamsU substSubstParamsUs shiftOpenU \
+    substSubstU substSubstUs substOpenU liftSubstU \
+    substSubstDesc+substSubstDescs substSubstDesc substSubstDescs \
     toDescUInj fromToU fromToUs shiftNthDesc \
     shiftParamsDesc+shiftParamsDescs shiftParamsDesc shiftParamsDescs \
     substParamsDesc+substParamsDescs substParamsDesc substParamsDescs \
