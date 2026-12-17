@@ -2804,6 +2804,22 @@ coSynthWithContext sig cr g wg co =
     I.elaborateCo (lenCtx g) (lenCtx g) co >>=? \(I.ImageCo (Is scoped) Refl) ->
         coSynthFinite sig cr g wg scoped
 
+{- Note [Reuse the fixed-point argument]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The step from @fix self. w self@ puts the original fixed point in
+the argument of the resulting application. The checked application
+already contains its typing proof. 'checkFiniteWithRuntime' checks
+an 'EFix' argument by synthesis in the same mode and context.
+Only reuse the argument after the step and the complete reduct match.
+'TyFix' determines the source type. Keep the comparison of this type
+with the result type. 'CStep' still stores both derivations.
+-}
+
+-- | Recover the source typing from the reduct of a fixed-point application.
+fixArgument :: HasTypeM m sig g (EApp f (EFix a body)) b -> HasTypeM m sig g (EFix a body) a
+fixArgument (TyApp _ d@TyFix{}) = d
+fixArgument (TyAppR _ d@TyFix{}) = d
+
 -- | Check scope-indexed nominal coercion syntax.
 coSynthFinite :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (co :: I.Co (LocalScope g)) -> Maybe (CoSynth sig g (I.forgetCo co))
 coSynthFinite sig cr g wg (I.CoRefl t) = synthFiniteKind sig cr g wg t >>=? \(SynthKind _ h) -> Just (CoSynth (I.forgetTy t) (I.forgetTy t) (CRefl h))
@@ -2906,9 +2922,13 @@ coSynthFinite sig cr g wg (I.CoStep e e') =
             stepFiniteIn sig cr (relCtx g) (relWfCtx g wg) e >>=? \(Stepped e'' st) ->
                 eqE e'' (I.forgetE e') >>=? \Refl ->
                     synthFinite SIrrel sig cr (relCtx g) (relWfCtx g wg) e' >>=? \(SynthM t' de') ->
-                        synthFinite SIrrel sig cr (relCtx g) (relWfCtx g wg) e >>=? \(SynthM t de) ->
-                            eqTy t t' >>=? \Refl ->
-                                Just (CoSynth (TTm (I.forgetE e)) (reflect (I.forgetE e')) (CStep st de' de))
+                        let source = case Is (I.forgetE e) of
+                                Is (EFix a (EApp _ (EVar Zero))) -> case st of
+                                    SFix -> Just (SynthM a (fixArgument de'))
+                                _ -> synthFinite SIrrel sig cr (relCtx g) (relWfCtx g wg) e
+                         in source >>=? \(SynthM t de) ->
+                                eqTy t t' >>=? \Refl ->
+                                    Just (CoSynth (TTm (I.forgetE e)) (reflect (I.forgetE e')) (CStep st de' de))
 coSynthFinite sig cr g wg (I.CoNth k co) = coSynthFinite sig cr g wg co >>=? \(CoSynth t1 t2 dco) -> nthSynth k t1 t2 dco
 coSynthFinite sig cr g wg (I.CoCaseR q i k1 k2 r s ks) =
     coSynthFinite sig cr g wg i >>=? \(CoSynth i1 i2 di) ->
