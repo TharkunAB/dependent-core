@@ -1,6 +1,38 @@
-# Handoff (2026-12-13)
+# Handoff (2026-12-17)
 
-## Current priorities
+## UNFINISHED — proposed type system extensions
+
+The four flags below are proposals. The proof modules use
+`-XDependentTypes`. They check fragments of the proposed calculi.
+They do not enable these flags in GHC. The specifications are in
+`docs/dependent-haskell/specs/` in the compiler repository.
+
+### TODO
+
+1. **`-XStratifiedTypes`**. Start with
+   [Context](src/DHCore/Dep/Stratified/Context.hs) and
+   [LowerBound](src/DHCore/Dep/Stratified/LowerBound.hs).
+   `decTelescope` decides finite lower bounds that refer to older
+   slots. Extend the decision procedure to more general Givens.
+   Check both entailment and refutation. Keep the free tail of the
+   valuation and the mode of each bound.
+2. **`-XPropTypes`**. Start with
+   [Elimination](src/DHCore/Dep/Prop/Elimination.hs). Extend the finite
+   erasure proof to proof-indexed conversion. Keep nominal equality
+   separate from the equivalence of propositions.
+3. **`-XNonComputableTypes`**. Start with
+   [BoxErasure](src/DHCore/Dep/NonComputable/BoxErasure.hs) and
+   `observeRuntimeExtraction` in Elimination. Both terms extract to the
+   same pure syntax. Prove that `evalPure` on this syntax agrees with
+   the runtime result under related environments. Include nested cases.
+4. **`-XCubicalTypes`**. Start with `cubical-types.rst`. There is no
+   proof module yet. Specify a small face context and prove that
+   substitution preserves its transport rules before adding Glue.
+
+Run `scripts/check.sh full` and
+`runhaskell -package-env=- scripts/check-totality.hs --strict`.
+
+## Earlier priorities (2026-12-13)
 
 Continue the Core extensions in Slice 9. Slice 12c covers the four
 tiers for opaque chains with one immediate predecessor per caller.
