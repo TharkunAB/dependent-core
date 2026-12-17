@@ -143,7 +143,9 @@ checkSubMultiplicity flags = do
         Right rhs@(ESubMult _ (SMCoOne ModeP _ TMultMany ha hb _ _))
             | ha == typeHeadLifted
             , hb == typeHeadLifted
-            , Just (Checked _ actual _) <- checkClosed sig rhs, actual == t -> pure ()
+            , Just (Checked _ actual _) <- checkClosed sig rhs
+            , actual == t ->
+                pure ()
         _ -> fail ("relax: expected checked ESubMult (SMCoOne ModeP ... TMultMany ...), got " ++ show e)
     rejectsWith "unsupported nominal coercion:" "wrongOrigin" one (exprType many) (R.PluginProv "role control") []
     rejectsWith "unsupported sub-multiplicity coercion:" "reverse" many (exprType one) R.SubMultProv []
