@@ -2,8 +2,16 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE ListTuplePuns #-}
 
-{- | Proof that replacing a non-computable dependency under a proposition box
+{- | UNFINISHED. This module checks part of the @-XNonComputableTypes@
+proposal. GHC does not implement the proposed flag.
+
+Replacing a non-computable dependency under a proposition box
 preserves logical execution in the adjoint calculus.
+
+TODO
+
+Prove that @evalPure@ on the extracted term agrees with runtime
+evaluation under related environments. Include nested case expressions.
 -}
 module DHCore.Dep.NonComputable.BoxErasure (
     BoxRewrite (..),

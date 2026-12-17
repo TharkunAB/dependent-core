@@ -5,7 +5,16 @@
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
--- | Contextual bounds and single-binder instantiation for universe levels.
+{- | UNFINISHED. This module checks part of the @-XStratifiedTypes@ proposal.
+GHC does not implement the proposed flag.
+
+The proofs cover contextual level bounds and substitution for one binder.
+
+TODO
+
+Preserve the identity of the lifted code in the result of
+@instantiateLift@. Prove that instantiation commutes with conversion.
+-}
 module DHCore.Dep.Stratified.Context (
     LevelBound (..),
     LevelGiven (..),

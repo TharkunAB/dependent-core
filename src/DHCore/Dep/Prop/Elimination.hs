@@ -3,7 +3,11 @@
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | Elimination from proof hypotheses in a finite fragment of adjoint HOL.
+{- | UNFINISHED. This module checks part of the @-XPropTypes@ proposal.
+GHC does not implement the proposed flag.
+
+The proofs cover elimination from proof hypotheses in a finite fragment
+of adjoint HOL.
 The types of computational terms expose no elimination rule for disjunction
 or squash. The model admits empty elimination and equality transport at
 semantic Boolean indices.
@@ -12,6 +16,12 @@ The source interpreter keeps proof witnesses. The runtime interpreter
 receives only their erasure. The agreement theorem ranges over typed proof
 environments with inhabitants for every hypothesis. It concerns a finite
 object calculus and does not interpret FC coercions or partial Haskell terms.
+
+TODO
+
+Extend the erasure proof to proof-indexed conversion. Keep nominal
+equality separate from logical equivalence. Prove that @evalPure@ on the
+extracted syntax agrees with runtime evaluation under related environments.
 -}
 module DHCore.Dep.Prop.Elimination (
     SquashedBool,

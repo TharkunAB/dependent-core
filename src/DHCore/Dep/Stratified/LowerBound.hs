@@ -5,7 +5,17 @@
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
--- | Decide level entailment for a finite telescope of lower bounds.
+{- | UNFINISHED. This module checks part of the @-XStratifiedTypes@ proposal.
+GHC does not implement the proposed flag.
+
+The decision procedure covers finite telescopes of lower bounds. Each
+bound can refer only to older variables.
+
+TODO
+
+Extend the procedure to arbitrary Givens. Prove entailment or
+refutation while preserving the free variables and the mode of each bound.
+-}
 module DHCore.Dep.Stratified.LowerBound (
     LowerBoundContext,
     LowerBoundSem,
