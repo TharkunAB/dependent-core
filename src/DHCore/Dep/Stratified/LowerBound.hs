@@ -5,18 +5,21 @@
 {-# LANGUAGE StandaloneKindSignatures #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
--- | Decision of a level query under one lower bound for the newest variable.
+-- | Decide level entailment for a finite telescope of lower bounds.
 module DHCore.Dep.Stratified.LowerBound (
     LowerBoundContext,
     LowerBoundSem,
     DecLowerBound (..),
     decLowerBound,
+    telescopeBounds (..),
+    DecLevelContext (..),
+    decTelescope,
 ) where
 
 import DHCore.Dep.Stratified.Context (
     ContextLevelLe (..),
     LevelBound (..),
-    LevelGiven (LevelHere),
+    LevelGiven (..),
     SatisfiesLevels (..),
     contextLevelLeSound,
  )
@@ -33,7 +36,7 @@ import Data.Logic.Adjoint.Level.Dependent (
     lookupLevelEnv (..),
  )
 import Data.Logic.Adjoint.Mode.Dependent (ModeAnn (..))
-import Data.Nat.Dependent (LE, Nat (..))
+import Data.Nat.Dependent (LE, Nat (..), maxNat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Void (Void)
 
@@ -63,17 +66,47 @@ data DecLowerBound m s u v where
         (LowerBoundSem m s u v -> Void) ->
         DecLowerBound m s u v
 
--- | Replace the newest variable and retain every older index.
-replaceHead :: LevelExpr -> LevelExpr -> LevelExpr
-replaceHead _ L0 = L0
-replaceHead t (LUp u) = LUp (replaceHead t u)
-replaceHead t (LMax u v) = LMax (replaceHead t u) (replaceHead t v)
-replaceHead t (LVar Zero) = t
-replaceHead _ (LVar (Succ i)) = LVar (Succ i)
+-- | Transport both endpoints of each Given under a new binder.
+weakenBounds :: [ModeAnn mode LevelBound] -> [ModeAnn mode LevelBound]
+weakenBounds [] = []
+weakenBounds (MkModeAnn m (LevelBound u v) : gs) =
+    MkModeAnn m (LevelBound (weakenLevel u) (weakenLevel v)) : weakenBounds gs
 
--- | Raise the newest variable to the least value above it and the lower bound.
-headMax :: LevelExpr -> LevelExpr
-headMax s = LMax (LVar Zero) (weakenLevel s)
+-- | Turn scoped lower bounds into the original mode-annotated Givens.
+telescopeBounds :: [ModeAnn mode LevelExpr] -> [ModeAnn mode LevelBound]
+telescopeBounds [] = []
+telescopeBounds (MkModeAnn m s : ss) =
+    MkModeAnn m (LevelBound (weakenLevel s) (LVar Zero)) : weakenBounds (telescopeBounds ss)
+
+-- | The newest bound uses an erased mode. The older bounds retain their modes.
+type HeadContext (m :: mode) (s :: LevelExpr) (ss :: [ModeAnn mode LevelExpr]) =
+    MkModeAnn m ('LevelBound (weakenLevel s) (LVar Zero)) : weakenBounds (telescopeBounds ss)
+
+-- | Semantic entailment in the valuations satisfying the original context.
+type ContextSem (gs :: [ModeAnn mode LevelBound]) (u :: LevelExpr) (v :: LevelExpr) =
+    foreach (env :: LevelEnv) -> SatisfiesLevels env gs -> LE (evalLevel env u) (evalLevel env v)
+
+-- | A contextual derivation or two refutations from the unconditional solver.
+type DecLevelContext :: forall {mode :: Type}. [ModeAnn mode LevelBound] -> LevelExpr -> LevelExpr -> Type
+data DecLevelContext gs u v where
+    ContextYes :: ContextLevelLe gs u v -> DecLevelContext gs u v
+    ContextNo ::
+        (ContextLevelLe gs u v -> Void) ->
+        (ContextSem gs u v -> Void) ->
+        DecLevelContext gs u v
+
+-- | Rewrite a query with all lower bounds, leaving free older variables unchanged.
+rho :: [ModeAnn mode LevelExpr] -> LevelExpr -> LevelExpr
+rho [] u = u
+rho (MkModeAnn _ s : ss) u = rhoHead s ss u
+
+-- | Rewrite under the newest bound and its older telescope.
+rhoHead :: LevelExpr -> [ModeAnn mode LevelExpr] -> LevelExpr -> LevelExpr
+rhoHead _ _ L0 = L0
+rhoHead s ss (LUp u) = LUp (rhoHead s ss u)
+rhoHead s ss (LMax u v) = LMax (rhoHead s ss u) (rhoHead s ss v)
+rhoHead s ss (LVar Zero) = LMax (LVar Zero) (weakenLevel (rho ss s))
+rhoHead _ ss (LVar (Succ i)) = weakenLevel (rho ss (LVar i))
 
 -- | Map inequalities through both operands of maximum.
 contextMaxMono ::
@@ -84,24 +117,96 @@ contextMaxMono ::
 contextMaxMono u v a b =
     CLMaxLub (CLTrans u a (CLUniversal LLMaxL)) (CLTrans v b (CLUniversal LLMaxR))
 
--- | The Given makes replacing the newest variable by its maximum reversible.
+-- | Keep the position of a Given under a new binder.
+weakenGiven ::
+    foreach (gs :: [ModeAnn mode LevelBound]) ->
+    LevelGiven gs u v ->
+    LevelGiven (weakenBounds gs) (weakenLevel u) (weakenLevel v)
+weakenGiven (MkModeAnn _ (LevelBound _ _) : _) LevelHere = LevelHere
+weakenGiven (MkModeAnn _ (LevelBound _ _) : gs) (LevelThere g) =
+    LevelThere (weakenGiven gs g)
+
+-- | Weaken an unconditional bound by preserving its derivation rules.
+weakenLevelLe ::
+    foreach (u :: LevelExpr) (v :: LevelExpr) ->
+    LevelLe u v -> LevelLe (weakenLevel u) (weakenLevel v)
+weakenLevelLe u v proof = case proof of
+    LLRefl -> LLRefl
+    LLZero -> LLZero
+    LLUp -> LLUp
+    LLTrans mid p q ->
+        LLTrans (weakenLevel mid) (weakenLevelLe u mid p) (weakenLevelLe mid v q)
+    LLUpMono p -> case u of
+        LUp u' -> case v of
+            LUp v' -> LLUpMono (weakenLevelLe u' v' p)
+    LLUpCancel p -> LLUpCancel (weakenLevelLe (LUp u) (LUp v) p)
+    LLMaxL -> case v of
+        LMax _ _ -> LLMaxL
+    LLMaxR -> case v of
+        LMax _ _ -> LLMaxR
+    LLMaxLub p q -> case u of
+        LMax l r -> LLMaxLub (weakenLevelLe l v p) (weakenLevelLe r v q)
+    LLUpMaxDist -> case u of
+        LUp (LMax _ _) -> LLUpMaxDist
+
+-- | Weaken a derivation and insert the new head Given.
+liftTail ::
+    forall {mode :: Type} {headBound :: ModeAnn mode LevelBound}.
+    foreach (gs :: [ModeAnn mode LevelBound]) ->
+    foreach (u :: LevelExpr) (v :: LevelExpr) ->
+    ContextLevelLe gs u v ->
+    ContextLevelLe (headBound : weakenBounds gs) (weakenLevel u) (weakenLevel v)
+liftTail gs u v proof = case proof of
+    CLGiven g -> CLGiven (LevelThere (weakenGiven gs g))
+    CLUniversal p -> CLUniversal (weakenLevelLe u v p)
+    CLTrans mid p q ->
+        CLTrans
+            (weakenLevel mid)
+            (liftTail gs u mid p)
+            (liftTail gs mid v q)
+    CLUpMono p -> case u of
+        LUp u' -> case v of
+            LUp v' -> CLUpMono (liftTail gs u' v' p)
+    CLUpCancel p -> CLUpCancel (liftTail gs (LUp u) (LUp v) p)
+    CLMaxLub p q -> case u of
+        LMax l r ->
+            CLMaxLub (liftTail gs l v p) (liftTail gs r v q)
+
+-- | The telescope makes each query equivalent to its transformed query.
+telescopeEquiv ::
+    foreach (bs :: [ModeAnn mode LevelExpr]) (u :: LevelExpr) ->
+    (ContextLevelLe (telescopeBounds bs) u (rho bs u), ContextLevelLe (telescopeBounds bs) (rho bs u) u)
+telescopeEquiv [] _ = (CLUniversal LLRefl, CLUniversal LLRefl)
+telescopeEquiv (MkModeAnn m s : ss) u = headEquiv @m s ss u
+
+-- | Prove equivalence in the original context after adding the newest bound.
 headEquiv ::
     forall {mode :: Type} (m :: mode).
-    foreach (s :: LevelExpr) (u :: LevelExpr) ->
-    ( ContextLevelLe (LowerBoundContext m s) u (replaceHead (headMax s) u)
-    , ContextLevelLe (LowerBoundContext m s) (replaceHead (headMax s) u) u
-    )
-headEquiv _ L0 = (CLUniversal LLRefl, CLUniversal LLRefl)
-headEquiv s (LUp u) = case headEquiv @m s u of
+    foreach (s :: LevelExpr) (ss :: [ModeAnn mode LevelExpr]) (u :: LevelExpr) ->
+    (ContextLevelLe (HeadContext m s ss) u (rhoHead s ss u), ContextLevelLe (HeadContext m s ss) (rhoHead s ss u) u)
+headEquiv _ _ L0 = (CLUniversal LLRefl, CLUniversal LLRefl)
+headEquiv s ss (LUp u) = case headEquiv @m s ss u of
     (up, down) -> (CLUpMono up, CLUpMono down)
-headEquiv s (LMax u v) = case (headEquiv @m s u, headEquiv @m s v) of
+headEquiv s ss (LMax u v) = case (headEquiv @m s ss u, headEquiv @m s ss v) of
     ((upU, downU), (upV, downV)) ->
-        ( contextMaxMono (replaceHead (headMax s) u) (replaceHead (headMax s) v) upU upV
+        ( contextMaxMono (rhoHead s ss u) (rhoHead s ss v) upU upV
         , contextMaxMono u v downU downV
         )
-headEquiv _ (LVar Zero) =
+headEquiv _ [] (LVar Zero) =
     (CLUniversal LLMaxL, CLMaxLub (CLUniversal LLRefl) (CLGiven LevelHere))
-headEquiv _ (LVar (Succ _)) = (CLUniversal LLRefl, CLUniversal LLRefl)
+headEquiv s ss@(_ : _) (LVar Zero) = case telescopeEquiv ss s of
+    (_, down) ->
+        ( CLUniversal LLMaxL
+        , CLMaxLub
+            (CLUniversal LLRefl)
+            (CLTrans (weakenLevel s) (liftTail (telescopeBounds ss) (rho ss s) s down) (CLGiven LevelHere))
+        )
+headEquiv _ [] (LVar (Succ _)) = (CLUniversal LLRefl, CLUniversal LLRefl)
+headEquiv _ ss@(_ : _) (LVar (Succ i)) = case telescopeEquiv ss (LVar i) of
+    (up, down) ->
+        ( liftTail (telescopeBounds ss) (LVar i) (rho ss (LVar i)) up
+        , liftTail (telescopeBounds ss) (rho ss (LVar i)) (LVar i) down
+        )
 
 -- | Drop the newest slot of each representation of the valuation.
 older :: LevelEnv -> LevelEnv
@@ -129,69 +234,130 @@ evalWeaken env (LMax s t) = case evalWeaken env s of
     Refl -> case evalWeaken env t of Refl -> Refl
 evalWeaken env (LVar i) = olderLookup env i
 
--- | Evaluating replacement agrees with updating the newest slot.
-evalReplace ::
-    foreach (env :: LevelEnv) (t :: LevelExpr) (u :: LevelExpr) ->
-    evalLevel env (replaceHead t u) :~: evalLevel (EnvCons (evalLevel env t) (older env)) u
-evalReplace _ _ L0 = Refl
-evalReplace env t (LUp u) = case evalReplace env t u of Refl -> Refl
-evalReplace env t (LMax u v) = case evalReplace env t u of
-    Refl -> case evalReplace env t v of Refl -> Refl
-evalReplace _ _ (LVar Zero) = Refl
-evalReplace env _ (LVar (Succ i)) = olderLookup env i
+-- | Raise older variables first and preserve the unconstrained tail.
+raised :: [ModeAnn mode LevelExpr] -> LevelEnv -> LevelEnv
+raised [] env = env
+raised (MkModeAnn _ s : ss) env = raiseHead s ss env
 
--- | Raise the newest slot and retain the valuation for all older slots.
-raiseEnv :: LevelExpr -> LevelEnv -> LevelEnv
-raiseEnv s env = EnvCons (evalLevel env (headMax s)) (older env)
+-- | Raise the newest slot against its bound in the adjusted older valuation.
+raiseHead :: LevelExpr -> [ModeAnn mode LevelExpr] -> LevelEnv -> LevelEnv
+raiseHead s ss env =
+    let rest = raised ss (older env)
+     in EnvCons (maxNat (lookupLevelEnv env Zero) (evalLevel rest s)) rest
 
--- | The raised valuation satisfies the Given for every original valuation.
-raiseSatisfies ::
+-- | Evaluate the rewritten query in the original valuation.
+evalRho ::
+    foreach (env :: LevelEnv) (bs :: [ModeAnn mode LevelExpr]) (u :: LevelExpr) ->
+    evalLevel env (rho bs u) :~: evalLevel (raised bs env) u
+evalRho _ [] _ = Refl
+evalRho env (MkModeAnn _ s : ss) u = evalRhoHead env s ss u
+
+-- | The newest replacement agrees with reading the raised valuation.
+evalRhoHead ::
+    foreach (env :: LevelEnv) (s :: LevelExpr) (ss :: [ModeAnn mode LevelExpr]) (u :: LevelExpr) ->
+    evalLevel env (rhoHead s ss u) :~: evalLevel (raiseHead s ss env) u
+evalRhoHead _ _ _ L0 = Refl
+evalRhoHead env s ss (LUp u) = case evalRhoHead env s ss u of Refl -> Refl
+evalRhoHead env s ss (LMax u v) = case evalRhoHead env s ss u of
+    Refl -> case evalRhoHead env s ss v of Refl -> Refl
+evalRhoHead env s ss (LVar Zero) = case evalWeaken env (rho ss s) of
+    Refl -> case evalRho (older env) ss s of Refl -> Refl
+evalRhoHead env _ ss (LVar (Succ i)) = case evalWeaken env (rho ss (LVar i)) of
+    Refl -> evalRho (older env) ss (LVar i)
+
+-- | Existing Givens remain satisfied when adding one unused valuation slot.
+weakenSatisfies ::
+    foreach (x :: Nat) (env :: LevelEnv) (gs :: [ModeAnn mode LevelBound]) ->
+    SatisfiesLevels env gs -> SatisfiesLevels (EnvCons x env) (weakenBounds gs)
+weakenSatisfies _ _ [] SatisfiesNil = SatisfiesNil
+weakenSatisfies x env (MkModeAnn _ (LevelBound u v) : gs) (SatisfiesCons p rest) =
+    case evalWeaken (EnvCons x env) u of
+        Refl -> case evalWeaken (EnvCons x env) v of
+            Refl -> SatisfiesCons p (weakenSatisfies x env gs rest)
+
+-- | The raised valuation satisfies every original Given in the telescope.
+telescopeSatisfies ::
+    foreach (bs :: [ModeAnn mode LevelExpr]) (env :: LevelEnv) ->
+    SatisfiesLevels (raised bs env) (telescopeBounds bs)
+telescopeSatisfies [] _ = SatisfiesNil
+telescopeSatisfies (MkModeAnn m s : ss) env = headSatisfies @m s ss env
+
+-- | Prove the newest bound and transport the satisfied older bounds.
+headSatisfies ::
     forall {mode :: Type} (m :: mode).
-    foreach (s :: LevelExpr) (env :: LevelEnv) ->
-    SatisfiesLevels (raiseEnv s env) (LowerBoundContext m s)
-raiseSatisfies s env =
-    case evalWeaken env s of
-        Refl -> case evalWeaken (raiseEnv s env) s of
-            Refl -> SatisfiesCons (leMaxR (lookupLevelEnv env Zero) (evalLevel (older env) s)) SatisfiesNil
+    foreach (s :: LevelExpr) (ss :: [ModeAnn mode LevelExpr]) (env :: LevelEnv) ->
+    SatisfiesLevels (raiseHead s ss env) (HeadContext m s ss)
+headSatisfies s ss env = case evalWeaken (raiseHead s ss env) s of
+    Refl ->
+        SatisfiesCons
+            (leMaxR (lookupLevelEnv env Zero) (evalLevel (raised ss (older env)) s))
+            ( weakenSatisfies
+                (maxNat (lookupLevelEnv env Zero) (evalLevel (raised ss (older env)) s))
+                (raised ss (older env))
+                (telescopeBounds ss)
+                (telescopeSatisfies ss (older env))
+            )
 
--- | Use a contextual entailment at every raised valuation to remove the Given.
+-- | Use contextual entailment at every raised valuation to remove the Givens.
 raiseEntailment ::
     forall {mode :: Type} (m :: mode).
-    foreach (s :: LevelExpr) (u :: LevelExpr) (v :: LevelExpr) ->
-    LowerBoundSem m s u v ->
-    SemLevelLe (replaceHead (headMax s) u) (replaceHead (headMax s) v)
-raiseEntailment s u v sem env =
-    case evalReplace env (headMax s) u of
-        Refl -> case evalReplace env (headMax s) v of
-            Refl -> sem (raiseEnv s env) (raiseSatisfies @m s env)
+    foreach (s :: LevelExpr) (ss :: [ModeAnn mode LevelExpr]) (u :: LevelExpr) (v :: LevelExpr) ->
+    ContextSem (HeadContext m s ss) u v ->
+    SemLevelLe (rhoHead s ss u) (rhoHead s ss v)
+raiseEntailment s ss u v sem env =
+    case evalRhoHead env s ss u of
+        Refl -> case evalRhoHead env s ss v of
+            Refl -> sem (raiseHead s ss env) (headSatisfies @m s ss env)
 
-{- Note [One lower bound on the newest variable]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Use an expression from the older scope for the lower bound. Raising the
-newest variable preserves that expression's value. Every valuation maps to
-a valuation of the Given, and the Given makes the replacement reversible
-in derivations. The decision therefore uses the existing unconditional solver.
+{- Note [Lower-bound telescopes]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The newest lower bound may refer to all older slots. Raise those slots first.
+Then raise the newest slot against its bound in the resulting valuation. The
+reverse order can destroy the newest Given when its bound depends on an older
+slot. The empty telescope retains the complete free tail.
 
-This decision covers one Given. Mode annotations remain subject to the
-separate CtxGe judgment. More Givens would need their own preservation proof.
+The singleton entry has an erased head mode. Both entry points call decHead,
+which uses the head mode only in types. The tail keeps its mode annotations
+through weakening. Adjoint access to those modes remains a CtxGe judgment.
 -}
+
+-- | Decide the query after using the original newest and older Givens.
+decHead ::
+    forall {mode :: Type} (m :: mode).
+    foreach (s :: LevelExpr) (ss :: [ModeAnn mode LevelExpr]) (u :: LevelExpr) (v :: LevelExpr) ->
+    DecLevelContext (HeadContext m s ss) u v
+decHead s ss u v =
+    case decLevelLe (rhoHead s ss u) (rhoHead s ss v) of
+        DecLevelLeYes proof _ -> case (headEquiv @m s ss u, headEquiv @m s ss v) of
+            ((up, _), (_, down)) ->
+                ContextYes
+                    ( CLTrans
+                        (rhoHead s ss u)
+                        up
+                        (CLTrans (rhoHead s ss v) (CLUniversal proof) down)
+                    )
+        DecLevelLeNo noSem _ ->
+            ContextNo
+                (\proof -> noSem (raiseEntailment @m s ss u v (\env givens -> contextLevelLeSound u v env proof givens)))
+                (\sem -> noSem (raiseEntailment @m s ss u v sem))
+
+-- | Decide level entailment for a finite lower-bound telescope.
+decTelescope ::
+    foreach (bs :: [ModeAnn mode LevelExpr]) (u :: LevelExpr) (v :: LevelExpr) ->
+    DecLevelContext (telescopeBounds bs) u v
+decTelescope [] u v = case decLevelLe u v of
+    DecLevelLeYes proof _ -> ContextYes (CLUniversal proof)
+    DecLevelLeNo noSem _ ->
+        ContextNo
+            (\proof -> noSem (\env -> contextLevelLeSound u v env proof SatisfiesNil))
+            (\sem -> noSem (\env -> sem env SatisfiesNil))
+decTelescope (MkModeAnn m s : ss) u v = decHead @m s ss u v
 
 -- | Decide a query under the specified singleton lower bound.
 decLowerBound ::
     forall {mode :: Type} (m :: mode).
     foreach (s :: LevelExpr) (u :: LevelExpr) (v :: LevelExpr) ->
     DecLowerBound m s u v
-decLowerBound s u v =
-    case decLevelLe (replaceHead (headMax s) u) (replaceHead (headMax s) v) of
-        DecLevelLeYes proof _ -> case (headEquiv @m s u, headEquiv @m s v) of
-            ((up, _), (_, down)) ->
-                LowerBoundYes
-                    ( CLTrans
-                        (replaceHead (headMax s) u)
-                        up
-                        (CLTrans (replaceHead (headMax s) v) (CLUniversal proof) down)
-                    )
-        DecLevelLeNo noSem _ ->
-            LowerBoundNo
-                (\proof -> noSem (raiseEntailment @m s u v (\env givens -> contextLevelLeSound u v env proof givens)))
-                (\sem -> noSem (raiseEntailment @m s u v sem))
+decLowerBound s u v = case decHead @m s [] u v of
+    ContextYes proof -> LowerBoundYes proof
+    ContextNo noProof noSem -> LowerBoundNo noProof noSem
