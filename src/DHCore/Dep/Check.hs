@@ -1595,8 +1595,8 @@ castRValPure _ _ _ = Nothing
 
 -- | Decide whether a sub-multiplicity coercion is an atomic term-function coercion.
 funSubMultDec :: foreach (sc :: SubMultCo) -> Maybe (FunSubMult sc)
-funSubMultDec (SMCoOne _ _ _ _ _) = Just FSMOne
-funSubMultDec (SMCoArr _ _ _ _ _) = Just FSMArr
+funSubMultDec (SMCoOne _ _ _ _ _ _ _) = Just FSMOne
+funSubMultDec (SMCoArr _ _ _ _ _ _ _) = Just FSMArr
 funSubMultDec (SMCoPi _ _ _ _ _) = Just FSMPi
 funSubMultDec _ = Nothing
 
@@ -1648,10 +1648,10 @@ stepPureIn _ (EUSum _ _ _ _) = Nothing
 stepPureIn _ (EApp (ELam _ _ _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBeta)
 stepPureIn _ (EApp (ELamR _ _ _ _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBetaR)
 stepPureIn sig (EApp f@(ESubMult v sc) x) = case sc of
-    SMCoOne _ _ _ _ _ -> case valuePure sig v of
+    SMCoOne _ _ _ _ _ _ _ -> case valuePure sig v of
         Just vv -> Just (Stepped (EApp v x) (SSubMultAppOne vv))
         Nothing -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
-    SMCoArr _ _ _ sc1 sc2 -> case valuePure sig v of
+    SMCoArr _ _ _ _ _ sc1 sc2 -> case valuePure sig v of
         Just vv -> Just (Stepped (ESubMult (EApp v (ESubMult x sc1)) sc2) (SSubMultAppArr vv))
         Nothing -> stepPureIn sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
     SMCoPi _ _ _ _ scb -> case valuePure sig v of
@@ -2197,10 +2197,10 @@ stepFiniteIn _ _ _ _ (I.EUSum _ _ _ _) = Nothing
 stepFiniteIn _ _ _ _ (I.EApp (I.ELam _ _ _ b) x) = Just (Stepped (substE Zero (termRepl (I.forgetE x)) (I.forgetE b)) SBeta)
 stepFiniteIn _ _ _ _ (I.EApp (I.ELamR _ _ _ _ b) x) = Just (Stepped (substE Zero (termRepl (I.forgetE x)) (I.forgetE b)) SBetaR)
 stepFiniteIn sig cr g wg (I.EApp f@(I.ESubMult v sc) x) = case sc of
-    I.SMCoOne _ _ _ _ _ -> case valueFiniteIn sig cr g wg v of
+    I.SMCoOne _ _ _ _ _ _ _ -> case valueFiniteIn sig cr g wg v of
         Just vv -> Just (Stepped (EApp (I.forgetE v) (I.forgetE x)) (SSubMultAppOne vv))
         Nothing -> stepFiniteIn sig cr g wg f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' (I.forgetE x)) (SAppL st))
-    I.SMCoArr _ _ _ sc1 sc2 -> case valueFiniteIn sig cr g wg v of
+    I.SMCoArr _ _ _ _ _ sc1 sc2 -> case valueFiniteIn sig cr g wg v of
         Just vv -> Just (Stepped (ESubMult (EApp (I.forgetE v) (ESubMult (I.forgetE x) (I.forgetSubMultCo sc1))) (I.forgetSubMultCo sc2)) (SSubMultAppArr vv))
         Nothing -> stepFiniteIn sig cr g wg f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' (I.forgetE x)) (SAppL st))
     I.SMCoPi _ _ _ _ scb -> case valueFiniteIn sig cr g wg v of
@@ -2336,8 +2336,8 @@ stepFiniteIn sig cr g wg (I.ECoAppR f co) =
 stepFiniteIn sig cr g wg (I.ESubMult e sc) = case sc of
     I.SMCoRefl _ -> Just (Stepped (I.forgetE e) SSubMultRefl)
     I.SMCoTrans c1 c2 -> Just (Stepped (ESubMult (ESubMult (I.forgetE e) (I.forgetSubMultCo c1)) (I.forgetSubMultCo c2)) SSubMultTrans)
-    I.SMCoOne _ _ _ _ _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ESubMult e' (I.forgetSubMultCo sc)) (SSubMultCong Refl st))
-    I.SMCoArr _ _ _ _ _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ESubMult e' (I.forgetSubMultCo sc)) (SSubMultCong Refl st))
+    I.SMCoOne _ _ _ _ _ _ _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ESubMult e' (I.forgetSubMultCo sc)) (SSubMultCong Refl st))
+    I.SMCoArr _ _ _ _ _ _ _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ESubMult e' (I.forgetSubMultCo sc)) (SSubMultCong Refl st))
     I.SMCoAll _ _ _ _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ESubMult e' (I.forgetSubMultCo sc)) (SSubMultCong Refl st))
     I.SMCoPi _ _ _ _ _ -> stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ESubMult e' (I.forgetSubMultCo sc)) (SSubMultCong Refl st))
 stepFiniteIn _ _ _ _ (I.ECast (I.EMatch m) co) = Just (Stepped (ECastR (EMatch m) (RCoSub (I.forgetCo co))) SCastMatch)
@@ -5634,10 +5634,10 @@ subMultEndRuntime ::
     Maybe (SomeRuntimeType sig g t)
 subMultEndRuntime sig cr g wg (I.SMCoRefl raw) _ SMRefl side = case sameEndpoint side of
     Refl -> checkRuntimeType sig cr g wg raw
-subMultEndRuntime _ _ _ _ (I.SMCoOne _ _ _ _ _) _ (SMOne km _ ra rb) LeftEnd = Just (SomeRuntimeType (liftedResult (arrKindFromRuntime km KMultOne ra rb)))
-subMultEndRuntime _ _ _ _ (I.SMCoOne _ _ _ _ _) _ (SMOne km kw ra rb) RightEnd = Just (SomeRuntimeType (liftedResult (arrKindFromRuntime km kw ra rb)))
-subMultEndRuntime _ _ _ _ (I.SMCoArr _ _ _ _ _) _ (SMArr km kmp ra1 _ rb1 _ _ _) LeftEnd = Just (SomeRuntimeType (liftedResult (arrKindFromRuntime km kmp ra1 rb1)))
-subMultEndRuntime _ _ _ _ (I.SMCoArr _ _ _ _ _) _ (SMArr km kmp _ ra2 _ rb2 _ _) RightEnd = Just (SomeRuntimeType (liftedResult (arrKindFromRuntime km kmp ra2 rb2)))
+subMultEndRuntime _ _ _ _ (I.SMCoOne _ _ _ _ _ _ _) _ (SMOne km _ ra rb) LeftEnd = Just (SomeRuntimeType (liftedResult (arrKindFromRuntime km KMultOne ra rb)))
+subMultEndRuntime _ _ _ _ (I.SMCoOne _ _ _ _ _ _ _) _ (SMOne km kw ra rb) RightEnd = Just (SomeRuntimeType (liftedResult (arrKindFromRuntime km kw ra rb)))
+subMultEndRuntime _ _ _ _ (I.SMCoArr _ _ _ _ _ _ _) _ (SMArr km kmp ra1 _ rb1 _ _ _) LeftEnd = Just (SomeRuntimeType (liftedResult (arrKindFromRuntime km kmp ra1 rb1)))
+subMultEndRuntime _ _ _ _ (I.SMCoArr _ _ _ _ _ _ _) _ (SMArr km kmp _ ra2 _ rb2 _ _) RightEnd = Just (SomeRuntimeType (liftedResult (arrKindFromRuntime km kmp ra2 rb2)))
 subMultEndRuntime _ _ _ _ (I.SMCoAll _ _ _ _) _ (SMAll km wk kb1 _ _) LeftEnd = Just (SomeRuntimeType (liftedResult (KAll km wk kb1)))
 subMultEndRuntime _ _ _ _ (I.SMCoAll _ _ _ _) _ (SMAll km wk _ kb2 _) RightEnd = Just (SomeRuntimeType (liftedResult (KAll km wk kb2)))
 subMultEndRuntime _ _ _ _ (I.SMCoPi _ _ _ _ _) _ (SMPi c1 _ kmp ka kb1 _ _) LeftEnd = Just (SomeRuntimeType (liftedResult (KPi c1 kmp ka kb1)))
@@ -5654,15 +5654,17 @@ subMultSynthFinite ::
     foreach (sc :: I.SubMultCo (LocalScope g)) ->
     Maybe (SubMultSynth sig g (I.forgetSubMultCo sc))
 subMultSynthFinite _ _ _ _ (I.SMCoRefl t) = Just (SubMultSynth (I.forgetTy t) (I.forgetTy t) SMRefl)
-subMultSynthFinite sig cr g wg (I.SMCoOne tm mf w a b) =
+subMultSynthFinite sig cr g wg (I.SMCoOne tm mf w ha hb a b) =
     checkFiniteKind sig cr g wg mf (kVal TMatchability) >>=? \km ->
         checkFiniteKind sig cr g wg w (kVal TMultiplicity) >>=? \kw ->
             checkRuntimeType sig cr g wg a >>=? \(SomeRuntimeType ra@(RuntimeType _ _)) ->
                 checkRuntimeType sig cr g wg b >>=? \(SomeRuntimeType rb@(RuntimeType _ _)) ->
                     case (runtimeHeadOf sig g (I.forgetTy a) ra, runtimeHeadOf sig g (I.forgetTy b) rb) of
                         (Is h1, Is h2) ->
-                            Just (SubMultSynth (TArr tm (I.forgetTy mf) TMultOne h1 h2 (I.forgetTy a) (I.forgetTy b)) (TArr tm (I.forgetTy mf) (I.forgetTy w) h1 h2 (I.forgetTy a) (I.forgetTy b)) (SMOne km kw ra rb))
-subMultSynthFinite sig cr g wg (I.SMCoArr tm mf mp sc1 sc2) =
+                            eqTy (I.forgetTy ha) h1 >>=? \Refl ->
+                                eqTy (I.forgetTy hb) h2 >>=? \Refl ->
+                                    Just (SubMultSynth (TArr tm (I.forgetTy mf) TMultOne h1 h2 (I.forgetTy a) (I.forgetTy b)) (TArr tm (I.forgetTy mf) (I.forgetTy w) h1 h2 (I.forgetTy a) (I.forgetTy b)) (SMOne km kw ra rb))
+subMultSynthFinite sig cr g wg (I.SMCoArr tm mf mp ha hb sc1 sc2) =
     checkFiniteKind sig cr g wg mf (kVal TMatchability) >>=? \km ->
         checkFiniteKind sig cr g wg mp (kVal TMultiplicity) >>=? \kmp ->
             subMultSynthFinite sig cr g wg sc1 >>=? \(SubMultSynth a2 a1 d1) ->
@@ -5675,7 +5677,9 @@ subMultSynthFinite sig cr g wg (I.SMCoArr tm mf mp sc1 sc2) =
                                         (Is ha1, Is ha2, Is hb1, Is hb2) ->
                                             eqTy ha1 ha2 >>=? \Refl ->
                                                 eqTy hb1 hb2 >>=? \Refl ->
-                                                    Just (SubMultSynth (TArr tm (I.forgetTy mf) (I.forgetTy mp) ha1 hb1 a1 b1) (TArr tm (I.forgetTy mf) (I.forgetTy mp) ha1 hb1 a2 b2) (SMArr km kmp ra1 ra2 rb1 rb2 d1 d2))
+                                                    eqTy (I.forgetTy ha) ha1 >>=? \Refl ->
+                                                        eqTy (I.forgetTy hb) hb1 >>=? \Refl ->
+                                                            Just (SubMultSynth (TArr tm (I.forgetTy mf) (I.forgetTy mp) ha1 hb1 a1 b1) (TArr tm (I.forgetTy mf) (I.forgetTy mp) ha1 hb1 a2 b2) (SMArr km kmp ra1 ra2 rb1 rb2 d1 d2))
 subMultSynthFinite sig cr g wg (I.SMCoAll tm mf k scb) =
     checkFiniteKind sig cr g wg mf (kVal TMatchability) >>=? \km ->
         wfFiniteKind sig cr g wg k >>=? \wk ->

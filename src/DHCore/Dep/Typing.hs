@@ -1636,15 +1636,19 @@ data RoleSubMultCo rt rs sc where
     RSMOne ::
         RoleTy rt rs mf RNom ->
         RoleTy rt rs w RNom ->
+        RoleTy rt rs ha RNom ->
+        RoleTy rt rs hb RNom ->
         RoleTy rt rs a RNom ->
         RoleTy rt rs b RNom ->
-        RoleSubMultCo rt rs (SMCoOne tm mf w a b)
+        RoleSubMultCo rt rs (SMCoOne tm mf w ha hb a b)
     RSMArr ::
         RoleTy rt rs mf RNom ->
         RoleTy rt rs mp RNom ->
+        RoleTy rt rs ha RNom ->
+        RoleTy rt rs hb RNom ->
         RoleSubMultCo rt rs sc1 ->
         RoleSubMultCo rt rs sc2 ->
-        RoleSubMultCo rt rs (SMCoArr tm mf mp sc1 sc2)
+        RoleSubMultCo rt rs (SMCoArr tm mf mp ha hb sc1 sc2)
     RSMAll ::
         RoleTy rt rs mf RNom ->
         RoleKind rt rs k ->
@@ -2458,6 +2462,12 @@ symmetry. Placing @SubMultProv@ inside symmetric 'CoHas' or 'RCoHas' would
 allow @SymCo SubMultProv@ to forge linear functions from unrestricted ones
 (refuted in "DHCore.Dep.Linear.Usage" by @symSubMultBreaksLinearity@).
 
+'SMCoOne' and 'SMCoArr' store the domain and codomain classifiers of
+'TArr'. The 'RuntimeType' premises must justify these exact classifiers.
+Thus the syntax fixes both classifiers even when comparing derivations
+in different contexts. Only the child coercions can change the domain
+and codomain types in 'SMCoArr'.
+
 'ESubMult' erases in zero steps ('eraseTerm (ESubMult e _) = eraseTerm e').
 Every non-atomic coercion reduces immediately ('SSubMultRefl', 'SSubMultTrans'),
 so any value of form @ESubMult v sc@ carries an atomic function coercion
@@ -2477,7 +2487,7 @@ data SubMultHas sig g sc t1 t2 where
         SubMultHas
             sig
             g
-            (SMCoOne tm mf w a b)
+            (SMCoOne tm mf w (TTypeHead s1 rep1) (TTypeHead s2 rep2) a b)
             (TArr tm mf TMultOne (TTypeHead s1 rep1) (TTypeHead s2 rep2) a b)
             (TArr tm mf w (TTypeHead s1 rep1) (TTypeHead s2 rep2) a b)
     SMArr ::
@@ -2492,7 +2502,7 @@ data SubMultHas sig g sc t1 t2 where
         SubMultHas
             sig
             g
-            (SMCoArr tm mf mp sc1 sc2)
+            (SMCoArr tm mf mp (TTypeHead s1 rep1) (TTypeHead s2 rep2) sc1 sc2)
             (TArr tm mf mp (TTypeHead s1 rep1) (TTypeHead s2 rep2) a1 b1)
             (TArr tm mf mp (TTypeHead s1 rep1) (TTypeHead s2 rep2) a2 b2)
     SMAll ::
@@ -3787,8 +3797,8 @@ data DelayValue sig g e where
 -- | Atomic sub-multiplicity coercions whose endpoints are term functions ('TArr' or 'TPi').
 type FunSubMult :: SubMultCo -> Type
 data FunSubMult sc where
-    FSMOne :: FunSubMult (SMCoOne tm mf w a b)
-    FSMArr :: FunSubMult (SMCoArr tm mf mp sc1 sc2)
+    FSMOne :: FunSubMult (SMCoOne tm mf w ha hb a b)
+    FSMArr :: FunSubMult (SMCoArr tm mf mp ha hb sc1 sc2)
     FSMPi :: FunSubMult (SMCoPi tm vis mp a sc)
 
 -- | Every 'FunSubMult' coercion is atomic.
@@ -4211,13 +4221,13 @@ data Step sig g e e' where
     SSubMultRefl :: Step sig g (ESubMult e (SMCoRefl t)) e
     SSubMultTrans :: Step sig g (ESubMult e (SMCoTrans c1 c2)) (ESubMult (ESubMult e c1) c2)
     SSubMultCong :: isAtomSubMult sc :~: True -> Step sig g e e' -> Step sig g (ESubMult e sc) (ESubMult e' sc)
-    SSubMultAppOne :: Value sig g v -> Step sig g (EApp (ESubMult v (SMCoOne tm mf w a b)) e) (EApp v e)
+    SSubMultAppOne :: Value sig g v -> Step sig g (EApp (ESubMult v (SMCoOne tm mf w ha hb a b)) e) (EApp v e)
     SSubMultAppArr ::
         Value sig g v ->
         Step
             sig
             g
-            (EApp (ESubMult v (SMCoArr tm mf mp sc1 sc2)) e)
+            (EApp (ESubMult v (SMCoArr tm mf mp ha hb sc1 sc2)) e)
             (ESubMult (EApp v (ESubMult e sc1)) sc2)
     SSubMultTApp ::
         Value sig g v ->

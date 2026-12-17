@@ -1380,14 +1380,11 @@ rcoArgsEnds sig g (RAPhant t1 t2 : rargs) (RCoArgsPhant rest) = case rcoArgsEnds
 -- | The two types of a directed sub-multiplicity coercion, from its derivation.
 subMultEnds :: foreach (sig :: Sig) (g :: List Entry) (sc :: SubMultCo) -> SubMultHas sig g sc t1 t2 -> Is2 t1 t2
 subMultEnds _ _ (SMCoRefl t) SMRefl = Is2 t t
-subMultEnds sig g (SMCoOne tm mf w a b) (SMOne _ _ (RuntimeType _ ka) rt) = case kindOfD sig g a ka of
-    Is (KTy KClassSort h1) -> case kindOfD sig g b (runtimeTypeKind rt) of
-        Is (KTy KClassSort h2) -> Is2 (TArr tm mf TMultOne h1 h2 a b) (TArr tm mf w h1 h2 a b)
-subMultEnds sig g (SMCoArr tm mf mp sc1 sc2) (SMArr _ _ (RuntimeType _ ka1) _ rt1 _ d1 d2) = case subMultEnds sig g sc1 d1 of
+subMultEnds _ _ (SMCoOne tm mf w ha hb a b) SMOne{} =
+    Is2 (TArr tm mf TMultOne ha hb a b) (TArr tm mf w ha hb a b)
+subMultEnds sig g (SMCoArr tm mf mp ha hb sc1 sc2) (SMArr _ _ _ _ _ _ d1 d2) = case subMultEnds sig g sc1 d1 of
     Is2 a2 a1 -> case subMultEnds sig g sc2 d2 of
-        Is2 b1 b2 -> case kindOfD sig g a1 ka1 of
-            Is (KTy KClassSort h1) -> case kindOfD sig g b1 (runtimeTypeKind rt1) of
-                Is (KTy KClassSort h2) -> Is2 (TArr tm mf mp h1 h2 a1 b1) (TArr tm mf mp h1 h2 a2 b2)
+        Is2 b1 b2 -> Is2 (TArr tm mf mp ha hb a1 b1) (TArr tm mf mp ha hb a2 b2)
 subMultEnds sig g (SMCoAll tm mf k sc) (SMAll _ _ _ _ d) = case subMultEnds sig (EType k : g) sc d of
     Is2 b1 b2 -> Is2 (TAll tm mf k b1) (TAll tm mf k b2)
 subMultEnds sig g (SMCoPi tm vis mp a sc) (SMPi _ _ _ _ _ _ d) = case subMultEnds sig (ERet a : g) sc d of

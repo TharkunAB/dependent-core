@@ -892,16 +892,11 @@ rcoArgsUnique = rcoArgsUniqueAgree CtxAgreeRefl
 -- | Directed sub-multiplicity coercion endpoints are unique across agreeing contexts.
 subMultUniqueAgree :: CtxAgree g1 g2 -> SubMultHas sig g1 sc t1 t2 -> SubMultHas sig g2 sc u1 u2 -> Eq2 t1 u1 t2 u2
 subMultUniqueAgree _ SMRefl SMRefl = Eq2 Refl Refl
-subMultUniqueAgree ag (SMOne _ _ (RuntimeType _ ka1) (RuntimeType _ kb1)) (SMOne _ _ (RuntimeType _ ka2) (RuntimeType _ kb2)) =
-    case kindUniqueAgree ag ka1 ka2 of
-        Refl -> case kindUniqueAgree ag kb1 kb2 of
-            Refl -> Eq2 Refl Refl
-subMultUniqueAgree ag (SMArr _ _ (RuntimeType _ ka1) _ (RuntimeType _ kb1) _ a1 b1) (SMArr _ _ (RuntimeType _ ka2) _ (RuntimeType _ kb2) _ a2 b2) =
+subMultUniqueAgree _ SMOne{} SMOne{} = Eq2 Refl Refl
+subMultUniqueAgree ag (SMArr _ _ _ _ _ _ a1 b1) (SMArr _ _ _ _ _ _ a2 b2) =
     case subMultUniqueAgree ag a1 a2 of
         Eq2 Refl Refl -> case subMultUniqueAgree ag b1 b2 of
-            Eq2 Refl Refl -> case kindUniqueAgree ag ka1 ka2 of
-                Refl -> case kindUniqueAgree ag kb1 kb2 of
-                    Refl -> Eq2 Refl Refl
+            Eq2 Refl Refl -> Eq2 Refl Refl
 subMultUniqueAgree ag (SMAll _ _ _ _ d1) (SMAll _ _ _ _ d2) = case subMultUniqueAgree (CtxAgreeCons ag) d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 subMultUniqueAgree ag (SMPi _ _ _ _ _ _ d1) (SMPi _ _ _ _ _ _ d2) = case subMultUniqueAgree (CtxAgreeCons ag) d1 d2 of
@@ -1871,7 +1866,7 @@ stepTarget sig g e st = case st of
         ESubMult e0 sc -> case stepTarget sig g e0 st' of
             Is e' -> Is (ESubMult e' sc)
     SSubMultAppOne _ -> case e of EApp (ESubMult v _) arg -> Is (EApp v arg)
-    SSubMultAppArr _ -> case e of EApp (ESubMult v (SMCoArr _ _ _ sc1 sc2)) arg -> Is (ESubMult (EApp v (ESubMult arg sc1)) sc2)
+    SSubMultAppArr _ -> case e of EApp (ESubMult v (SMCoArr _ _ _ _ _ sc1 sc2)) arg -> Is (ESubMult (EApp v (ESubMult arg sc1)) sc2)
     SSubMultTApp _ -> case e of ETApp (ESubMult v (SMCoAll _ _ _ sc)) t -> Is (ESubMult (ETApp v t) (substSubMultCo Zero (typeRepl t) sc))
     SSubMultAppPi _ -> case e of EApp (ESubMult v (SMCoPi _ _ _ _ sc)) arg -> Is (ESubMult (EApp v arg) (substSubMultCo Zero (termRepl arg) sc))
     SCastCon _ _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
