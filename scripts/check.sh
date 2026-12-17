@@ -3183,20 +3183,26 @@ EOF
 }
 
 check_ohs_group() {
-  local group_out
+  local group_out name
   echo "=== a --dep group whose member types mention an upstream transparent row ==="
   mkdir -p "$build_dir/ohs-group"
   "$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
     "$ohs_libdir" "$build_dir/ohs-group/o0-out" 0 \
     "$ROOT/importer/examples/DepLinkGroup.hs" "$build_dir/ohs-group/DepLinkGroup.ohs"
-  group_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  group_out=$("$build_dir/dhcore-check" --show-assumptions --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
     "$build_dir/ohs-group/DepLinkGroup.ohs" both) || { echo "$group_out"; exit 1; }
-  grep -q '^8 checked, 0 failed, 3 outside the subset' <<<"$group_out" &&
-    grep -q '^7 changed bindings rejected, 0 accepted' <<<"$group_out" &&
+  grep -q '^16 checked, 0 failed, 3 outside the subset' <<<"$group_out" &&
+    grep -q '^15 changed bindings rejected, 0 accepted' <<<"$group_out" &&
     grep -q '^OK   afterE ' <<<"$group_out" || {
-    echo "$group_out"; echo "FAIL DepLinkGroup.ohs: halfPlus, two groups, their members and afterE must check"; exit 1;
+    echo "$group_out"; echo "FAIL DepLinkGroup.ohs: expected four groups and their members, halfPlus and afterE"; exit 1;
   }
-  echo "PASS --dep groups over a transparent upstream row: pingV+pongV and pingH+pongH check, and afterE checks after pingE+pongE"
+  for name in rem0+rem1+rem2 rem0 rem1 rem2 vec0+vec1+vec2 vec0 vec1 vec2; do
+    grep -Fxq "LOCAL ASSUMPTIONS $name: none" <<<"$group_out" &&
+      grep -Fxq "OK   $name: the kernel rejects the changed binding" <<<"$group_out" || {
+      echo "$group_out"; echo "FAIL DepLinkGroup.ohs: missing unconditional check or mutation for $name"; exit 1;
+    }
+  done
+  echo "PASS --dep groups over a transparent upstream row: direct, indirect and local table uses, and afterE after the assumed rows"
 }
 
 # ---------------------------------------------------------------------------

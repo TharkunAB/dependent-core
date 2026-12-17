@@ -1772,7 +1772,11 @@ withSharedWrapper env tys exprs buildBody = do
 
 -- | Build a flat sharing wrapper around a local mutually recursive group body.
 withSharedGroupWrapper :: [Bnd] -> Int -> [SharedDef] -> [Ty] -> [Id] -> [(Id, Core.CoreExpr)] -> M Expr
-withSharedGroupWrapper env d typeDeps sgParamTys ids pairs = case ids of
+withSharedGroupWrapper env = withSharedGroupAt env []
+
+-- | Keep existing value parameters in scope under the local helper bindings.
+withSharedGroupAt :: [Bnd] -> [Ty] -> Int -> [SharedDef] -> [Ty] -> [Id] -> [(Id, Core.CoreExpr)] -> M Expr
+withSharedGroupAt env valueArgs d typeDeps sgParamTys ids pairs = case ids of
     [] -> failM "empty recursive group"
     _ -> do
         let exprs = map snd pairs
@@ -1823,8 +1827,9 @@ withSharedGroupWrapper env d typeDeps sgParamTys ids pairs = case ids of
         let lookupTypeArg td = case sharedVarIndex td env2 of
                 Just i -> pure (TVar (nat i))
                 Nothing -> pure (TTm (sdClosed td))
-        typeArgs <- mapM lookupTypeArg typeDeps
-        let groupTyAtEnv = tConApp (nat d) typeArgs
+        localArgs <- mapM lookupTypeArg typeDeps
+        let typeArgs = map (shiftTyN (length env2 - length env)) valueArgs ++ localArgs
+            groupTyAtEnv = tConApp (nat d) typeArgs
             fieldTysAtEnv = map (substParams (revTys typeArgs)) sgParamTys
         tysAtEnv <- mapM (trTy env2 . idType) ids
         sig <- currentSig
@@ -1876,8 +1881,8 @@ withSharedGroupWrapper env d typeDeps sgParamTys ids pairs = case ids of
         pure (wrap1 (wrap2 groupBody))
 
 -- | Project member @j@ of a parameterized local recursive group inside a sharing wrapper.
-buildSharedGroupProj :: [Bnd] -> Int -> [SharedDef] -> [Ty] -> Int -> M Expr
-buildSharedGroupProj env d typeDeps sgParamTys j = do
+buildSharedGroupProj :: [Bnd] -> [Ty] -> Int -> [SharedDef] -> [Ty] -> Int -> M Expr
+buildSharedGroupProj env leading d typeDeps sgParamTys j = do
     st1 <- M (\s -> Right (s, s))
     let envProj = replicate j BAnon ++ (BAnon : env)
         rootKeys = nub (map canonSharedKey typeDeps)
@@ -1902,8 +1907,9 @@ buildSharedGroupProj env d typeDeps sgParamTys j = do
                     cToClosed <- sharedToClosedCo envW (valIdx - 1) recipe
                     pure (TVar (nat valIdx), CoSym cToClosed)
             _ -> failM "missing shared variable for group projection"
-    let castGroup = ECast (EVar (nat groupIdx)) (CoCon (nat d) coArgs)
-        tysAtVars = map (substParams (revTys typeArgs)) sgParamTys
+    let slots = map (shiftTyN (groupIdx + 1)) leading
+        castGroup = ECast (EVar (nat groupIdx)) (CoCon (nat d) (map CoRefl slots ++ coArgs))
+        tysAtVars = map (substParams (revTys (slots ++ typeArgs))) sgParamTys
     pure (wrapW (projectGroup castGroup tysAtVars j))
 
 -- | One pending definition step in Stage 1a of 'buildWrapperLayers'.
@@ -15365,12 +15371,21 @@ importOpaqueGroup ::
     M ([(GlobalKey, Binding)], [Bnd])
 importOpaqueGroup env pairs tys' closed groupName gKey mKey =
     let vs = map fst pairs
+        -- See Note [Sharing local tables in open proof groups].
+        ordinary = do
+            result <- if closed then buildLocalGroup env vs tys' pairs else buildOpenGroup env vs tys' pairs
+            pure (result, [])
+        translate
+            | closed = ordinary
+            | otherwise = do
+                shared <- tryM (shareOpenTypeGroup env vs tys' pairs)
+                either (const ordinary) pure shared
      in do
-            groupRes <- tryM (if closed then buildLocalGroup env vs tys' pairs else buildOpenGroup env vs tys' pairs)
+            groupRes <- tryM translate
             publish <- requestedNativeGroup vs
             case groupRes of
                 Left err -> pure (groupFails env vs tys' groupName gKey mKey err)
-                Right (d, typeDeps, _, groupTy, _, closedTable)
+                Right ((d, typeDeps, _, groupTy, _, closedTable), _)
                     | publish -> do
                         unless (closed && null typeDeps && groupTy == TCon (nat d)) $
                             failM ("requested native equation group requires closed member types: " ++ groupName)
@@ -15384,18 +15399,23 @@ importOpaqueGroup env pairs tys' closed groupName gKey mKey =
                             pinMember acc (j, v, _) = BAnon : pushGroupMember v d members pairs j closedTable acc
                             env' = foldl pinMember (BAnon : BAnon : env) tagged
                         pure ((gKey, Binding groupName (Right groupTy) (Right body) True) : rows, env')
-                Right (d, typeDeps, sgParamTys, groupTy, groupE, closedTable) -> do
-                    tysFinal <- either (const tys') id <$> tryM (mapM (trTy env . idType) vs)
+                Right ((d, typeDeps, sgParamTys, groupTy, groupE, closedTable), leading) -> do
+                    tysFinal <-
+                        if null leading
+                            then either (const tys') id <$> tryM (mapM (trTy env . idType) vs)
+                            else pure tys'
                     let membersFinal = zip vs tysFinal
                     projs <- forM (zip [0 ..] membersFinal) $ \(j, (v, ty)) -> do
                         -- The row of member j is j + 1 entries after the scope of
                         -- the member types. Only open types change. See Note
                         -- [Groups over slots].
                         let atRow t = if closed then t else shiftTyN (j + 1) t
+                            plain = groupProj j (map atRow tysFinal) j
+                            share = buildSharedGroupProj env leading d typeDeps sgParamTys j
                         projE <-
                             if null typeDeps
-                                then pure (groupProj j (map atRow tysFinal) j)
-                                else either (const (groupProj j tysFinal j)) id <$> tryM (buildSharedGroupProj env d typeDeps sgParamTys j)
+                                then pure plain
+                                else either (const plain) id <$> tryM share
                         pure (mKey v, Binding (getOccString v) (Right (atRow ty)) (Right projE) False)
                     -- A member of an open group does not unfold. See Note [Groups over slots].
                     let pushMember acc (j, (v, _))
@@ -15683,6 +15703,94 @@ buildOpenGroup env vs tys' pairs = do
     rhss <- zipWithM (sharedLocalMethod (BGroup d (zip vs bodyTys) : bodyEnv)) bodyTys pairs
     let groupE = wrap (EFix bodyTy (ECon (nat d) 0 (map (shiftTyN (extra + 1)) args) (map (const TagTm) tys') [] [] rhss))
     pure (d, [], tys', groupTy, groupE, Nothing)
+
+{- Note [Sharing local tables in open proof groups]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A proof group can mention both an imported value and a local recursive
+table in its member types. Copying that table into each field of each
+projection can dominate checking. For example, the upper bounds in
+DHCore.Dep.Roles mention both tConApp and the bumpTy group.
+
+Keep the upstream value parameters of Note [Groups over slots] first.
+Require the equation next to each value to belong to that same native
+definition. Add the closed local tables after the values. Substitute all
+the original arguments into the new field types and compare them with
+the original member types. Check the translation again after building
+the wrapper. On failure, 'tryM' restores the state before 'buildOpenGroup'.
+
+Each projection sits below the group and the earlier members. Shift the
+upstream arguments under those binders and the wrapper. Their coercions
+are reflexive. Only the local tables need a bridge to the closed terms.
+The group and its members stay opaque. No new equations are available.
+-}
+
+-- | Return the group and the original leading value arguments.
+shareOpenTypeGroup ::
+    [Bnd] ->
+    [Id] ->
+    [Ty] ->
+    [(Id, Core.CoreExpr)] ->
+    M ((Int, [SharedDef], [Ty], Ty, Expr, Maybe Expr), [Ty])
+shareOpenTypeGroup env vs tys' pairs = do
+    unless (all (isLiftedTypeKind . typeKind . idType) vs) $ failM "unlifted field in a recursive group tuple"
+    slots <- openSlots env tys'
+    st <- M (\s -> Right (s, s))
+    requested <- requestedNativeGroup vs
+    let curMod = stModuleName st
+        local v = nameModOf curMod (idName v) == curMod
+        upstream = fromMaybe Set.empty (stUpstreamSlotNames st)
+        exactSlot (i, ty) = case drop (i - 1) env of
+            BTransparent (Just owner) declared _ : BVar native : _ ->
+                i > 0
+                    && owner == idName native
+                    && owner `Set.member` upstream
+                    && isJust (sourceTableId_maybe native)
+                    && shiftTyN (i + 1) declared == ty
+            _ -> False
+    unless (not requested && all local vs && not (null slots) && all exactSlot slots) $
+        failM "expected exact upstream value and equation pairs"
+    candidates <- collectHelperIds env (map idType vs) []
+    let self = Set.fromList (map idName vs)
+    helpers <- mapM (fmap (either (const Nothing) id) . tryM . ensureShared env) [v | v <- candidates, idName v `Set.notMember` self, local v]
+    st1 <- M (\s -> Right (s, s))
+    blocked <- sigBlockedFuns env (concatMap (nonDetEltsUniqSet . tyConsOfType . idType) vs ++ concatMap (exprTyCons . snd) pairs)
+    let matches sd sg (BDefGroup _ d ms _ _ (Just table)) =
+            d == sgDecl sg && map fst ms == sgIds sg && map snd ms == sgParamTys sg && table == sdClosed sd
+        matches _ _ _ = False
+        available sd = case sdKind sd of
+            SKGroupTuple sg -> any (matches sd sg) env
+            SKSingleRec{} -> case bndOf (sdId sd) env of
+                Just (_, BDef _ _ True) -> True
+                _ -> False
+            _ -> False
+        deps =
+            [ sd
+            | k <- expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- helpers]
+            , Just sd <- [usableCanonDep st1 blocked k]
+            , local (sdId sd)
+            , available sd
+            ]
+        isGroup sd = case sdKind sd of
+            SKGroupTuple _ -> True
+            _ -> False
+    unless (any isGroup deps) $ failM "no shared local tuple in the member types"
+    let p = length deps
+        typeEnv = reverse (map sharedBndClosed deps) ++ env
+        keep = Set.fromList ([0 .. p - 1] ++ [i + p | (i, _) <- slots])
+        args = [reflect (EVar (nat i)) | (i, _) <- slots]
+        allArgs = args ++ [TTm (sdClosed sd) | sd <- deps]
+    kinds <- forM (zip [0 ..] slots) $ \(j, (_, t)) -> kVal <$> strengthenTy env (Set.fromList (map fst (take j slots))) t
+    fields <- mapM (\v -> trTy typeEnv (idType v) >>= strengthenTy typeEnv keep) vs
+    unless (all (isScopedTy (length allArgs)) fields && map (substParams (revTys allArgs)) fields == tys') $
+        failM "shared fields do not reproduce the original member types"
+    let grpKey = DKGroup curMod (sort (map getOccString vs))
+    d <- allocDeclWithKey grpKey (MkDecl (kinds ++ map (kVal . sdTy) deps) [MkCon (mkFieldSlots fields)])
+    (inner, wrap) <- shareTransparentGroupUnfolds env (map snd pairs)
+    let shifted = map (shiftTyN (length inner - length env)) args
+    body <- withSharedGroupAt inner shifted d deps fields vs pairs
+    final <- mapM (trTy env . idType) vs
+    unless (final == tys') $ failM "the open projections do not reproduce the original member types"
+    pure ((d, deps, fields, tConApp (nat d) allArgs, wrap body, Nothing), args)
 
 -- | Bind each used, exact transparent group unfolding once above the group.
 shareTransparentGroupUnfolds :: [Bnd] -> [Core.CoreExpr] -> M ([Bnd], Expr -> Expr)

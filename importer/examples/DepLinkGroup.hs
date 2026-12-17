@@ -18,6 +18,12 @@ module DepLinkGroup (
     pingE,
     pongE,
     afterE,
+    rem0,
+    rem1,
+    rem2,
+    vec0,
+    vec1,
+    vec2,
 ) where
 
 import Data.List (isPrefixOf)
@@ -62,3 +68,33 @@ pongE n v (S k) = pingE n v k
 -- | A row after the assumed rows 'pingE' and 'pongE'.
 afterE :: Nat
 afterE = S Z
+
+-- | The remainder of n modulo three.
+rem0 :: Nat -> Nat
+rem0 Z = Z
+rem0 (S n) = rem1 n
+
+-- | The remainder of n + 1 modulo three.
+rem1 :: Nat -> Nat
+rem1 Z = S Z
+rem1 (S n) = rem2 n
+
+-- | The remainder of n + 2 modulo three.
+rem2 :: Nat -> Nat
+rem2 Z = S (S Z)
+rem2 (S n) = rem0 n
+
+-- | The input uses the upstream equation. The output uses the local group.
+vec0 :: foreach (n :: Nat) (m :: Nat) -> Vec Bool (plus m Z) -> Vec Bool (rem0 n)
+vec0 Z _ _ = VNil
+vec0 (S n) m xs = vec1 n m xs
+
+-- | Build the vector for the second member.
+vec1 :: foreach (n :: Nat) (m :: Nat) -> Vec Bool (plus m Z) -> Vec Bool (rem1 n)
+vec1 Z _ _ = VCons True VNil
+vec1 (S n) m xs = vec2 n m xs
+
+-- | Build the vector for the last member.
+vec2 :: foreach (n :: Nat) (m :: Nat) -> Vec Bool (plus m Z) -> Vec Bool (rem2 n)
+vec2 Z _ _ = VCons True (VCons True VNil)
+vec2 (S n) m xs = vec0 n m xs
