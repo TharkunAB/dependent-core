@@ -15,7 +15,7 @@ See [docs/MANUAL.md](docs/MANUAL.md) for the complete architecture, CLI referenc
 * **Machine primitives, unboxed aggregates, and `State#`:** Models 16 primitive literal types and supports a set of 172 pure GHC primops (41 unary and 131 binary). The kernel also models unboxed tuples and sums and selected `State#` token flow. The importer rejects unsupported forms such as partial division, unchecked shifts, floating-point arithmetic, SIMD vectors, and unsupported type-family representations.
 * **Logical soundness, graded linearity, and adjoint mode checking:** `DHCore.Dep.Logical` proves normalization and logical consistency for a stratified predicative fragment with structural recursion. `DHCore.Dep.Sized` adds sized inductive recursion and guarded corecursion. `DHCore.Dep.SystemDE` formalizes mode separation and scoped equality reflection. `DHCore.Dep.Linear` checks graded multiplicities (`TMultiplicity`, `SubMultCo`, `--check-linear`). `DHCore.Dep.Adjoint` composes mode checking and graded usage checking into one product-mode pass (`AdjointOk`).
 * **Function extensionality semantic model (`src/DHCore/Dep/FunExt/`, 17 modules):** Mechanizes logical relations for fragment F, with closed corollaries under the stated ground declarations for empty, Bool, and Nat. The standalone `funExtSemStep` theorem uses a checked pointwise witness. The ordinary kernel checker rejects raw `CoFunExt`.
-* **Binary `.ohs` v25 artifacts and `.dhs` surface syntax:** `dhcore-export` emits hash-consed `.ohs` v25 files with per-item ABI hashes. `dhcore-check` verifies single-module and multi-module closures (`--dep`, `-I`, `-i`, `--bundle`, `--entry`, `--check-linear`, `--check-declared-premises`) without linking `-package ghc`. `dhcore-surface` parses `.dhs` inside the kernel, renders supported `.ohs` artifacts as `.dhs` (`--from-ohs`), and emits standalone Haskell (`--emit-hs`).
+* **Binary `.ohs` v26 artifacts and `.dhs` surface syntax:** `dhcore-export` emits hash-consed `.ohs` v26 files with per-item ABI hashes. `dhcore-check` verifies single-module and multi-module closures (`--dep`, `-I`, `-i`, `--bundle`, `--entry`, `--check-linear`, `--check-declared-premises`) without linking `-package ghc`. `dhcore-surface` parses `.dhs` inside the kernel, renders supported `.ohs` artifacts as `.dhs` (`--from-ohs`), and emits standalone Haskell (`--emit-hs`).
 * **GHC-free combinator execution and proof certificates (`dhcore-comb`):** Compiles supported terms in checked `.ohs` closures to MicroHs `.comb` (`v8.4`), Tromp Binary Lambda Calculus (`blc`, `blc-opt`), four pure-beta one-point bases (`zeta`, `kappa`, Rosser `rho`, Barker `iota`), Gödel System T (`system-t`), flat DAG Edinburgh LF certificates (`lf`), and contextual proof-carrying superoptimization (`--superopt`). See [combinators.md](combinators.md).
 * **Self-hosting:** `scripts/import-selfhost.sh` imports bindings from `dependent-libraries` and `DHCore.Dep.*`, rechecks artifacts, and tests mutation rejection. Use the full gate to check the current checkout.
 * **Companion verified libraries (`dhcore-lib/` and `dependent-math`):**
@@ -27,7 +27,7 @@ See [docs/MANUAL.md](docs/MANUAL.md) for the complete architecture, CLI referenc
 
 ```text
                     dhcore-export (links -package ghc)
-       .hs ───────────────────────────────────────────────────▶ .ohs (v25)
+       .hs ───────────────────────────────────────────────────▶ .ohs (v26)
         ▲                                                      ▲  │  │
         │                                  dhcore-surface      │  │  │ dhcore-check
         │ dhcore-surface --emit-hs        (GHC-free, verified) │  │  │ (GHC-free)
@@ -45,7 +45,7 @@ See [docs/MANUAL.md](docs/MANUAL.md) for the complete architecture, CLI referenc
 
 | Tool | Inputs | Outputs | Links `-package ghc`? |
 | :--- | :--- | :--- | :--- |
-| `dhcore-export` | `.hs` (+ `--dep`, `-I`, `-package-db`, `-package`) | `.ohs` (v25) | Yes |
+| `dhcore-export` | `.hs` (+ `--dep`, `-I`, `-package-db`, `-package`) | `.ohs` (v26) | Yes |
 | `dhcore-check` | `.ohs` (+ `--dep`, `-I`, `-i`, `--check-linear`, `--check-declared-premises`) | checked or bundled `.ohs` | No |
 | `dhcore-surface` | `.dhs` or `.ohs` (`--from-ohs`) | verified `.ohs`, `.dhs`, or `.hs` (`--emit-hs`) | No |
 | `dhcore-comb` | verified `.ohs` (+ `--cert=...`, `--superopt`, `--verified`) | `.comb`, JSON, `blc`, `blc-opt`, `zeta`/`kappa`/`rho`/`iota`, `lf` | No |
@@ -143,7 +143,7 @@ Running the decoupled `.ohs`, `.dhs`, and combinator pipeline directly after bui
 ```sh
 LIBDIR="$("$DHCORE_GHC" --print-libdir)"
 
-# 1. Export GHC Core to a binary .ohs v25 artifact
+# 1. Export GHC Core to a binary .ohs v26 artifact
 _build/dhcore-export "$LIBDIR" _build/out 2 importer/examples/DepTag.hs DepTag.ohs
 
 # 2. Verify the artifact and reject mutations without linking -package ghc

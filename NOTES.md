@@ -2441,3 +2441,20 @@ The subsystems `Logical`, `Sized`, `SystemDE`, `AlmostDevoid` and `Surface` each
 * **`.ohs` v25 and lossless `.dhs` surface syntax:**
   * `ohsVersion = 25` adds compact wire tags for `KTyClass`, `TTypeHead`, `RuntimeRep`/`Levity` types, `TUnboxedTuple`/`TUnboxedSum`/`TStatePrim`, `EPrimOp1`/`EPrimOp2`/`EUTuple`/`ECaseUTuple`/`EUSum`/`ECaseUSum`, `CoUTuple`/`CoUSum`/`RCoUTuple`/`RCoUSum`, and the 9 new `PrimTy`/`PrimLit` forms, while rejecting v24 and older artifacts.
   * `DHCore.Dep.Surface.*` and `DHCoreHost.SurfaceDhs` support `.ohs <-> .dhs` roundtrips for representable Option A2 types, primops, unboxed tuples/sums, and `State#`. The binary format also represents declarations and coercions that the surface renderer rejects.
+* **Directional arrow coercions and `.ohs` v26:**
+  * `TArr` records classifiers for the domain and result of an arrow.
+    The previous forms of `SMCoOne` and `SMCoArr` omitted these fields.
+    To reconstruct them, the endpoint uniqueness proof had to prove
+    uniqueness of kinding, including typing and coercion judgments.
+  * Both coercions now store the two classifier heads in the same order as
+    `TArr`. A head contains the sort and the runtime representation.
+    The kernel checks the heads and retains the original `RuntimeType`
+    premises. Arrow congruence requires the two domain types to share a
+    head. It imposes the same condition on the two result types.
+  * Both fields have nominal role. Shifting and substitution act on them
+    at the current cutoff. The annotations do not introduce a reverse
+    coercion or a runtime operation.
+  * `subMultUniqueAgree` proves that two derivations of the same
+    elaborated coercion in agreeing contexts have the same endpoints.
+    Removing the classifier fields changes this premise. A proof for
+    syntax without those fields is a separate obligation.

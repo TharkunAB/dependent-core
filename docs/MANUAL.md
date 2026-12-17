@@ -1,6 +1,6 @@
 # dependent-core manual
 
-This manual describes the architecture, verified Dependent Core kernel, binary `.ohs` v25 format, `.dhs` surface language, CLI tools, self-hosting workflow, companion verified libraries, and verification gates of [`dependent-core`](https://github.com/TharkunAB/dependent-core).
+This manual describes the architecture, verified Dependent Core kernel, binary `.ohs` v26 format, `.dhs` surface language, CLI tools, self-hosting workflow, companion verified libraries, and verification gates of [`dependent-core`](https://github.com/TharkunAB/dependent-core).
 
 ## 1. Architecture and trust boundary
 
@@ -10,7 +10,7 @@ This manual describes the architecture, verified Dependent Core kernel, binary `
   .hs source
      │
      ▼  dhcore-export (links -package ghc; outside the kernel TCB)
-  module.ohs (hash-consed v25 binary IR)
+  module.ohs (hash-consed v26 binary IR)
      │
      ▼  dhcore-check (no -package ghc; ignores advisory on-disk flags)
   1. Checks WfSig sig from scratch
@@ -78,13 +78,19 @@ The Dependent Core kernel formalizes Dependent GHC Core following Eisenberg's Pi
 * **Graded linearity (`DHCore.Dep.Linear/`, 19 modules):** Implements multiplicity types (`TMultiplicity`, `TMultOne`, `TMultMany`, `TMultMul`), directed `SubMultCo`/`ESubMult`, monomorphic CBN and call-by-need single-use preservation, typed call-by-need steps (`TypedNeed`), and polymorphic `HasType`-layered usage checking (`TypedUsageOk`, wired to `--check-linear`).
 * **Adjoint mode certification (`DHCore.Dep.Adjoint/`, 2 modules):** `DHCore.Dep.Adjoint.Mode` instantiates `Data.Logic.Adjoint.Mode.Dependent` for termination (`TermMode`), linearity (`Mult`), relevance (`EvalMode`), substructural tiers (`Tier`), and their Cartesian product (`CoreMode`). `DHCore.Dep.Adjoint.Check` provides `AdjointOk` and single-pass `checkAdjointOk`, composing `ModeSideOk` and `TypedUsageOk`.
 
-## 3. Binary `.ohs` v25 format and `.dhs` surface language
+## 3. Binary `.ohs` v26 format and `.dhs` surface language
 
-### 3.1 Binary `.ohs` v25 (`DHCoreHost.OHS`, `DHCoreHost.Link`)
+### 3.1 Binary `.ohs` v26 (`DHCoreHost.OHS`, `DHCoreHost.Link`)
 
-* `ohsVersion = 25` stores hash-consed tables for signatures, Option A2 kinds and representation heads, the 16 modeled primitive types, the 172 supported primops, unboxed tuples/sums, `State#`, `KCoKind`, explicit `TCoArr`/`SEq` endpoint kinds, and named declarations and bindings.
-* Readers reject any artifact whose version differs from `25`.
+* `ohsVersion = 26` stores hash-consed tables for signatures, Option A2 kinds and representation heads, the 16 modeled primitive types, the 172 supported primops, unboxed tuples/sums, `State#`, `KCoKind`, explicit `TCoArr`/`SEq` endpoint kinds, and named declarations and bindings.
 * Each item carries an ABI hash. Multi-module linking supports `--dep`, `-I`/`-i` search paths, structural twin separation, cross-module `OhsTransparent` unfolding, and `--bundle` with `--entry` tree-shaking.
+* Readers require version `26`. Re-export every module and its dependencies with the same version of the tools. A version 25 artifact lacks two fields on each directed arrow coercion.
+
+The field order follows `TArr`. Both `SMCoOne` and `SMCoArr` store the
+domain classifier and then the result classifier after the multiplicity.
+Each classifier includes the sort and the runtime representation.
+The kernel compares both fields with the heads of the corresponding
+types. A representation mismatch rejects the coercion.
 
 ### 3.2 `.dhs` surface language (`DHCore.Dep.Surface/`, 8 modules)
 
@@ -94,6 +100,21 @@ The Dependent Core kernel formalizes Dependent GHC Core following Eisenberg's Pi
 * **Target width:** Optional `@target 32;` or `@target 64;` records machine integer width.
 * **Family equations:** Binders in a family equation name `_` captures from left to right. Promoted constructors in patterns use a quote (for example `('BLit 'True)`).
 * **Haskell emission:** `dhcore-surface --emit-hs` erases Core coercions and emits standalone `-XDependentTypes` Haskell for native GHC compilation.
+
+The renderer writes both classifiers for directed arrow coercions.
+Use these forms when a variable's representation depends on a binder.
+The optional mode defaults to `%P`.
+
+```text
+smOneHead [mode] matchability multiplicity domainHead resultHead domain result
+smArrHead [mode] matchability multiplicity domainHead resultHead argumentCo resultCo
+```
+
+The argument coercion runs in the reverse direction. The result coercion
+runs in the forward direction. The parser still accepts `smOne` and
+`smArr`. These shorter forms recover heads from the operands where
+possible and otherwise use the lifted type head. The kernel checks the
+result in both forms.
 
 ## 4. CLI tools reference
 
@@ -106,7 +127,7 @@ dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] [-i DIR ...] \
   [-package-db PATH ...] [-package PKG ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs
 ```
 
-Compiles `FILE` through the GHC API at `OPTLEVEL` (`0`, `1`, or `2`) with `-dcore-lint`, translates the supported Dependent Core subset via `DHCore.DepImport`, and writes a binary `.ohs` v25 file to `OUT.ohs`.
+Compiles `FILE` through the GHC API at `OPTLEVEL` (`0`, `1`, or `2`) with `-dcore-lint`, translates the supported Dependent Core subset via `DHCore.DepImport`, and writes a binary `.ohs` v26 file to `OUT.ohs`.
 
 ### `dhcore-check` (GHC-free)
 
@@ -134,7 +155,7 @@ dhcore-surface --from-ohs FILE.ohs -o OUT.dhs
 dhcore-surface --emit-hs FILE.dhs -o OUT.hs [--module NAME] [--entry NAME]
 ```
 
-Parses `.dhs` inside the kernel, renders supported `.ohs` v25 terms as `.dhs`, or emits standalone `-XDependentTypes` Haskell.
+Parses `.dhs` inside the kernel, renders supported `.ohs` v26 terms as `.dhs`, or emits standalone `-XDependentTypes` Haskell.
 
 ### `dhcore-comb` (GHC-free)
 
@@ -263,7 +284,7 @@ import "dependent-math" Data.Algebra.Combinatory.Term.Dependent
 
 ```sh
 # 1. Full gate: -O0 and -O2 (-dcore-lint -dstg-lint), all kernel tests,
-#    compile-time tests, host tools, .ohs v25 and .dhs round-trips,
+#    compile-time tests, host tools, .ohs v26 and .dhs round-trips,
 #    combinators/BLC/LF, negative controls, TyVarTrap audit, 90-run self-host
 scripts/check.sh full
 
