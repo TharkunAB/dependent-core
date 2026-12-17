@@ -1932,8 +1932,9 @@ resRArgs env (a : as) = case resRArg env a of
         ElabErr err -> ElabErr err
         ElabOk as' -> ElabOk (a' : as')
 
--- | Recover a shorthand arrow classifier. The domain uses the right
--- endpoint of its witness because the domain is contravariant.
+{- | Recover a shorthand arrow classifier. The domain uses the right
+endpoint of its witness because the domain is contravariant.
+-}
 surfaceSubMultHead :: Bool -> SubMultCo -> Ty
 surfaceSubMultHead _ (SMCoRefl t) = surfaceHeadOf t
 surfaceSubMultHead False (SMCoTrans left _) = surfaceSubMultHead False left
