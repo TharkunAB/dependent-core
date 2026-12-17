@@ -1519,10 +1519,10 @@ progressRValueOpen sig rt g ws lr nc (ECastR e rco) (TyCastR de drco rt2) rv =
 progressRValueOpen sig rt g ws lr nc (ESubMult e sc) (TySubMult de _) rv = case sc of
     SMCoRefl _ -> OSNext e SSubMultRefl
     SMCoTrans c1 c2 -> OSNext (ESubMult (ESubMult e c1) c2) SSubMultTrans
-    SMCoOne _ _ _ _ _ -> case progressRValueOpen sig rt g ws lr nc e de rv of
+    SMCoOne _ _ _ _ _ _ _ -> case progressRValueOpen sig rt g ws lr nc e de rv of
         OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
         OSDone v -> OSDone (VSubMult Refl v)
-    SMCoArr _ _ _ _ _ -> case progressRValueOpen sig rt g ws lr nc e de rv of
+    SMCoArr _ _ _ _ _ _ _ -> case progressRValueOpen sig rt g ws lr nc e de rv of
         OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
         OSDone v -> OSDone (VSubMult Refl v)
     SMCoAll _ _ _ _ -> case progressRValueOpen sig rt g ws lr nc e de rv of
@@ -1641,8 +1641,8 @@ appStepOpen _ _ _ _ _ _ (ESubMult v sc) e target (VSubMult eq vv) (TySubMult _ d
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
     SMAll{} -> case target of {}
-    SMOne{} -> case sc of SMCoOne _ _ _ _ _ -> OSNext (EApp v e) (SSubMultAppOne vv)
-    SMArr{} -> case sc of SMCoArr _ _ _ sc1 sc2 -> OSNext (ESubMult (EApp v (ESubMult e sc1)) sc2) (SSubMultAppArr vv)
+    SMOne{} -> case sc of SMCoOne _ _ _ _ _ _ _ -> OSNext (EApp v e) (SSubMultAppOne vv)
+    SMArr{} -> case sc of SMCoArr _ _ _ _ _ sc1 sc2 -> OSNext (ESubMult (EApp v (ESubMult e sc1)) sc2) (SSubMultAppArr vv)
     SMPi{} -> case sc of SMCoPi _ _ _ _ sc2 -> OSNext (ESubMult (EApp v e) (substSubMultCo Zero (termRepl e) sc2)) (SSubMultAppPi vv)
 appStepOpen _ _ g _ _ nc (ECoerceSize v sc) e target (VCoerceSize eq vv) (TyCoerceSize _ dsc) = case dsc of
     SSubVarEv l -> noSizeSubLookup g nc l
@@ -3068,10 +3068,10 @@ progressRStepOpen sig rt g ws lr nc (ECastR e rco) (TyCastR de _ _) rs =
 progressRStepOpen sig rt g ws lr nc (ESubMult e sc) (TySubMult de _) rs = case sc of
     SMCoRefl _ -> OSNext e SSubMultRefl
     SMCoTrans c1 c2 -> OSNext (ESubMult (ESubMult e c1) c2) SSubMultTrans
-    SMCoOne _ _ _ _ _ -> case progressRStepOpen sig rt g ws lr nc e de rs of
+    SMCoOne _ _ _ _ _ _ _ -> case progressRStepOpen sig rt g ws lr nc e de rs of
         OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
         OSDone v -> case rValueNoStep (eraseValue v) rs of {}
-    SMCoArr _ _ _ _ _ -> case progressRStepOpen sig rt g ws lr nc e de rs of
+    SMCoArr _ _ _ _ _ _ _ -> case progressRStepOpen sig rt g ws lr nc e de rs of
         OSNext e' st -> OSNext (ESubMult e' sc) (SSubMultCong Refl st)
         OSDone v -> case rValueNoStep (eraseValue v) rs of {}
     SMCoAll _ _ _ _ -> case progressRStepOpen sig rt g ws lr nc e de rs of
@@ -3627,11 +3627,11 @@ progressOpenWith sig rt g ws lr nc (ECastR e rco) d@(TyCastR de drco rt2) =
 progressOpenWith sig rt g ws lr nc (ESubMult e sc) d@(TySubMult de _) = case sc of
     SMCoRefl _ -> OpenNext (Is e) SSubMultRefl
     SMCoTrans c1 c2 -> OpenNext (Is (ESubMult (ESubMult e c1) c2)) SSubMultTrans
-    SMCoOne _ _ _ _ _ -> case progressOpenWith sig rt g ws lr nc e de of
+    SMCoOne _ _ _ _ _ _ _ -> case progressOpenWith sig rt g ws lr nc e de of
         OpenNext (Is e') st -> OpenNext (Is (ESubMult e' sc)) (SSubMultCong Refl st)
         OpenBlocked i act -> OpenBlocked i (Through d SubMultCast act)
         OpenDone v -> OpenDone (VSubMult Refl v)
-    SMCoArr _ _ _ _ _ -> case progressOpenWith sig rt g ws lr nc e de of
+    SMCoArr _ _ _ _ _ _ _ -> case progressOpenWith sig rt g ws lr nc e de of
         OpenNext (Is e') st -> OpenNext (Is (ESubMult e' sc)) (SSubMultCong Refl st)
         OpenBlocked i act -> OpenBlocked i (Through d SubMultCast act)
         OpenDone v -> OpenDone (VSubMult Refl v)

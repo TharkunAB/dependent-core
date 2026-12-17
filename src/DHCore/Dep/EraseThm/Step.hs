@@ -1284,8 +1284,8 @@ lePlusRight (Succ a) (Succ b) c (LESucc p) = LESucc (lePlusRight a b c p)
 -- | Positive weight of a directed sub-multiplicity coercion for administrative termination.
 subMultWeight :: SubMultCo -> Nat
 subMultWeight (SMCoRefl _) = Succ Zero
-subMultWeight (SMCoOne _ _ _ _ _) = Succ Zero
-subMultWeight (SMCoArr _ _ _ _ sc2) = Succ (subMultWeight sc2)
+subMultWeight (SMCoOne _ _ _ _ _ _ _) = Succ Zero
+subMultWeight (SMCoArr _ _ _ _ _ _ sc2) = Succ (subMultWeight sc2)
 subMultWeight (SMCoAll _ _ _ sc) = Succ (subMultWeight sc)
 subMultWeight (SMCoPi _ _ _ _ sc) = Succ (subMultWeight sc)
 subMultWeight (SMCoTrans c1 c2) = Succ (plus (subMultWeight c2) (subMultWeight c1))
@@ -1293,8 +1293,8 @@ subMultWeight (SMCoTrans c1 c2) = Succ (plus (subMultWeight c2) (subMultWeight c
 -- | Substitution preserves 'subMultWeight'.
 subMultWeightSubst :: foreach (c :: Nat) (r :: Repl) (sc :: SubMultCo) -> subMultWeight (substSubMultCo c r sc) :~: subMultWeight sc
 subMultWeightSubst _ _ (SMCoRefl _) = Refl
-subMultWeightSubst _ _ (SMCoOne _ _ _ _ _) = Refl
-subMultWeightSubst c r (SMCoArr _ _ _ _ sc2) = case subMultWeightSubst c r sc2 of Refl -> Refl
+subMultWeightSubst _ _ (SMCoOne _ _ _ _ _ _ _) = Refl
+subMultWeightSubst c r (SMCoArr _ _ _ _ _ _ sc2) = case subMultWeightSubst c r sc2 of Refl -> Refl
 subMultWeightSubst c r (SMCoAll _ _ _ sc) = case subMultWeightSubst (Succ c) (shiftRepl Zero r) sc of Refl -> Refl
 subMultWeightSubst c r (SMCoPi _ _ _ _ sc) = case subMultWeightSubst (Succ c) (shiftRepl Zero r) sc of Refl -> Refl
 subMultWeightSubst c r (SMCoTrans c1 c2) = case subMultWeightSubst c r c1 of
@@ -2143,9 +2143,9 @@ eraseStepW sig e d st = case st of
                 SimZeroW Refl lt -> SimZeroW Refl (addLtL (subMultWeight sc) lt)
                 SimOneW rs -> SimOneW rs
     SSubMultAppOne _ -> case e of
-        EApp (ESubMult v (SMCoOne _ _ _ _ _)) _ -> SimZeroW Refl (ltStep2 (doubleNat (headCastWeight v)))
+        EApp (ESubMult v (SMCoOne _ _ _ _ _ _ _)) _ -> SimZeroW Refl (ltStep2 (doubleNat (headCastWeight v)))
     SSubMultAppArr _ -> case e of
-        EApp (ESubMult v (SMCoArr _ _ _ _ sc2)) _ -> SimZeroW Refl (subMultPushLT (subMultWeight sc2) (headCastWeight v))
+        EApp (ESubMult v (SMCoArr _ _ _ _ _ _ sc2)) _ -> SimZeroW Refl (subMultPushLT (subMultWeight sc2) (headCastWeight v))
     SSubMultTApp _ -> case e of
         ETApp (ESubMult v (SMCoAll _ _ _ sc)) t -> case subMultWeightSubst Zero (typeRepl t) sc of
             Refl -> SimZeroW Refl (subMultPushLT (subMultWeight sc) (headCastWeight v))

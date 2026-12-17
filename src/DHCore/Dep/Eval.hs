@@ -259,10 +259,10 @@ progressIn sig ws rt lr g scCtx (ECastR e rco) (TyCastR de drco rt2) = case cast
 progressIn sig ws rt lr g scCtx (ESubMult e sc) (TySubMult de _) = case sc of
     SMCoRefl _ -> NextIn e SSubMultRefl
     SMCoTrans c1 c2 -> NextIn (ESubMult (ESubMult e c1) c2) SSubMultTrans
-    SMCoOne _ _ _ _ _ -> case progressIn sig ws rt lr g scCtx e de of
+    SMCoOne _ _ _ _ _ _ _ -> case progressIn sig ws rt lr g scCtx e de of
         NextIn e' s -> NextIn (ESubMult e' sc) (SSubMultCong Refl s)
         DoneIn v -> DoneIn (VSubMult Refl v)
-    SMCoArr _ _ _ _ _ -> case progressIn sig ws rt lr g scCtx e de of
+    SMCoArr _ _ _ _ _ _ _ -> case progressIn sig ws rt lr g scCtx e de of
         NextIn e' s -> NextIn (ESubMult e' sc) (SSubMultCong Refl s)
         DoneIn v -> DoneIn (VSubMult Refl v)
     SMCoAll _ _ _ _ -> case progressIn sig ws rt lr g scCtx e de of
@@ -826,7 +826,7 @@ appStep _ _ _ _ _ scCtx (ESubMult v sc) e target (VSubMult eq vv) (TySubMult _ d
     SMRefl -> case eq of {}
     SMTrans _ _ -> case eq of {}
     SMOne{} -> NextIn (EApp v e) (SSubMultAppOne vv)
-    SMArr{} -> case sc of SMCoArr _ _ _ sc1 sc2 -> NextIn (ESubMult (EApp v (ESubMult e sc1)) sc2) (SSubMultAppArr vv)
+    SMArr{} -> case sc of SMCoArr _ _ _ _ _ sc1 sc2 -> NextIn (ESubMult (EApp v (ESubMult e sc1)) sc2) (SSubMultAppArr vv)
     SMPi{} -> case sc of SMCoPi _ _ _ _ sc2 -> NextIn (ESubMult (EApp v e) (substSubMultCo Zero (termRepl e) sc2)) (SSubMultAppPi vv)
     SMAll{} -> case target of {}
 appStep _ _ _ _ _ scCtx (ECon d _ ts _ _ _ _) _ target (VCon _) TyCon{} = case target of

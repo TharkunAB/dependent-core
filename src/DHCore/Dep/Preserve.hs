@@ -3630,11 +3630,11 @@ preserveOpen _ _ _ (EApp (ECloseCo (CCTArr _ _ _ _ _) _) _) (TyAppR df _) (SAppC
 preserveOpen _ _ _ (EApp (ECoerceSize _ (SubFun _ _ _ _ _)) _) (TyApp (TyCoerceSize dv (SSubFun _ _ _ _ _ _ d1 d2)) de) (SCoerceSizeAppFun _) =
     TyCoerceSize (TyApp dv (TyCoerceSize de d1)) d2
 preserveOpen _ _ _ (EApp (ECoerceSize _ (SubFun _ _ _ _ _)) _) (TyAppR (TyCoerceSize _ dsc) _) (SCoerceSizeAppFun _) = case dsc of {}
-preserveOpen _ _ _ (EApp (ESubMult _ (SMCoOne _ _ _ _ _)) _) (TyApp (TySubMult dv (SMOne _ _ _ _)) de) (SSubMultAppOne _) = TyApp dv de
-preserveOpen _ _ _ (EApp (ESubMult _ (SMCoOne _ _ _ _ _)) _) (TyAppR (TySubMult _ dsc) _) (SSubMultAppOne _) = case dsc of {}
-preserveOpen _ _ _ (EApp (ESubMult _ (SMCoArr _ _ _ _ _)) _) (TyApp (TySubMult dv (SMArr _ _ _ _ _ _ d1 d2)) de) (SSubMultAppArr _) =
+preserveOpen _ _ _ (EApp (ESubMult _ (SMCoOne _ _ _ _ _ _ _)) _) (TyApp (TySubMult dv (SMOne _ _ _ _)) de) (SSubMultAppOne _) = TyApp dv de
+preserveOpen _ _ _ (EApp (ESubMult _ (SMCoOne _ _ _ _ _ _ _)) _) (TyAppR (TySubMult _ dsc) _) (SSubMultAppOne _) = case dsc of {}
+preserveOpen _ _ _ (EApp (ESubMult _ (SMCoArr _ _ _ _ _ _ _)) _) (TyApp (TySubMult dv (SMArr _ _ _ _ _ _ d1 d2)) de) (SSubMultAppArr _) =
     TySubMult (TyApp dv (TySubMult de d1)) d2
-preserveOpen _ _ _ (EApp (ESubMult _ (SMCoArr _ _ _ _ _)) _) (TyAppR (TySubMult _ dsc) _) (SSubMultAppArr _) = case dsc of {}
+preserveOpen _ _ _ (EApp (ESubMult _ (SMCoArr _ _ _ _ _ _ _)) _) (TyAppR (TySubMult _ dsc) _) (SSubMultAppArr _) = case dsc of {}
 preserveOpen sig g _ (EApp (ESubMult _ (SMCoPi _ _ _ a sc)) e) (TyAppR (TySubMult dv (SMPi _ _ _ _ _ _ dsc)) de) (SSubMultAppPi _) =
     TySubMult (TyAppR dv de) (subMultSubst sig Zero (ERet a : g) g (RANom (CoRefl unitBody)) e sc (SZ (Is (ERet a)) (HitRet (Is e) de)) dsc)
 preserveOpen _ _ _ (EApp (ESubMult _ (SMCoPi _ _ _ _ _)) _) (TyApp (TySubMult _ dsc) _) (SSubMultAppPi _) = case dsc of {}

@@ -2346,7 +2346,7 @@ depDerivESubMult ::
     HasType
         AgeSig
         []
-        (ESubMult (ELam ModeP TMultOne (TCon Zero) (EVar Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultMany (TCon Zero) (TCon Zero)))
+        (ESubMult (ELam ModeP TMultOne (TCon Zero) (EVar Zero)) (SMCoOne ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon Zero) (TCon Zero)))
         (TArr ModeP (TTm (EMatch Unmatchable)) TMultMany TypeHeadLifted TypeHeadLifted (TCon Zero) (TCon Zero))
 depDerivESubMult =
     TySubMult

@@ -1719,8 +1719,8 @@ stripTopSubMult ::
     HasType sig g (ESubMult x sc) r ->
     TopSubMult sig g x sc r
 stripTopSubMult _ _ _ (SMCoRefl _) (TySubMult dx SMRefl) = TopSubMultNone dx (NCSStep Refl SSubMultRefl NCSRefl)
-stripTopSubMult _ _ _ sc@(SMCoOne _ _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
-stripTopSubMult _ _ _ sc@(SMCoArr _ _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
+stripTopSubMult _ _ _ sc@(SMCoOne _ _ _ _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
+stripTopSubMult _ _ _ sc@(SMCoArr _ _ _ _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
 stripTopSubMult _ _ _ sc@(SMCoAll _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
 stripTopSubMult _ _ _ sc@(SMCoPi _ _ _ _ _) d = TopSubMultAtom (Is []) (Is sc) Refl d NCSRefl
 stripTopSubMult sig g x (SMCoTrans c1 c2) (TySubMult dx (SMTrans dc1 dc2)) =
@@ -1759,9 +1759,9 @@ liftStepsSubMult (SMCoRefl _) (LiftedExprSteps q' rq' ss eq) =
 liftStepsSubMult (SMCoTrans c1 c2) l =
     case liftStepsSubMult c2 (liftStepsSubMult c1 l) of
         LiftedExprSteps q' rq' ss eq -> LiftedExprSteps q' rq' (StarStep SSubMultTrans ss) eq
-liftStepsSubMult sc@(SMCoOne _ _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
+liftStepsSubMult sc@(SMCoOne _ _ _ _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
     LiftedExprSteps (Is (SubMult q' sc)) (CRSubMult rq') (ncsToSteps (liftSubMultAtomSteps sc Refl ss)) eq
-liftStepsSubMult sc@(SMCoArr _ _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
+liftStepsSubMult sc@(SMCoArr _ _ _ _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
     LiftedExprSteps (Is (SubMult q' sc)) (CRSubMult rq') (ncsToSteps (liftSubMultAtomSteps sc Refl ss)) eq
 liftStepsSubMult sc@(SMCoAll _ _ _ _) (LiftedExprSteps (Is q') rq' ss eq) =
     LiftedExprSteps (Is (SubMult q' sc)) (CRSubMult rq') (ncsToSteps (liftSubMultAtomSteps sc Refl ss)) eq

@@ -122,10 +122,10 @@ reduceBinder (EPack schema witness e) = do
     pure (Reduced (EPack schema witness target) (SPackCong st))
 reduceBinder (ESubMult e (SMCoRefl _)) = Just (Reduced e SSubMultRefl)
 reduceBinder (ESubMult e (SMCoTrans c1 c2)) = Just (Reduced (ESubMult (ESubMult e c1) c2) SSubMultTrans)
-reduceBinder (ESubMult e sc@(SMCoOne _ _ _ _ _)) = do
+reduceBinder (ESubMult e sc@(SMCoOne _ _ _ _ _ _ _)) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
-reduceBinder (ESubMult e sc@(SMCoArr _ _ _ _ _)) = do
+reduceBinder (ESubMult e sc@(SMCoArr _ _ _ _ _ _ _)) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
 reduceBinder (ESubMult e sc@(SMCoAll _ _ _ _)) = do

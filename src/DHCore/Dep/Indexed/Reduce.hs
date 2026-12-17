@@ -37,10 +37,10 @@ reduce d n sig (EApp f x) = case f of
     ELam{} -> reduceBinder (EApp f x)
     ELamR{} -> reduceBinder (EApp f x)
     ESubMult v sc -> case sc of
-        SMCoOne _ _ _ _ _ -> case value sig v of
+        SMCoOne _ _ _ _ _ _ _ -> case value sig v of
             Just vv -> Just (Reduced (EApp v x) (SSubMultAppOne vv))
             Nothing -> appLeft d n sig f x
-        SMCoArr _ _ _ sc1 sc2 -> case value sig v of
+        SMCoArr _ _ _ _ _ sc1 sc2 -> case value sig v of
             Just vv -> Just (Reduced (ESubMult (EApp v (ESubMult x sc1)) sc2) (SSubMultAppArr vv))
             Nothing -> appLeft d n sig f x
         SMCoPi _ _ _ _ scBody -> case value sig v of
@@ -62,10 +62,10 @@ reduce d n sig (EApp f x) = case f of
                 Nothing -> appLeft d n sig f x
             _ -> appLeft d n sig f x
         ESubMult inner sc -> case sc of
-            SMCoOne _ _ _ _ _ -> case value sig inner of
+            SMCoOne _ _ _ _ _ _ _ -> case value sig inner of
                 Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppSM FSMOne vv))
                 Nothing -> appLeft d n sig f x
-            SMCoArr _ _ _ _ _ -> case value sig inner of
+            SMCoArr _ _ _ _ _ _ _ -> case value sig inner of
                 Just vv -> Just (Reduced (ECastR (EApp v (ECastR x (RCoSym (RCoFunDom co)))) (RCoFunInst co x)) (SPushRAppSM FSMArr vv))
                 Nothing -> appLeft d n sig f x
             SMCoPi _ _ _ _ _ -> case value sig inner of
@@ -232,10 +232,10 @@ reduce d n sig (ECast v co) = case v of
         Just val -> Just (Reduced (ECastR (EPack t w b) (RCoSub co)) (SCastPack val))
         Nothing -> castCong d n sig v co
     ESubMult inner sc -> case sc of
-        SMCoOne _ _ _ _ _ -> case value sig inner of
+        SMCoOne _ _ _ _ _ _ _ -> case value sig inner of
             Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastSubMult Refl val))
             Nothing -> castCong d n sig v co
-        SMCoArr _ _ _ _ _ -> case value sig inner of
+        SMCoArr _ _ _ _ _ _ _ -> case value sig inner of
             Just val -> Just (Reduced (ECastR v (RCoSub co)) (SCastSubMult Refl val))
             Nothing -> castCong d n sig v co
         SMCoAll _ _ _ _ -> case value sig inner of
@@ -265,10 +265,10 @@ reduce d n sig (ECastR v co) = case v of
 reduce d n sig (ESubMult v sc) = case sc of
     SMCoRefl _ -> Just (Reduced v SSubMultRefl)
     SMCoTrans c1 c2 -> Just (Reduced (ESubMult (ESubMult v c1) c2) SSubMultTrans)
-    SMCoOne _ _ _ _ _ -> do
+    SMCoOne _ _ _ _ _ _ _ -> do
         Reduced target st <- reduce d n sig v
         pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
-    SMCoArr _ _ _ _ _ -> do
+    SMCoArr _ _ _ _ _ _ _ -> do
         Reduced target st <- reduce d n sig v
         pure (Reduced (ESubMult target sc) (SSubMultCong Refl st))
     SMCoAll _ _ _ _ -> do

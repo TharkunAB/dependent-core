@@ -16,8 +16,8 @@ import GHC.List (List)
 
 -- | Recognize whether a finite sub-multiplicity coercion is atomic.
 isAtomSubMultDec :: forall {s}. foreach (sc :: SubMultCo s) -> Maybe (RS.isAtomSubMult (forgetSubMultCo sc) :~: True)
-isAtomSubMultDec (SMCoOne _ _ _ _ _) = Just Refl
-isAtomSubMultDec (SMCoArr _ _ _ _ _) = Just Refl
+isAtomSubMultDec (SMCoOne _ _ _ _ _ _ _) = Just Refl
+isAtomSubMultDec (SMCoArr _ _ _ _ _ _ _) = Just Refl
 isAtomSubMultDec (SMCoAll _ _ _ _) = Just Refl
 isAtomSubMultDec (SMCoPi _ _ _ _ _) = Just Refl
 isAtomSubMultDec (SMCoRefl _) = Nothing
