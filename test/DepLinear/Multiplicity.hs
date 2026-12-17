@@ -140,7 +140,7 @@ import DHCore.Dep.Typing qualified as Kernel (
     KUTupleTys (KUTupleTysNil),
     RoleExpr (REMatch),
     RoleSubMultCo (RSMOne),
-    RoleTy (RTMatchability, RTMultMany, RTRepBoxed, RTRepTuple, RTTm, RTTypeHead, RTUTuple, RTLevVal),
+    RoleTy (RTLevVal, RTMatchability, RTMultMany, RTRepBoxed, RTRepTuple, RTTm, RTTypeHead, RTUTuple),
     RoleTys (RTysNil),
     RuntimeType (RuntimeType),
     SubMultHas (SMOne),
