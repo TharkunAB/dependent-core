@@ -1,5 +1,11 @@
 # Examples
 
+## Refined function types
+
+[Refinement examples](refinement/) show why equality at zero does not
+imply equality on all natural numbers. They also prove a function
+subtyping rule and include two examples that GHC must reject.
+
 ## Replay the checked programs
 
 Run the following commands at the repository root with a separate build
