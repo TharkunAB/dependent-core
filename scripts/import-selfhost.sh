@@ -634,7 +634,9 @@ run_roles() {
 run_step() {
   run_check_module 70 "DHCore.Dep.Step" 0 10 "$ROOT/src/DHCore/Dep/Step.hs" \
     --dep "$thinning_proof" --dep "$syntax_proof" funViewUnique funViewMultUnique literalNoReduction lamNoStep subMultUnique \
-    coArgsUniqueWith rcoListUniqueWith rcoArgsUniqueWith
+    coArgsUniqueWith rcoListUniqueWith rcoArgsUniqueWith \
+    kcoUniqueWith kcoReflCompare kcoSymCompare kcoTransCompare kcoTyCompare kcoFunCompare \
+    kcoCoFunCompare kcoAllDomCompare kcoKindCompare typeHeadVoidCompare
   local log="$build_dir/import-selfhost/logs/070.log"
   if [[ ! -e "$WORK/failed/070" ]] && {
     ! grep -Fq 'OK   castRDelayNoStepAgree ::' "$log" ||
@@ -654,11 +656,12 @@ run_step() {
   fi
   [[ ! -e "$WORK/failed/070" ]] || return 0
   local name allowed
-  for name in coArgsUnique rcoListUnique rcoArgsUnique; do
+  for name in coArgsUnique rcoListUnique rcoArgsUnique kcoUnique; do
     case "$name" in
       coArgsUnique) allowed='coUniqueAgree@[0-9]+' ;;
       rcoListUnique) allowed='rcoUniqueAgree@[0-9]+' ;;
       rcoArgsUnique) allowed='coUniqueAgree@[0-9]+(, rcoUniqueAgree@[0-9]+)?|rcoUniqueAgree@[0-9]+' ;;
+      kcoUnique) allowed='coUniqueAgree@[0-9]+, kindUniqueAgree@[0-9]+, rcoUniqueAgree@[0-9]+' ;;
     esac
     if ! grep -Fq "OK   $name ::" "$log" ||
       ! grep -Fxq "OK   $name: the kernel rejects the changed binding" "$log" ||

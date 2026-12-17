@@ -425,36 +425,157 @@ tyUnique = tyUniqueAgree CtxAgreeRefl
 
 -- | Kind coercion endpoints are unique in every context @g@.
 kcoUniqueAgree :: CtxAgree g1 g2 -> KCoHas sig g1 kco k1 k2 -> KCoHas sig g2 kco j1 j2 -> Eq2 k1 j1 k2 j2
-kcoUniqueAgree ag (KCRefl _) (KCRefl _) = Eq2 Refl Refl
-kcoUniqueAgree ag (KCSym d1) (KCSym d2) = case kcoUniqueAgree ag d1 d2 of
+kcoUniqueAgree ag left right =
+    kcoUniqueWith
+        (\l r -> kindUniqueAgree ag l r)
+        (\l r -> kcoUniqueAgree ag l r)
+        (\l r -> kcoUniqueAgree (CtxAgreeCons ag) l r)
+        (\l r -> coUniqueAgree ag l r)
+        (\l r -> rcoUniqueAgree ag l r)
+        left
+        right
+
+{- Note [Kind coercion comparisons]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Use the same cases for one context and for agreeing contexts. Compare
+the domains before the bodies. The left input of KCFun introduces an
+EType entry. KCCoFun introduces an ECoer entry. After the domain
+comparison, the two entries agree. The third callback compares the
+bodies under that common entry.
+-}
+
+-- | Compare derivations with the given uniqueness proofs.
+kcoUniqueWith ::
+    (forall t k1 k2. HasKind sig g1 t k1 -> HasKind sig g2 t k2 -> k1 :~: k2) ->
+    (forall kco k1 k2 j1 j2. KCoHas sig g1 kco k1 k2 -> KCoHas sig g2 kco j1 j2 -> Eq2 k1 j1 k2 j2) ->
+    (forall en kco k1 k2 j1 j2. KCoHas sig (en : g1) kco k1 k2 -> KCoHas sig (en : g2) kco j1 j2 -> Eq2 k1 j1 k2 j2) ->
+    (forall co t1 t2 u1 u2. CoHas sig g1 co t1 t2 -> CoHas sig g2 co u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    (forall rco t1 t2 u1 u2. RCoHas sig g1 rco t1 t2 -> RCoHas sig g2 rco u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    KCoHas sig g1 kco k1 k2 ->
+    KCoHas sig g2 kco j1 j2 ->
+    Eq2 k1 j1 k2 j2
+kcoUniqueWith _ _ _ _ _ left@KCRefl{} right = kcoReflCompare left right
+kcoUniqueWith _ kcoCompare _ _ _ left@KCSym{} right = kcoSymCompare kcoCompare left right
+kcoUniqueWith _ kcoCompare _ _ _ left@KCTrans{} right = kcoTransCompare kcoCompare left right
+kcoUniqueWith kindCompare _ _ coCompare _ left@KCTy{} right = kcoTyCompare kindCompare coCompare left right
+kcoUniqueWith kindCompare _ _ coCompare _ left@KCTySort{} right = kcoTyCompare kindCompare coCompare left right
+kcoUniqueWith _ kcoCompare under coCompare _ left@KCFun{} right = kcoFunCompare kcoCompare under coCompare left right
+kcoUniqueWith _ _ under coCompare _ left@KCCoFun{} right = kcoCoFunCompare under coCompare left right
+kcoUniqueWith _ _ _ _ rcoCompare left@KCAllDom{} right = kcoAllDomCompare rcoCompare left right
+kcoUniqueWith kindCompare _ _ coCompare _ left@KCKind{} right = kcoKindCompare kindCompare coCompare left right
+{-# NOINLINE kcoUniqueWith #-}
+
+-- | Compare kind coercions at the KCoRefl index.
+kcoReflCompare ::
+    KCoHas sig g1 (KCoRefl k) k1 k2 ->
+    KCoHas sig g2 (KCoRefl k) j1 j2 ->
+    Eq2 k1 j1 k2 j2
+kcoReflCompare (KCRefl _) (KCRefl _) = Eq2 Refl Refl
+{-# NOINLINE kcoReflCompare #-}
+
+-- | Compare kind coercions at the KCoSym index.
+kcoSymCompare ::
+    (forall kco k1 k2 j1 j2. KCoHas sig g1 kco k1 k2 -> KCoHas sig g2 kco j1 j2 -> Eq2 k1 j1 k2 j2) ->
+    KCoHas sig g1 (KCoSym kc) k1 k2 ->
+    KCoHas sig g2 (KCoSym kc) j1 j2 ->
+    Eq2 k1 j1 k2 j2
+kcoSymCompare kcoCompare (KCSym d1) (KCSym d2) = case kcoCompare d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-kcoUniqueAgree ag (KCTrans a1 b1) (KCTrans a2 b2) = case kcoUniqueAgree ag a1 a2 of
-    Eq2 Refl _ -> case kcoUniqueAgree ag b1 b2 of
+{-# NOINLINE kcoSymCompare #-}
+
+-- | Compare kind coercions at the KCoTrans index.
+kcoTransCompare ::
+    (forall kco k1 k2 j1 j2. KCoHas sig g1 kco k1 k2 -> KCoHas sig g2 kco j1 j2 -> Eq2 k1 j1 k2 j2) ->
+    KCoHas sig g1 (KCoTrans kc1 kc2) k1 k2 ->
+    KCoHas sig g2 (KCoTrans kc1 kc2) j1 j2 ->
+    Eq2 k1 j1 k2 j2
+kcoTransCompare kcoCompare (KCTrans a1 b1) (KCTrans a2 b2) = case kcoCompare a1 a2 of
+    Eq2 Refl _ -> case kcoCompare b1 b2 of
         Eq2 _ Refl -> Eq2 Refl Refl
-kcoUniqueAgree ag (KCTy (WfKTy _ ka1a) (WfKTy _ ka1b) d1) (KCTy (WfKTy _ ka2a) (WfKTy _ ka2b) d2) =
-    case coUniqueAgree ag d1 d2 of
-        Eq2 Refl Refl -> case (kindUniqueAgree ag ka1a ka2a, kindUniqueAgree ag ka1b ka2b) of
-            (Refl, Refl) -> Eq2 Refl Refl
-kcoUniqueAgree ag (KCTySort _ _ d1) (KCTySort _ _ d2) = case coUniqueAgree ag d1 d2 of
-    Eq2 Refl Refl -> Eq2 Refl Refl
-kcoUniqueAgree ag (KCTy (WfKTy _ ka1) _ d1) (KCTySort (WfKTypeHead _) _ d2) = case coUniqueAgree ag d1 d2 of
-    Eq2 Refl Refl -> case ka1 of {}
-kcoUniqueAgree ag (KCTySort (WfKTypeHead _) _ d1) (KCTy (WfKTy _ ka2) _ d2) = case coUniqueAgree ag d1 d2 of
-    Eq2 Refl Refl -> case ka2 of {}
-kcoUniqueAgree ag (KCFun _ m1 _ _ k1 _ _ _ _ _ _ b1) (KCFun _ m2 _ _ k2 _ _ _ _ _ _ b2) = case coUniqueAgree ag m1 m2 of
-    Eq2 Refl Refl -> case kcoUniqueAgree ag k1 k2 of
-        Eq2 Refl Refl -> case kcoUniqueAgree (CtxAgreeCons ag) b1 b2 of
+{-# NOINLINE kcoTransCompare #-}
+
+-- | Compare kind coercions at the KCoTy index.
+kcoTyCompare ::
+    (forall t k1 k2. HasKind sig g1 t k1 -> HasKind sig g2 t k2 -> k1 :~: k2) ->
+    (forall co t1 t2 u1 u2. CoHas sig g1 co t1 t2 -> CoHas sig g2 co u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    KCoHas sig g1 (KCoTy co) k1 k2 ->
+    KCoHas sig g2 (KCoTy co) j1 j2 ->
+    Eq2 k1 j1 k2 j2
+kcoTyCompare kindCompare coCompare left right = case left of
+    KCTy leftDomain leftRange d1 -> case leftDomain of
+        WfKTy _ ka1a -> case leftRange of
+            WfKTy _ ka1b -> case right of
+                KCTy rightDomain rightRange d2 -> case rightDomain of
+                    WfKTy _ ka2a -> case rightRange of
+                        WfKTy _ ka2b -> case coCompare d1 d2 of
+                            Eq2 Refl Refl -> case (kindCompare ka1a ka2a, kindCompare ka1b ka2b) of
+                                (Refl, Refl) -> Eq2 Refl Refl
+                KCTySort rightDomain _ d2 -> case rightDomain of
+                    WfKTypeHead _ -> case coCompare d1 d2 of
+                        Eq2 Refl Refl -> typeHeadVoidCompare ka1a
+    KCTySort leftDomain _ d1 -> case right of
+        KCTySort _ _ d2 -> case coCompare d1 d2 of
             Eq2 Refl Refl -> Eq2 Refl Refl
-kcoUniqueAgree ag (KCCoFun _ _ _ _ _ _ _ _ e1a e2a ka _) (KCCoFun _ _ _ _ _ _ _ _ e1b e2b kb _) = case coUniqueAgree ag e1a e1b of
-    Eq2 Refl Refl -> case coUniqueAgree ag e2a e2b of
-        Eq2 Refl Refl -> case kcoUniqueAgree (CtxAgreeCons ag) ka kb of
+        KCTy rightDomain _ d2 -> case leftDomain of
+            WfKTypeHead _ -> case rightDomain of
+                WfKTy _ ka2 -> case coCompare d1 d2 of
+                    Eq2 Refl Refl -> typeHeadVoidCompare ka2
+{-# NOINLINE kcoTyCompare #-}
+
+-- | Compare kind coercions at the KCoFunK index.
+kcoFunCompare ::
+    (forall kco k1 k2 j1 j2. KCoHas sig g1 kco k1 k2 -> KCoHas sig g2 kco j1 j2 -> Eq2 k1 j1 k2 j2) ->
+    (forall en kco k1 k2 j1 j2. KCoHas sig (en : g1) kco k1 k2 -> KCoHas sig (en : g2) kco j1 j2 -> Eq2 k1 j1 k2 j2) ->
+    (forall co t1 t2 u1 u2. CoHas sig g1 co t1 t2 -> CoHas sig g2 co u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    KCoHas sig g1 (KCoFunK cm kc1 kc2) k1 k2 ->
+    KCoHas sig g2 (KCoFunK cm kc1 kc2) j1 j2 ->
+    Eq2 k1 j1 k2 j2
+kcoFunCompare kcoCompare under coCompare (KCFun _ m1 _ _ k1 _ _ _ _ _ _ b1) (KCFun _ m2 _ _ k2 _ _ _ _ _ _ b2) = case coCompare m1 m2 of
+    Eq2 Refl Refl -> case kcoCompare k1 k2 of
+        Eq2 Refl Refl -> case under b1 b2 of
             Eq2 Refl Refl -> Eq2 Refl Refl
-kcoUniqueAgree ag (KCAllDom d1) (KCAllDom d2) = case rcoUniqueAgree ag d1 d2 of
+{-# NOINLINE kcoFunCompare #-}
+
+-- | Compare kind coercions at the KCoCoFun index.
+kcoCoFunCompare ::
+    (forall en kco k1 k2 j1 j2. KCoHas sig (en : g1) kco k1 k2 -> KCoHas sig (en : g2) kco j1 j2 -> Eq2 k1 j1 k2 j2) ->
+    (forall co t1 t2 u1 u2. CoHas sig g1 co t1 t2 -> CoHas sig g2 co u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    KCoHas sig g1 (KCoCoFun e1 e2 kc) k1 k2 ->
+    KCoHas sig g2 (KCoCoFun e1 e2 kc) j1 j2 ->
+    Eq2 k1 j1 k2 j2
+kcoCoFunCompare under coCompare (KCCoFun _ _ _ _ _ _ _ _ e1a e2a ka _) (KCCoFun _ _ _ _ _ _ _ _ e1b e2b kb _) = case coCompare e1a e1b of
+    Eq2 Refl Refl -> case coCompare e2a e2b of
+        Eq2 Refl Refl -> case under ka kb of
+            Eq2 Refl Refl -> Eq2 Refl Refl
+{-# NOINLINE kcoCoFunCompare #-}
+
+-- | Compare kind coercions at the KCoAllDom index.
+kcoAllDomCompare ::
+    (forall rco t1 t2 u1 u2. RCoHas sig g1 rco t1 t2 -> RCoHas sig g2 rco u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    KCoHas sig g1 (KCoAllDom rco) k1 k2 ->
+    KCoHas sig g2 (KCoAllDom rco) j1 j2 ->
+    Eq2 k1 j1 k2 j2
+kcoAllDomCompare rcoCompare (KCAllDom d1) (KCAllDom d2) = case rcoCompare d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
-kcoUniqueAgree ag (KCKind ht1a ht2a _ _ d1) (KCKind ht1b ht2b _ _ d2) = case coUniqueAgree ag d1 d2 of
-    Eq2 Refl Refl -> case kindUniqueAgree ag ht1a ht1b of
-        Refl -> case kindUniqueAgree ag ht2a ht2b of
+{-# NOINLINE kcoAllDomCompare #-}
+
+-- | Compare kind coercions at the KCoKind index.
+kcoKindCompare ::
+    (forall t k1 k2. HasKind sig g1 t k1 -> HasKind sig g2 t k2 -> k1 :~: k2) ->
+    (forall co t1 t2 u1 u2. CoHas sig g1 co t1 t2 -> CoHas sig g2 co u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    KCoHas sig g1 (KCoKind co) k1 k2 ->
+    KCoHas sig g2 (KCoKind co) j1 j2 ->
+    Eq2 k1 j1 k2 j2
+kcoKindCompare kindCompare coCompare (KCKind ht1a ht2a _ _ d1) (KCKind ht1b ht2b _ _ d2) = case coCompare d1 d2 of
+    Eq2 Refl Refl -> case kindCompare ht1a ht1b of
+        Refl -> case kindCompare ht2a ht2b of
             Refl -> Eq2 Refl Refl
+{-# NOINLINE kcoKindCompare #-}
+
+-- | A type head has sort TSort.
+typeHeadVoidCompare :: HasKind sig g (TTypeHead s r) (KTy KClassSort (TTypeHead t u)) -> a
+typeHeadVoidCompare p = case p of {}
+{-# NOINLINE typeHeadVoidCompare #-}
 
 -- | Nominal coercion endpoints are unique in every context @g@.
 coUniqueAgree :: CtxAgree g1 g2 -> CoHas sig g1 co t1 t2 -> CoHas sig g2 co u1 u2 -> Eq2 t1 u1 t2 u2
@@ -915,7 +1036,15 @@ rcoArgsUniqueAgree ag left right =
 
 -- | Kind coercion endpoints are unique in every context @g@.
 kcoUnique :: KCoHas sig g kco k1 k2 -> KCoHas sig g kco j1 j2 -> Eq2 k1 j1 k2 j2
-kcoUnique = kcoUniqueAgree CtxAgreeRefl
+kcoUnique left right =
+    kcoUniqueWith
+        kindUnique
+        (\l r -> kcoUnique l r)
+        (\l r -> kcoUnique l r)
+        coUnique
+        rcoUnique
+        left
+        right
 
 -- | Nominal coercion endpoints are unique in every context @g@.
 coUnique :: CoHas sig g co t1 t2 -> CoHas sig g co u1 u2 -> Eq2 t1 u1 t2 u2
