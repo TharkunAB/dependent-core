@@ -248,13 +248,16 @@ testSequence provider target = do
         prefix = ohsModuleName target ++ "."
     _ <- checkedRow rows (prefix ++ "snocTree")
     _ <- checkedRow rows (prefix ++ "rebuildSequence")
+    when (ohsOptLevel target == 0) $ do
+        _ <- checkedRow rows (ohsModuleName provider ++ ".reportSequence")
+        pure ()
     when (ohsOptLevel target == 2) $ do
         checkedRow rows (prefix ++ "$wbuild") >>= requireSoloResult
         checkCaseHead rows (prefix ++ "$wbuild") (prefix ++ "rebuildSequence") TMultOne
     let outside m = [(ohbName b, ohbStatus b, ohbReason b) | b <- ohsBindings m, ohbStatus b `elem` [OhsAssumed, OhsSkipped]]
         expectedProvider =
             if ohsOptLevel target == 0
-                then [("reportSequence", OhsAssumed, "free or imported variable: tagToEnum#")]
+                then []
                 else [("$wuse", OhsSkipped, "value type requires a lifted representation: (# #)")]
     unless (null (outside target)) $
         fail ("unexpected outside row in Seq rebuild: " ++ show (outside target))

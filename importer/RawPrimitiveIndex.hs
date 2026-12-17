@@ -4,15 +4,20 @@
 -- | Check exact primitive indices and the evidence for omitted GADT alternatives.
 module RawPrimitiveIndex (main) where
 
+import Control.Monad (forM_)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Syntax (Expr (..), KTyClass (..), Kind (..), TermMode (..), Ty (..))
 import DHCore.DepImport (Binding (..), Imported (..), emptyExtEnv, importBindsFor)
+import DHCore.DepStep (stepExpr)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.List (find, isPrefixOf)
+import Data.Nat.Dependent (Nat (..))
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
+import GHC.Builtin.PrimOps (PrimOp (IntAddOp, IntEqOp, IntGeOp, IntGtOp, IntLeOp, IntLtOp, IntNeOp, IntSubOp, TagToEnumOp, WordEqOp))
+import GHC.Builtin.PrimOps.Ids (primOpId)
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTy, charPrimTy, doublePrimTy, floatPrimTy, intPrimTy, wordPrimTy)
-import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, manyDataConTy, trueDataCon)
+import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, manyDataConTy, trueDataCon, unitTy)
 import GHC.Core qualified as Core
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.TyCo.Rep qualified as R
@@ -21,12 +26,12 @@ import GHC.Data.FastString (fsLit)
 import GHC.Driver.Session (DynFlags (..), GhcLink (NoLink))
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import GHC.Platform (Platform (..), PlatformWordSize (..))
-import GHC.Types.Id (mkSysLocal)
-import GHC.Types.Literal (Literal (LitFloating))
+import GHC.Types.Id (mkSysLocal, setIdType)
+import GHC.Types.Literal (LitNumType (LitNumInt, LitNumWord), Literal (LitFloating, LitNumber))
 import GHC.Types.Literal.Floating (LitFloatingType (..), doubleToLitFloating, floatToLitFloating)
 import GHC.Types.Name (getOccString, mkSysTvName)
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
-import GHC.Types.Var (mkTyVar)
+import GHC.Types.Var (mkTyVar, setVarUnique)
 import System.Environment (getArgs)
 
 main :: IO ()
@@ -38,6 +43,7 @@ main = do
         cm <- compileToCoreSimplified file
         pure (targetPlatform flags, Core.flattenBinds (cm_binds cm))
     checkIndices platform
+    checkComparisonTags platform
     let translated label change = do
             (v, rhs) <- maybe (fail ("missing source binding: " ++ label)) pure (find ((== label) . getOccString . fst) pairs)
             case importBindsFor platform emptyExtEnv [Core.NonRec v (change rhs)] of
@@ -64,6 +70,78 @@ main = do
     missing "atZero" "ZeroTag"
     missing "atLambda" "LambdaTag"
     putStrLn "PASS native omitted literal-index arms, reachable equal indices and raw encoding controls"
+
+-- | Check that a strict comparison selects the right Bool constructor.
+checkComparisonTags :: Platform -> IO ()
+checkComparisonTags platform = do
+    [top, other] <- take 2 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'p'
+    let result = mkSysLocal (fsLit "predicate") top manyDataConTy boolTy
+        translate target e = importBindsFor target emptyExtEnv [Core.NonRec result e]
+        int = Core.Lit . LitNumber LitNumInt
+        word = Core.Lit (LitNumber LitNumWord 1)
+        tag = primOpId TagToEnumOp
+        toBool = Core.App (Core.Var tag) (Core.Type boolTy)
+        comparison op a b = Core.mkApps (Core.Var (primOpId op)) [int a, int b]
+        ge = primOpId IntGeOp
+        cmp = comparison IntGeOp 1 0
+        reject label e = case translate platform e of
+            Right (Imported _ [Binding _ (Right _) (Left _) _]) -> pure ()
+            _ -> fail ("expected rejection of " ++ label)
+        check target op a b expected =
+            case translate target (Core.App toBool (comparison op a b)) of
+                Right (Imported sig [Binding _ (Right ty@(TCon d)) (Right e@(ECaseLit EPrimOp2{} _ _ _ _)) _])
+                    | Just (Checked _ actual _) <- checkClosed sig e
+                    , actual == ty
+                    , Just next@(ECaseLit (ELit tagLit) _ _ _ _) <- stepExpr sig e
+                    , tagLit == intLit (if expected then 1 else 0)
+                    , stepExpr sig next == Just (ECon d (if expected then Succ Zero else Zero) [] [] [] [] []) ->
+                        pure ()
+                _ -> fail "wrong comparison or Bool case"
+    forM_ [PW4, PW8] $ \width ->
+        forM_ [(IntEqOp, (==)), (IntNeOp, (/=)), (IntLtOp, (<)), (IntLeOp, (<=)), (IntGtOp, (>)), (IntGeOp, (>=))] $ \(op, test) ->
+            forM_ [(-1, 0), (0, 0), (1, 0)] $ \(a, b) ->
+                check platform{platformWordSize = width} op a b (test a b)
+    let reducing = Core.mkApps (Core.Var ge) [comparison IntSubOp 0 1, comparison IntSubOp 1 1]
+    case translate platform (Core.App toBool reducing) of
+        Right (Imported sig [Binding _ (Right ty@(TCon d)) (Right e) _])
+            | Just (Checked _ actual _) <- checkClosed sig e
+            , actual == ty
+            , Just left@(ECaseLit (EPrimOp2 _ _ (ELit x) EPrimOp2{}) _ _ _ _) <- stepExpr sig e
+            , x == intLit (-1)
+            , Just both@(ECaseLit (EPrimOp2 _ _ (ELit x') (ELit y)) _ _ _ _) <- stepExpr sig left
+            , x' == x
+            , y == intLit 0
+            , Just test <- stepExpr sig both
+            , stepExpr sig test == Just (ECon d Zero [] [] [] [] []) ->
+                pure ()
+        _ -> fail "comparison did not evaluate its two operands in order"
+    let local = mkSysLocal (fsLit "flag") other manyDataConTy boolTy
+        badArg = Core.App (Core.Var local) (int 2)
+        badBody = Core.Lam local (Core.App toBool (Core.mkApps (Core.Var ge) [badArg, int 0]))
+        fn = setIdType result (R.mkVisFunTyManyU boolTy boolTy)
+    case importBindsFor platform emptyExtEnv [Core.NonRec fn badBody] of
+        Right (Imported sig [Binding _ (Right _) out _]) -> case out of
+            Left _ -> pure ()
+            Right e | Nothing <- checkClosed sig e -> pure ()
+            _ -> fail "checked overapplied local comparison operand"
+        _ -> fail "expected a comparison binding"
+    reject "partial conversion" toBool
+    reject "other result" (Core.mkApps (Core.Var tag) [Core.Type unitTy, cmp])
+    reject "other conversion identity" (Core.mkApps (Core.Var (setVarUnique tag other)) [Core.Type boolTy, cmp])
+    reject "wrong conversion type" (Core.mkApps (Core.Var (setIdType tag boolTy)) [Core.Type boolTy, cmp])
+    forM_
+        [ ("literal tag", int 1)
+        , ("arithmetic", comparison IntAddOp 0 1)
+        , ("word comparison", Core.mkApps (Core.Var (primOpId WordEqOp)) [word, word])
+        , ("partial comparison", Core.App (Core.Var ge) (int 1))
+        , ("extra comparison argument", Core.App cmp (int 0))
+        , ("overapplied operand", Core.mkApps (Core.Var ge) [Core.App cmp (int 2), int 0])
+        , ("wrong operand", Core.mkApps (Core.Var ge) [word, int 0])
+        , ("other comparison identity", Core.mkApps (Core.Var (setVarUnique ge other)) [int 1, int 0])
+        , ("wrong comparison type", Core.mkApps (Core.Var (setIdType ge boolTy)) [int 1, int 0])
+        ]
+        (\(label, e) -> reject label (Core.App toBool e))
+    putStrLn "PASS signed Int# comparisons, strict Bool conversion and rejected invalid tags"
 
 -- | Instantiate a genuine erased type abstraction with a raw type literal.
 checkIndices :: Platform -> IO ()

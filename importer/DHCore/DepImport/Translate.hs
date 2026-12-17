@@ -78,7 +78,7 @@ import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Set qualified as Set
 import GHC.Builtin.CoercionRules (builtInCoAxiomRules, fromNaturalNumName, validFromNaturalNumStepWithPlatform)
 import GHC.Builtin.KnownKeys (boxIdKey, multMulTyConKey, unboxIdKey, unpackCStringAppendIdKey, unpackCStringIdKey)
-import GHC.Builtin.PrimOps (PrimOp (DataToTagLargeOp, DataToTagSmallOp, IntAddOp))
+import GHC.Builtin.PrimOps (PrimOp (DataToTagLargeOp, DataToTagSmallOp, IntAddOp, TagToEnumOp))
 import GHC.Builtin.PrimOps.Ids (primOpId)
 import GHC.Builtin.WiredIn.Prim (addrPrimTy, cONSTRAINTTyCon, intPrimTy, intPrimTyCon, realWorldTyCon, statePrimTyCon, tYPETyCon, wordPrimTyCon)
 import GHC.Builtin.WiredIn.Size qualified as Size
@@ -105,7 +105,7 @@ import GHC.Core.TyCo.Rep qualified as R
 import GHC.Core.TyCo.Subst qualified as TySubst
 import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, isUnboxedSumTyCon, isUnboxedTupleTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkAppTy, mkCastTy, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
-import GHC.Core.Utils (applyTypeToArgHoles, applyTypeToArgs, exprType, mkCastMCo)
+import GHC.Core.Utils (applyTypeToArgHoles, applyTypeToArgs, applyTypeToArgs_maybe, exprType, mkCastMCo)
 import GHC.Data.FastString (FastString, fsLit)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
@@ -11940,6 +11940,29 @@ literalCStringBytes env (Core.Var v)
         _ -> literalUnfolding live == Just bytes
 literalCStringBytes _ _ = failM "string unpacking requires a literal address"
 
+{- Note [Bool from a native Int comparison]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The six signed Int# comparisons return 0# or 1#. The kernel implements
+the same range in evalSignedCmp. Only this range makes tagToEnum# safe
+at Bool. Check both wired-in types. The kernel checks both operands
+of EPrimOp2. Check variable applications before translating them.
+Both exprType and applyTypeToArgHoles can fail on an extra argument.
+The literal case evaluates the comparison once. Its two Bool constructors
+are closed under the case binder.
+-}
+
+-- | Check literals, variables and variable applications before translation.
+intComparisonOperand :: Core.CoreExpr -> Bool
+intComparisonOperand (Core.Var v) = Var.isNonCoVarId v && idType v `eqType` intPrimTy
+intComparisonOperand (Core.Lit l) = case l of
+    LitNumber LitNumInt _ -> True
+    _ -> False
+intComparisonOperand e@Core.App{}
+    | (Core.Var v, args) <- Core.collectArgs e =
+        Var.isNonCoVarId v
+            && maybe False (`eqType` intPrimTy) (applyTypeToArgs_maybe (idType v) args)
+intComparisonOperand _ = True
+
 -- | Translate an application spine.
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr
 trApp env expr = case Core.collectArgs expr of
@@ -11976,6 +11999,23 @@ trApp env expr = case Core.collectArgs expr of
                         Nothing -> failM "IntAddOp needs a known native target width"
                         Just w -> EIntAdd w <$> trExpr env a <*> trExpr env b
             _ -> failM "IntAddOp must have two Int# value operands and an Int# result"
+        | [Core.Type ty, cmp] <- args
+        , wiredTagOp TagToEnumOp v
+        , ty `eqType` boolTy
+        , isLiftedTypeKind (typeKind ty)
+        , (Core.Var cmpId, [a, b]) <- Core.collectArgs cmp
+        , Var.isNonCoVarId cmpId
+        , Just op <- isPrimOpId_maybe cmpId
+        , wiredTagOp op cmpId
+        , Right (OpIntCmp _) <- recognizePrimOp2 op -> do
+            -- See Note [Bool from a native Int comparison].
+            unless (intComparisonOperand a && intComparisonOperand b) $
+                failM "native Bool comparison requires two Int# operands"
+            e <- trPrimOpApp env cmp op [a, b]
+            r <- trTy env boolTy
+            yes <- workerApp env trueDataCon [] []
+            no <- workerApp env falseDataCon [] []
+            pure (ECaseLit e r [intLit 1] [yes] no)
         | Just op <- isPrimOpId_maybe v -> trPrimOpApp env expr op args
     (Core.Var v, Core.Type c : f : rest)
         | Size.isCloseCoId v -> trDirectCloseCo env expr c f rest
