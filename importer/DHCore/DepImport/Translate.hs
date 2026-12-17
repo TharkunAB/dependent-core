@@ -2878,16 +2878,18 @@ replaceGroupMembersCo sig env ty0
 -- | Join two types via reduction, falling back to rewriting 'EqGroupMember' variables to group projections.
 joinWithGroupMembers :: Sig -> [Bnd] -> (Sig -> Ty -> Ty -> Maybe Co) -> Ty -> Ty -> Maybe Co
 joinWithGroupMembers sig env joinFn t1 t2 =
-    case joinFn sig t1 t2 of
-        Just c -> Just c
-        Nothing -> do
-            (c1, t1') <- replaceGroupMembersCo sig env t1
-            (c2, t2') <- replaceGroupMembersCo sig env t2
-            guard (t1' /= t1 || t2' /= t2)
-            cJoin <- joinFn sig t1' t2'
-            let withLeft = if t1' == t1 then cJoin else CoTrans c1 cJoin
-                withRight = if t2' == t2 then withLeft else CoTrans withLeft (CoSym c2)
-            pure withRight
+    joinFn sig t1 t2 <|> joinAfterGroupMembers sig env (joinFn sig) t1 t2
+
+-- | Replace group members on both sides and compose the resulting coercions.
+joinAfterGroupMembers :: Sig -> [Bnd] -> (Ty -> Ty -> Maybe Co) -> Ty -> Ty -> Maybe Co
+joinAfterGroupMembers sig env joinFn t1 t2 = do
+    (c1, t1') <- replaceGroupMembersCo sig env t1
+    (c2, t2') <- replaceGroupMembersCo sig env t2
+    guard (t1' /= t1 || t2' /= t2)
+    cJoin <- joinFn t1' t2'
+    let withLeft = if t1' == t1 then cJoin else CoTrans c1 cJoin
+        withRight = if t2' == t2 then withLeft else CoTrans withLeft (CoSym c2)
+    pure withRight
 
 {- | The unfolding of a member of a transparent group. The body of the member
 equation is @proj_j g@, in the scope of the environment. The result is the
@@ -3064,6 +3066,14 @@ heads on either side through the checked three-step beta wrapper
 ('unfoldTransparentHead'), reduces weak-head steps ('whnfCo'), and decomposes
 matching 'TPro', 'CoCall', and 'ECase' ('CoCase') frames with bounded fuel.
 Every emitted step is a standard kernel coercion.
+
+A recursive call can also have different heads. Its unfolded method uses
+a group projection. The source equation uses the member variable.
+For example, the body of a quantified type calls @substTy@ with a shifted
+replacement. Replacing the member aligns the two heads. Only then can
+'CoCall' compare the arguments and unfold @shiftRepl@. After the other
+joins fail, 'tryJoinWithProxy' retries the bounded helper join once if
+the projections changed either endpoint.
 -}
 
 {- | Join two types by unfolding in-scope transparent or shared helpers and
@@ -8225,7 +8235,10 @@ tryJoinWithProxy env l r = do
                     ( joinWithGroupMembers sig' env (joinCallWith (Just proxyD)) l r
                         <|> joinWithHelpersWith (Just proxyD) sig' env 4 l r
                     )
-            pure (either (const Nothing) Just res)
+            -- See Note [Joining axioms across inlined transparent helpers].
+            pure $ case res of
+                Right co -> Just co
+                Left _ -> joinAfterGroupMembers sig env (joinWithHelpers sig env 4) l r
 
 {- Note [Promoted open family normalization]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
