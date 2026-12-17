@@ -262,74 +262,298 @@ packedWitnessUnique (CastWitness _ _) (CastWitness _ _) = Refl
 
 -- | Kinding is unique across agreeing contexts.
 kindUniqueAgree :: CtxAgree g1 g2 -> HasKind sig g1 t k1 -> HasKind sig g2 t k2 -> k1 :~: k2
-kindUniqueAgree ag (KVarT l1 _) (KVarT l2 _) = case ctxAgreeLookup ag l1 l2 of Refl -> Refl
-kindUniqueAgree ag (KVarT l1 _) (KVarTR l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarT l1 _) (KVarR l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarT l1 _) (KVarO l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarTR l1 _) (KVarT l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarTR l1 (RuntimeType _ ha1)) (KVarTR l2 (RuntimeType _ ha2)) = case ctxAgreeLookup ag l1 l2 of
-    Refl -> case kindUniqueAgree (ctxAgreeRel ag) ha1 ha2 of Refl -> Refl
-kindUniqueAgree ag (KVarTR l1 _) (KVarR l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarTR l1 _) (KVarO l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarR l1 _) (KVarT l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarR l1 _) (KVarTR l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarR l1 (RuntimeType _ ha1)) (KVarR l2 (RuntimeType _ ha2)) = case ctxAgreeLookup ag l1 l2 of
-    Refl -> case kindUniqueAgree (ctxAgreeRel ag) ha1 ha2 of Refl -> Refl
-kindUniqueAgree ag (KVarR l1 _) (KVarO l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarO l1 _) (KVarT l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarO l1 _) (KVarTR l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarO l1 _) (KVarR l2 _) = case ctxAgreeLookup ag l1 l2 of {}
-kindUniqueAgree ag (KVarO l1 (RuntimeType _ ha1)) (KVarO l2 (RuntimeType _ ha2)) = case ctxAgreeLookup ag l1 l2 of
-    Refl -> case kindUniqueAgree (ctxAgreeRel ag) ha1 ha2 of Refl -> Refl
-kindUniqueAgree ag (KHidden _ d1) (KHidden _ d2) = case tyUniqueAgree (ctxAgreeRel ag) d1 d2 of Refl -> Refl
-kindUniqueAgree _ (KFamily _ _) (KFamily _ _) = Refl
-kindUniqueAgree _ (KIdxFamily l1 _ _) (KIdxFamily l2 _ _) = case lookupUnique l1 l2 of Refl -> Refl
-kindUniqueAgree _ (KFamily l1 _) (KIdxFamily l2 _ _) = case lookupUnique l1 l2 of {}
-kindUniqueAgree _ (KIdxFamily l1 _ _) (KFamily l2 _) = case lookupUnique l1 l2 of {}
-kindUniqueAgree _ (KTypeHead _) (KTypeHead _) = Refl
-kindUniqueAgree _ KLevity KLevity = Refl
-kindUniqueAgree _ KLevVal KLevVal = Refl
-kindUniqueAgree _ KRuntimeRep KRuntimeRep = Refl
-kindUniqueAgree _ (KRepBoxed _) (KRepBoxed _) = Refl
-kindUniqueAgree _ KRepScalar KRepScalar = Refl
-kindUniqueAgree _ (KRepTuple _) (KRepTuple _) = Refl
-kindUniqueAgree _ (KRepSum _) (KRepSum _) = Refl
-kindUniqueAgree _ (KStatePrim _) (KStatePrim _) = Refl
-kindUniqueAgree _ (KUTuple _) (KUTuple _) = Refl
-kindUniqueAgree _ (KUSum _) (KUSum _) = Refl
-kindUniqueAgree _ KPrim KPrim = Refl
-kindUniqueAgree _ (KArr _ _ _ _ _ _) (KArr _ _ _ _ _ _) = Refl
-kindUniqueAgree _ (KSolo _) (KSolo _) = Refl
-kindUniqueAgree _ KMatchability KMatchability = Refl
-kindUniqueAgree _ KMultiplicity KMultiplicity = Refl
-kindUniqueAgree _ KMultOne KMultOne = Refl
-kindUniqueAgree _ KMultMany KMultMany = Refl
-kindUniqueAgree _ (KMultMul _ _) (KMultMul _ _) = Refl
-kindUniqueAgree _ KSize KSize = Refl
-kindUniqueAgree _ KExtSize KExtSize = Refl
-kindUniqueAgree _ KSize0 KSize0 = Refl
-kindUniqueAgree _ (KSizeUp _) (KSizeUp _) = Refl
-kindUniqueAgree _ (KSizeMax _ _) (KSizeMax _ _) = Refl
-kindUniqueAgree _ (KSizeFin _) (KSizeFin _) = Refl
-kindUniqueAgree _ KSizeInfty KSizeInfty = Refl
-kindUniqueAgree _ (KSizeLt _ _) (KSizeLt _ _) = Refl
-kindUniqueAgree _ (KSizeLe _ _) (KSizeLe _ _) = Refl
-kindUniqueAgree _ (KSizeSub _ _) (KSizeSub _ _) = Refl
-kindUniqueAgree _ (KDelayed _ _ _) (KDelayed _ _ _) = Refl
-kindUniqueAgree _ (KSizeArr _ _) (KSizeArr _ _) = Refl
-kindUniqueAgree _ (KAll _ _ _) (KAll _ _ _) = Refl
-kindUniqueAgree _ (KExists _ _) (KExists _ _) = Refl
-kindUniqueAgree _ (KPi _ _ _ _) (KPi _ _ _ _) = Refl
-kindUniqueAgree _ (KCoArr _ _ _ _ _) (KCoArr _ _ _ _ _) = Refl
-kindUniqueAgree _ (KCoArrR _ _ _) (KCoArrR _ _ _) = Refl
-kindUniqueAgree _ (KCon l1) (KCon l2) = case lookupUnique l1 l2 of Refl -> Refl
-kindUniqueAgree ag (KApp hf1 _ _) (KApp hf2 _ _) = case kindUniqueAgree ag hf1 hf2 of Refl -> Refl
-kindUniqueAgree ag (KCApp hf1 _ _) (KCApp hf2 _ _) = case kindUniqueAgree ag hf1 hf2 of Refl -> Refl
-kindUniqueAgree ag (KCast _ _ hk1) (KCast _ _ hk2) = case kcoUniqueAgree ag hk1 hk2 of Eq2 _ Refl -> Refl
-kindUniqueAgree _ (KPro _ _ _ _ _) (KPro _ _ _ _ _) = Refl
-kindUniqueAgree ag (KTm d1 (RuntimeType _ ha1) _) (KTm d2 (RuntimeType _ ha2) _) =
-    case tyUniqueAgree (ctxAgreeRel ag) d1 d2 of
-        Refl -> case kindUniqueAgree (ctxAgreeRel ag) ha1 ha2 of Refl -> Refl
+kindUniqueAgree ag left right =
+    kindUniqueWith
+        (\l r -> kindUniqueAgree ag l r)
+        (\l r -> kindUniqueAgree (ctxAgreeRel ag) l r)
+        (\l r -> tyUniqueAgree (ctxAgreeRel ag) l r)
+        (\l r -> kcoUniqueAgree ag l r)
+        ag
+        left
+        right
+
+{- Note [Kinding comparisons]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Use the same cases for one context and for agreeing contexts. Compare
+the premises of KCast in the current contexts. Use relCtx to compare
+the relevant kind and typing premises of variables, KHidden and KTm.
+FixedKind specifies the result for each fixed syntax head. In these
+cases inspect the other derivation once and leave its premises lazy.
+-}
+
+-- | Compare kinding derivations with the given uniqueness proofs.
+kindUniqueWith ::
+    (forall t k1 k2. HasKind sig g1 t k1 -> HasKind sig g2 t k2 -> k1 :~: k2) ->
+    (forall t k1 k2. HasKind sig (relCtx g1) t k1 -> HasKind sig (relCtx g2) t k2 -> k1 :~: k2) ->
+    (forall m1 e a1 m2 a2. HasTypeM m1 sig (relCtx g1) e a1 -> HasTypeM m2 sig (relCtx g2) e a2 -> a1 :~: a2) ->
+    (forall kco k1 k2 j1 j2. KCoHas sig g1 kco k1 k2 -> KCoHas sig g2 kco j1 j2 -> Eq2 k1 j1 k2 j2) ->
+    CtxAgree g1 g2 ->
+    HasKind sig g1 t k1 ->
+    HasKind sig g2 t k2 ->
+    k1 :~: k2
+kindUniqueWith _ kindCompare _ _ ag left@KVarT{} right = kindVarCompare kindCompare ag left right
+kindUniqueWith _ kindCompare _ _ ag left@KVarTR{} right = kindVarCompare kindCompare ag left right
+kindUniqueWith _ kindCompare _ _ ag left@KVarR{} right = kindVarCompare kindCompare ag left right
+kindUniqueWith _ kindCompare _ _ ag left@KVarO{} right = kindVarCompare kindCompare ag left right
+kindUniqueWith _ _ tyCompare _ _ left@KHidden{} right = kindHiddenCompare tyCompare left right
+kindUniqueWith _ _ _ _ _ left@KFamily{} right = kindFamilyCompare left right
+kindUniqueWith _ _ _ _ _ left@KIdxFamily{} right = kindFamilyCompare left right
+kindUniqueWith _ _ _ _ _ left@KCon{} right = kindConCompare left right
+kindUniqueWith kindCompare _ _ _ _ left@KApp{} right = kindAppCompare kindCompare left right
+kindUniqueWith kindCompare _ _ _ _ left@KCApp{} right = kindCAppCompare kindCompare left right
+kindUniqueWith _ _ _ kcoCompare _ left@KCast{} right = kindCastCompare kcoCompare left right
+kindUniqueWith _ kindCompare tyCompare _ _ left@KTm{} right = kindTmCompare kindCompare tyCompare left right
+kindUniqueWith _ _ _ _ _ KTypeHead{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KLevity{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KLevVal{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KRuntimeRep{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KRepBoxed{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KRepScalar{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KRepTuple{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KRepSum{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KStatePrim{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KUTuple{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KUSum{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KPrim{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KArr{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSolo{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KMatchability{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KMultiplicity{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KMultOne{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KMultMany{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KMultMul{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSize{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KExtSize{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSize0{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSizeUp{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSizeMax{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSizeFin{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSizeInfty{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSizeLt{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSizeLe{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSizeSub{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KDelayed{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KSizeArr{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KAll{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KExists{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KPi{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KCoArr{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KCoArrR{} right = fixedKindRightCompare Refl right
+kindUniqueWith _ _ _ _ _ KPro{} right = fixedKindRightCompare Refl right
+{-# NOINLINE kindUniqueWith #-}
+
+-- | The kind fixed by a syntax head without inspecting its premises.
+type family FixedKind (t :: Ty) :: Maybe Kind where
+    FixedKind (TTypeHead _ _) = Just (KTy KClassSort TSort)
+    FixedKind TLevity = Just (KType)
+    FixedKind (TLevVal _) = Just (KVal TLevity)
+    FixedKind TRuntimeRep = Just (KType)
+    FixedKind (TRepBoxed _) = Just (KVal TRuntimeRep)
+    FixedKind (TRepScalar _) = Just (KVal TRuntimeRep)
+    FixedKind (TRepTuple _) = Just (KVal TRuntimeRep)
+    FixedKind (TRepSum _) = Just (KVal TRuntimeRep)
+    FixedKind (TStatePrim _) = Just (KTypeRep (TRepTuple []))
+    FixedKind (TUnboxedTuple rs _) = Just (KTypeRep (TRepTuple rs))
+    FixedKind (TUnboxedSum rs _) = Just (KTypeRep (TRepSum rs))
+    FixedKind (TPrim p) = Just (KTypeRep (primRepTy p))
+    FixedKind (TSolo _) = Just (KSoloRep)
+    FixedKind TMatchability = Just (KType)
+    FixedKind TMultiplicity = Just (KType)
+    FixedKind TMultOne = Just (KVal TMultiplicity)
+    FixedKind TMultMany = Just (KVal TMultiplicity)
+    FixedKind (TMultMul _ _) = Just (KVal TMultiplicity)
+    FixedKind TSize = Just (KType)
+    FixedKind TExtSize = Just (KType)
+    FixedKind TSize0 = Just (KVal TSize)
+    FixedKind (TSizeUp _) = Just (KVal TSize)
+    FixedKind (TSizeMax _ _) = Just (KVal TSize)
+    FixedKind (TSizeFin _) = Just (KVal TExtSize)
+    FixedKind TSizeInfty = Just (KVal TExtSize)
+    FixedKind (TSizeLt _ _ _) = Just (KZeroBitConstraint)
+    FixedKind (TSizeLe _ _ _) = Just (KZeroBitConstraint)
+    FixedKind (TSizeSub _ _) = Just (KZeroBitConstraint)
+    FixedKind (TDelayed _ _ _ _) = Just (KType)
+    FixedKind (TSizeArr _ _) = Just (KType)
+    FixedKind (TArr _ _ _ _ _ _ _) = Just (KType)
+    FixedKind (TAll _ _ _ _) = Just (KType)
+    FixedKind (TExists _ _ _) = Just (KType)
+    FixedKind (TPi _ _ _ _ _) = Just (KType)
+    FixedKind (TCoArr _ _ _ _ _) = Just (KType)
+    FixedKind (TCoArrR _ _ _) = Just (KType)
+    FixedKind (TPro d _ ts _) = Just (KVal (tConApp d ts))
+    FixedKind _ = Nothing
+
+-- | Evidence that the fixed result agrees with the derivation.
+data KindFromSyntax (k :: Kind) (fixed :: Maybe Kind) where
+    KnownSyntaxKind :: KindFromSyntax k (Just k)
+    UnknownSyntaxKind :: KindFromSyntax k Nothing
+
+-- | Invert only the witness head. Keep its fields lazy.
+fixedKindOfCompare :: HasKind sig g t k -> KindFromSyntax k (FixedKind t)
+fixedKindOfCompare KVarT{} = UnknownSyntaxKind
+fixedKindOfCompare KVarTR{} = UnknownSyntaxKind
+fixedKindOfCompare KVarR{} = UnknownSyntaxKind
+fixedKindOfCompare KVarO{} = UnknownSyntaxKind
+fixedKindOfCompare KHidden{} = UnknownSyntaxKind
+fixedKindOfCompare KFamily{} = UnknownSyntaxKind
+fixedKindOfCompare KIdxFamily{} = UnknownSyntaxKind
+fixedKindOfCompare KTypeHead{} = KnownSyntaxKind
+fixedKindOfCompare KLevity{} = KnownSyntaxKind
+fixedKindOfCompare KLevVal{} = KnownSyntaxKind
+fixedKindOfCompare KRuntimeRep{} = KnownSyntaxKind
+fixedKindOfCompare KRepBoxed{} = KnownSyntaxKind
+fixedKindOfCompare KRepScalar{} = KnownSyntaxKind
+fixedKindOfCompare KRepTuple{} = KnownSyntaxKind
+fixedKindOfCompare KRepSum{} = KnownSyntaxKind
+fixedKindOfCompare KStatePrim{} = KnownSyntaxKind
+fixedKindOfCompare KUTuple{} = KnownSyntaxKind
+fixedKindOfCompare KUSum{} = KnownSyntaxKind
+fixedKindOfCompare KPrim{} = KnownSyntaxKind
+fixedKindOfCompare KSolo{} = KnownSyntaxKind
+fixedKindOfCompare KMatchability{} = KnownSyntaxKind
+fixedKindOfCompare KMultiplicity{} = KnownSyntaxKind
+fixedKindOfCompare KMultOne{} = KnownSyntaxKind
+fixedKindOfCompare KMultMany{} = KnownSyntaxKind
+fixedKindOfCompare KMultMul{} = KnownSyntaxKind
+fixedKindOfCompare KSize{} = KnownSyntaxKind
+fixedKindOfCompare KExtSize{} = KnownSyntaxKind
+fixedKindOfCompare KSize0{} = KnownSyntaxKind
+fixedKindOfCompare KSizeUp{} = KnownSyntaxKind
+fixedKindOfCompare KSizeMax{} = KnownSyntaxKind
+fixedKindOfCompare KSizeFin{} = KnownSyntaxKind
+fixedKindOfCompare KSizeInfty{} = KnownSyntaxKind
+fixedKindOfCompare KSizeLt{} = KnownSyntaxKind
+fixedKindOfCompare KSizeLe{} = KnownSyntaxKind
+fixedKindOfCompare KSizeSub{} = KnownSyntaxKind
+fixedKindOfCompare KDelayed{} = KnownSyntaxKind
+fixedKindOfCompare KSizeArr{} = KnownSyntaxKind
+fixedKindOfCompare KArr{} = KnownSyntaxKind
+fixedKindOfCompare KAll{} = KnownSyntaxKind
+fixedKindOfCompare KExists{} = KnownSyntaxKind
+fixedKindOfCompare KPi{} = KnownSyntaxKind
+fixedKindOfCompare KCoArr{} = KnownSyntaxKind
+fixedKindOfCompare KCoArrR{} = KnownSyntaxKind
+fixedKindOfCompare KCon{} = UnknownSyntaxKind
+fixedKindOfCompare KApp{} = UnknownSyntaxKind
+fixedKindOfCompare KCApp{} = UnknownSyntaxKind
+fixedKindOfCompare KCast{} = UnknownSyntaxKind
+fixedKindOfCompare KPro{} = KnownSyntaxKind
+fixedKindOfCompare KTm{} = UnknownSyntaxKind
+{-# NOINLINE fixedKindOfCompare #-}
+
+-- | Compare the kind of a derivation with the fixed kind of its syntax.
+fixedKindRightCompare :: FixedKind t :~: Just k1 -> HasKind sig g t k2 -> k1 :~: k2
+fixedKindRightCompare Refl right = case fixedKindOfCompare right of
+    KnownSyntaxKind -> Refl
+{-# NOINLINE fixedKindRightCompare #-}
+
+-- | Compare kinding derivations at the TVar index.
+kindVarCompare ::
+    (forall t k1 k2. HasKind sig (relCtx g1) t k1 -> HasKind sig (relCtx g2) t k2 -> k1 :~: k2) ->
+    CtxAgree g1 g2 ->
+    HasKind sig g1 (TVar x) k1 ->
+    HasKind sig g2 (TVar x) k2 ->
+    k1 :~: k2
+kindVarCompare kindCompare ag (KVarT l1 _) right = case right of
+    KVarT l2 _ -> case ctxAgreeLookup ag l1 l2 of Refl -> Refl
+    KVarTR l2 _ -> case ctxAgreeLookup ag l1 l2 of {}
+    KVarR l2 _ -> case ctxAgreeLookup ag l1 l2 of {}
+    KVarO l2 _ -> case ctxAgreeLookup ag l1 l2 of {}
+kindVarCompare kindCompare ag (KVarTR l1 leftRuntime) right = case right of
+    KVarT l2 _ -> case ctxAgreeLookup ag l1 l2 of {}
+    KVarTR l2 rightRuntime -> case leftRuntime of
+        RuntimeType _ ha1 -> case rightRuntime of
+            RuntimeType _ ha2 -> case ctxAgreeLookup ag l1 l2 of
+                Refl -> case kindCompare ha1 ha2 of Refl -> Refl
+    KVarR l2 _ -> case leftRuntime of
+        RuntimeType _ _ -> case ctxAgreeLookup ag l1 l2 of {}
+    KVarO l2 _ -> case leftRuntime of
+        RuntimeType _ _ -> case ctxAgreeLookup ag l1 l2 of {}
+kindVarCompare kindCompare ag (KVarR l1 leftRuntime) right = case right of
+    KVarT l2 _ -> case ctxAgreeLookup ag l1 l2 of {}
+    KVarTR l2 _ -> case ctxAgreeLookup ag l1 l2 of {}
+    KVarR l2 rightRuntime -> case leftRuntime of
+        RuntimeType _ ha1 -> case rightRuntime of
+            RuntimeType _ ha2 -> case ctxAgreeLookup ag l1 l2 of
+                Refl -> case kindCompare ha1 ha2 of Refl -> Refl
+    KVarO l2 _ -> case leftRuntime of
+        RuntimeType _ _ -> case ctxAgreeLookup ag l1 l2 of {}
+kindVarCompare kindCompare ag (KVarO l1 leftRuntime) right = case right of
+    KVarT l2 _ -> case ctxAgreeLookup ag l1 l2 of {}
+    KVarTR l2 _ -> case ctxAgreeLookup ag l1 l2 of {}
+    KVarR l2 _ -> case ctxAgreeLookup ag l1 l2 of {}
+    KVarO l2 rightRuntime -> case leftRuntime of
+        RuntimeType _ ha1 -> case rightRuntime of
+            RuntimeType _ ha2 -> case ctxAgreeLookup ag l1 l2 of
+                Refl -> case kindCompare ha1 ha2 of Refl -> Refl
+{-# NOINLINE kindVarCompare #-}
+
+-- | Compare kinding derivations at the THidden index.
+kindHiddenCompare ::
+    (forall m1 e a1 m2 a2. HasTypeM m1 sig (relCtx g1) e a1 -> HasTypeM m2 sig (relCtx g2) e a2 -> a1 :~: a2) ->
+    HasKind sig g1 (THidden pkg) k1 ->
+    HasKind sig g2 (THidden pkg) k2 ->
+    k1 :~: k2
+kindHiddenCompare tyCompare (KHidden _ d1) (KHidden _ d2) = case tyCompare d1 d2 of Refl -> Refl
+{-# NOINLINE kindHiddenCompare #-}
+
+-- | Compare kinding derivations at the TFam index.
+kindFamilyCompare ::
+    HasKind sig g1 (TFam f args) k1 ->
+    HasKind sig g2 (TFam f args) k2 ->
+    k1 :~: k2
+kindFamilyCompare (KFamily _ _) (KFamily _ _) = Refl
+kindFamilyCompare (KIdxFamily l1 _ _) (KIdxFamily l2 _ _) = case lookupUnique l1 l2 of Refl -> Refl
+kindFamilyCompare (KFamily l1 _) (KIdxFamily l2 _ _) = case lookupUnique l1 l2 of {}
+kindFamilyCompare (KIdxFamily l1 _ _) (KFamily l2 _) = case lookupUnique l1 l2 of {}
+{-# NOINLINE kindFamilyCompare #-}
+
+-- | Compare kinding derivations at the TCon index.
+kindConCompare ::
+    HasKind sig g1 (TCon d) k1 ->
+    HasKind sig g2 (TCon d) k2 ->
+    k1 :~: k2
+kindConCompare (KCon l1) (KCon l2) = case lookupUnique l1 l2 of Refl -> Refl
+{-# NOINLINE kindConCompare #-}
+
+-- | Compare kinding derivations at the TApp index.
+kindAppCompare ::
+    (forall t k1 k2. HasKind sig g1 t k1 -> HasKind sig g2 t k2 -> k1 :~: k2) ->
+    HasKind sig g1 (TApp f x) k1 ->
+    HasKind sig g2 (TApp f x) k2 ->
+    k1 :~: k2
+kindAppCompare kindCompare (KApp hf1 _ _) (KApp hf2 _ _) = case kindCompare hf1 hf2 of Refl -> Refl
+{-# NOINLINE kindAppCompare #-}
+
+-- | Compare kinding derivations at the TCApp index.
+kindCAppCompare ::
+    (forall t k1 k2. HasKind sig g1 t k1 -> HasKind sig g2 t k2 -> k1 :~: k2) ->
+    HasKind sig g1 (TCApp f c) k1 ->
+    HasKind sig g2 (TCApp f c) k2 ->
+    k1 :~: k2
+kindCAppCompare kindCompare (KCApp hf1 _ _) (KCApp hf2 _ _) = case kindCompare hf1 hf2 of Refl -> Refl
+{-# NOINLINE kindCAppCompare #-}
+
+-- | Compare kinding derivations at the TCast index.
+kindCastCompare ::
+    (forall kco k1 k2 j1 j2. KCoHas sig g1 kco k1 k2 -> KCoHas sig g2 kco j1 j2 -> Eq2 k1 j1 k2 j2) ->
+    HasKind sig g1 (TCast t kc) k1 ->
+    HasKind sig g2 (TCast t kc) k2 ->
+    k1 :~: k2
+kindCastCompare kcoCompare (KCast _ _ hk1) (KCast _ _ hk2) = case kcoCompare hk1 hk2 of Eq2 _ Refl -> Refl
+{-# NOINLINE kindCastCompare #-}
+
+-- | Compare kinding derivations at the TTm index.
+kindTmCompare ::
+    (forall t k1 k2. HasKind sig (relCtx g1) t k1 -> HasKind sig (relCtx g2) t k2 -> k1 :~: k2) ->
+    (forall m1 e a1 m2 a2. HasTypeM m1 sig (relCtx g1) e a1 -> HasTypeM m2 sig (relCtx g2) e a2 -> a1 :~: a2) ->
+    HasKind sig g1 (TTm e) k1 ->
+    HasKind sig g2 (TTm e) k2 ->
+    k1 :~: k2
+kindTmCompare kindCompare tyCompare (KTm d1 (RuntimeType _ ha1) _) (KTm d2 (RuntimeType _ ha2) _) =
+    case tyCompare d1 d2 of
+        Refl -> case kindCompare ha1 ha2 of Refl -> Refl
+{-# NOINLINE kindTmCompare #-}
 
 -- | Typing is unique across agreeing contexts.
 tyUniqueAgree :: CtxAgree g1 g2 -> HasTypeM m1 sig g1 e a1 -> HasTypeM m2 sig g2 e a2 -> a1 :~: a2
@@ -415,9 +639,45 @@ tyUniqueAgree _ (TyIdxFamily _ _ _) (TyRepIndex iri _) = case iri of {}
 tyUniqueAgree _ (TyRepIndex iri _) (TyIdxFamily _ _ _) = case iri of {}
 tyUniqueAgree ag (TyRepIndex _ k1) (TyRepIndex _ k2) = case kindUniqueAgree ag k1 k2 of Refl -> Refl
 
+-- | Compare kinds in one context. Use the same comparisons under binders.
+kindBy ::
+    (forall ctx m1 e a1 m2 a2. HasTypeM m1 sig ctx e a1 -> HasTypeM m2 sig ctx e a2 -> a1 :~: a2) ->
+    (forall ctx co t1 t2 u1 u2. CoHas sig ctx co t1 t2 -> CoHas sig ctx co u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    (forall ctx co t1 t2 u1 u2. RCoHas sig ctx co t1 t2 -> RCoHas sig ctx co u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    HasKind sig g t k1 ->
+    HasKind sig g t k2 ->
+    k1 :~: k2
+kindBy typing nominal repr left right =
+    kindUniqueWith
+        (\l r -> kindBy typing nominal repr l r)
+        (\l r -> kindBy typing nominal repr l r)
+        typing
+        (\l r -> kcoBy typing nominal repr l r)
+        CtxAgreeRefl
+        left
+        right
+
+-- | Compare kind coercions in one context and under a common entry.
+kcoBy ::
+    (forall ctx m1 e a1 m2 a2. HasTypeM m1 sig ctx e a1 -> HasTypeM m2 sig ctx e a2 -> a1 :~: a2) ->
+    (forall ctx co t1 t2 u1 u2. CoHas sig ctx co t1 t2 -> CoHas sig ctx co u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    (forall ctx co t1 t2 u1 u2. RCoHas sig ctx co t1 t2 -> RCoHas sig ctx co u1 u2 -> Eq2 t1 u1 t2 u2) ->
+    KCoHas sig g kco k1 k2 ->
+    KCoHas sig g kco j1 j2 ->
+    Eq2 k1 j1 k2 j2
+kcoBy typing nominal repr left right =
+    kcoUniqueWith
+        (\l r -> kindBy typing nominal repr l r)
+        (\l r -> kcoBy typing nominal repr l r)
+        (\l r -> kcoBy typing nominal repr l r)
+        nominal
+        repr
+        left
+        right
+
 -- | Kinding is unique in every context @g@.
 kindUnique :: HasKind sig g t k1 -> HasKind sig g t k2 -> k1 :~: k2
-kindUnique = kindUniqueAgree CtxAgreeRefl
+kindUnique left right = kindBy tyUnique coUnique rcoUnique left right
 
 -- | Typing is unique in every context @g@.
 tyUnique :: HasTypeM m1 sig g e a1 -> HasTypeM m2 sig g e a2 -> a1 :~: a2
@@ -1036,15 +1296,7 @@ rcoArgsUniqueAgree ag left right =
 
 -- | Kind coercion endpoints are unique in every context @g@.
 kcoUnique :: KCoHas sig g kco k1 k2 -> KCoHas sig g kco j1 j2 -> Eq2 k1 j1 k2 j2
-kcoUnique left right =
-    kcoUniqueWith
-        kindUnique
-        (\l r -> kcoUnique l r)
-        (\l r -> kcoUnique l r)
-        coUnique
-        rcoUnique
-        left
-        right
+kcoUnique left right = kcoBy tyUnique coUnique rcoUnique left right
 
 -- | Nominal coercion endpoints are unique in every context @g@.
 coUnique :: CoHas sig g co t1 t2 -> CoHas sig g co u1 u2 -> Eq2 t1 u1 t2 u2
