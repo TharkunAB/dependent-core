@@ -116,6 +116,7 @@ publish_job_cache() {
 include_flags=(-I "$DHCORE_LIB" -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH"
   -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src")
 vec_proof="$WORK/vec-proofs/Data.Vec.Dependent.ohs"
+vec_o1_proof="$WORK/vec-o1-proofs/Data.Vec.Dependent.ohs"
 avl_proof="$WORK/avl-proofs/Data.Tree.AVL.Dependent.ohs"
 map_proof="$WORK/map-proofs/Data.Map.Dependent.ohs"
 nat_proof="$WORK/nat-proofs/Data.Nat.Dependent.ohs"
@@ -530,10 +531,17 @@ run_pool() {
   spawn_job run_check_module 85 "Data.List.Env.Dependent" 1 17 "$DEPENDENT_MATH/Data/List/Env/Dependent.hs"
   spawn_job run_check_module 86 "Data.Relation.Rewriting.Dependent" 1 50 "$DEPENDENT_MATH/Data/Relation/Rewriting/Dependent.hs"
   spawn_job run_check_module 87 "Data.Relation.WellFounded.Dependent" 1 4 "$DEPENDENT_MATH/Data/Relation/WellFounded/Dependent.hs"
-  spawn_job run_check_module 88 "Data.Category.Dependent" 1 72 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
-    --dep "$nat_proof" --dep "$nat_properties_proof" compPreorder '$fCategoryNatPreorderMor1' '$fCategoryNatPreorderMor2' \
+  spawn_job run_check_module 88 "Data.Category.Dependent" 1 77 "$DEPENDENT_MATH/Data/Category/Dependent.hs" \
+    --dep "$nat_proof" --dep "$nat_properties_proof" --dep "$vec_o1_proof" \
+    compPreorder '$fCategoryNatPreorderMor1' '$fCategoryNatPreorderMor2' \
     '$cmorSym1' '$cmorTrans1' '$fCategorykDiscrete1' \
     '$fCategoryTYPEHask' '$fCategoryTYPEHask_$cidLeft' '$fCategoryTYPEHask_$cidRight' '$fCategoryTYPEHask_$ccompAssoc' \
+    mapFlipVec toListFlipVec certifiedFmap certifiedToIsFunctor \
+    identityFunctor certifiedIdentityFunctor1 certifiedIdentityFunctor \
+    maybeFunctor certifiedMaybeFunctor1 certifiedMaybeFunctor certifiedVecFunctor1 \
+    pairFunctor certifiedPairFunctor1 certifiedPairFunctor \
+    eitherFunctor certifiedEitherFunctor1 certifiedEitherFunctor \
+    idNatTrans1 idNatTrans \
     --check-only '$fCategoryOpsNatPreorderMor'
   spawn_job run_check_module 89 "Control.Monad.Chain.Dependent" 1 21 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
 
@@ -621,6 +629,9 @@ stage_provider 1 nat-properties "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.h
   --dep "$nat_proof" -I "${nat_proof%/*}"
 require_provider_mutations nat-properties \
   plusAssoc plusZero plusComm mulAssoc mulComm mulDistribL mulDistribR mulOneL1 mulOneR mulZero leTrans
+# The O1 Category wrappers need the checked Vec bodies from the same profile.
+stage_provider 1 vec-o1 "$DEPENDENT_BASE/Data/Vec/Dependent.hs" "$vec_o1_proof"
+require_provider_mutations vec-o1 mapVec toListVec
 # Only Roles and Step use these proofs. Typing and Context keep their ordinary inputs.
 stage_provider 0 thinning "$DEPENDENT_MATH/Data/List/Thinning/Dependent.hs" "$thinning_proof"
 stage_provider 0 syntax "$ROOT/src/DHCore/Dep/Syntax.hs" "$syntax_proof"
