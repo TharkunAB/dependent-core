@@ -64,6 +64,7 @@ import DHCore.Dep.Syntax (
     SubMultCo (..),
     TermMode (..),
     Ty (..),
+    typeHeadLifted (..),
     unmatchableTy (..),
  )
 import DHCore.Dep.Typing (
@@ -485,7 +486,7 @@ testPhase1KernelAndBridge =
         badDupE = ELam ModeP TMultOne natT (mkPair (EVar Zero) (EVar Zero))
         badDropE = ELam ModeP TMultOne natT zE
         linIdE = ELam ModeP TMultOne natT (EVar Zero)
-        weakenE = ESubMult linIdE (SMCoOne ModeP unmatchableTy TMultMany natT natT)
+        weakenE = ESubMult linIdE (SMCoOne ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted natT natT)
         ltransWrapE = ECastR linIdE (RCoSym (RCoNew (Succ (Succ (Succ (Succ (Succ Zero))))) []))
         hasJust :: Maybe a -> Bool
         hasJust (Just _) = True
@@ -583,7 +584,7 @@ testTypedUsage =
         badDupPolyE = ELam ModeP TMultOne urT (mkPolyPairUr (EVar Zero) (EVar Zero))
         zE = ECon (Succ Zero) Zero [] [] [] [] []
         badDropE = ELam ModeP TMultOne natT zE
-        weakenE = ESubMult (ELam ModeP TMultOne natT (EVar Zero)) (SMCoOne ModeP unmatchableTy TMultMany natT natT)
+        weakenE = ESubMult (ELam ModeP TMultOne natT (EVar Zero)) (SMCoOne ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted natT natT)
         acceptsLinear :: foreach (e :: Expr) -> Bool
         acceptsLinear e = case checkClosed sig e of
             Just (Checked _ _ d) -> case checkTypedUsageClosed sig e d of

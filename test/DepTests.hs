@@ -6,14 +6,15 @@ expressions (@tag (double n)@, slice 1b).
 -}
 module DepTests (runDepTests) where
 
-import DHCore.Dep.Check (Checked (..), RCoChecked (..), check, checkClosed, checkKind, checkRCoClosed, checkRolesOf, wfSig)
+import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), RCoChecked (..), SubMultSynth (..), check, checkClosed, checkKind, checkRCoClosed, checkRolesOf, subMultSynth, wfSig)
 import DHCore.Dep.Complete (completeR)
 import DHCore.Dep.Context (NoCoer (..))
 import DHCore.Dep.Ends (conPushTy, kpushKos, kpushParams)
 import DHCore.Dep.EraseThm (ReflectSteps (..), eraseSteps, eraseTerm, evalRTerm, reflectSteps)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
-import DHCore.Dep.Force (derivSize, kindSize, rcoSize, rolesOkSize, wfSigSize)
+import DHCore.Dep.Force (derivSize, kindSize, rcoSize, rolesOkSize, subMultSize, wfSigSize)
+import DHCore.Dep.Linear.Bridge (subMultCoLhs, subMultCoRhs)
 import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
 import DHCore.Dep.Preserve.Package (PackageView (..), transportScoped)
 import DHCore.Dep.Prim (PrimTy (PInt), litType)
@@ -3815,6 +3816,43 @@ strictDefaultTest = do
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep default-only primitive case demands its scrutinee")
     pure ok
 
+-- | Compare stored classifiers with independently inferred endpoint kinds.
+subMultHeadTests :: [(String, Bool)]
+subMultHeadTests =
+    let int = TPrim PInt
+        hi = TTypeHead SortType (primRepTy PInt)
+        hw = TTypeHead SortType (primRepTy PWord)
+        lifted = typeHeadLifted
+        one ha hb = SMCoOne ModeP unmatchableTy TMultMany ha hb int TMatchability
+        arr ha hb = SMCoArr ModeP unmatchableTy TMultOne ha hb (SMCoRefl int) (SMCoRefl TMatchability)
+        arrow mult = TArr ModeP unmatchableTy mult hi lifted int TMatchability
+        endpoints sc = case subMultSynth [] NoRoles [] sc of
+            Just (SubMultSynth l r proof) -> subMultSize proof `seq` Just (l, r)
+            Nothing -> Nothing
+        accepts sc l r = endpoints sc == Just (l, r) && subMultCoLhs sc == l && subMultCoRhs sc == r
+        rejects sc = endpoints sc == Nothing
+        mismatched = SMCoTrans (SMCoRefl int) (SMCoRefl (TPrim PWord))
+        nested rep outer =
+            let h = TTypeHead SortType outer
+                child = SMCoOne ModeP unmatchableTy TMultMany h h (TVar n0) (TVar n0)
+             in SMCoAll ModeP unmatchableTy (kTypeRep rep) (SMCoArr ModeP unmatchableTy TMultMany h lifted (SMCoRefl (TVar n0)) child)
+        open = nested (TVar n0) (TVar n1)
+        closed = nested (primRepTy PInt) (primRepTy PInt)
+     in [ ("SMCoOne retains an unlifted domain", accepts (one hi lifted) (arrow TMultOne) (arrow TMultMany))
+        , ("SMCoArr retains an unlifted domain", accepts (arr hi lifted) (arrow TMultOne) (arrow TMultOne))
+        , ("SMCoOne rejects a wrong domain representation", rejects (one hw lifted))
+        , ("SMCoOne rejects a wrong result classifier", rejects (one hi hi))
+        , ("SMCoOne rejects swapped classifiers", rejects (one lifted hi))
+        , ("SMCoOne rejects a non-head", rejects (one TMatchability lifted))
+        , ("SMCoArr rejects a wrong domain classifier", rejects (arr lifted lifted))
+        , ("SMCoArr rejects a wrong result sort", rejects (arr hi (TTypeHead SortConstraint liftedRepTy)))
+        , ("SMCoArr rejects swapped classifiers", rejects (arr lifted hi))
+        , ("SMCoArr rejects a non-head", rejects (arr hi TMatchability))
+        , ("SMCoArr rejects a child joining different representations", rejects (SMCoArr ModeP unmatchableTy TMultOne hi lifted mismatched (SMCoRefl TMatchability)))
+        , ("shift preserves the bound type and moves its representation", shiftSubMultCo n0 open == nested (TVar n1) (TVar n2))
+        , ("substitution closes both classifier levels", substSubMultCo n0 (typeRepl (primRepTy PInt)) open == closed && not (rejects closed))
+        ]
+
 {- | Private dictionary arrows form a distinct nominal visibility class.
 | Slice 9f Phase 1 tests: graded multiplicities, 'ESubMult', 'LetIndexOk', and equational multiplicity coercions.
 -}
@@ -3825,11 +3863,11 @@ slice9fPhase1TyTests =
     , TyTest "EMultMul EMultOne EMultMany has type TMultiplicity" (EMultMul EMultOne EMultMany) (Just TMultiplicity)
     , TyTest
         "ESubMult weakens linear Nat %1 -> Nat to Nat %Many -> Nat via SMCoOne"
-        (ESubMult (ELam ModeP TMultOne natTy (EVar n0)) (SMCoOne ModeP unmatchableTy TMultMany natTy natTy))
+        (ESubMult (ELam ModeP TMultOne natTy (EVar n0)) (SMCoOne ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted natTy natTy))
         (Just (tArrLifted ModeP unmatchableTy TMultMany natTy natTy))
     , TyTest
         "reject weakening Many -> One via SMCoOne"
-        (ESubMult (ELam ModeP TMultMany natTy (EVar n0)) (SMCoOne ModeP unmatchableTy TMultOne natTy natTy))
+        (ESubMult (ELam ModeP TMultMany natTy (EVar n0)) (SMCoOne ModeP unmatchableTy TMultOne typeHeadLifted typeHeadLifted natTy natTy))
         Nothing
     , TyTest
         "accept ELet at TMultOne when binder is only used as a term"
@@ -3881,14 +3919,14 @@ slice9fPhase1EvalTests =
         zeroE
     , EvalTest
         "eval ESubMult SMCoOne ModeP applied to Z"
-        (EApp (ESubMult (ELam ModeP TMultOne natTy (EVar n0)) (SMCoOne ModeP unmatchableTy TMultMany natTy natTy)) zeroE)
+        (EApp (ESubMult (ELam ModeP TMultOne natTy (EVar n0)) (SMCoOne ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted natTy natTy)) zeroE)
         zeroE
     , EvalTest
         "eval ESubMult SMCoTrans (SMCoRefl, SMCoOne) applied to Z"
         ( EApp
             ( ESubMult
                 (ELam ModeP TMultOne natTy (EVar n0))
-                (SMCoTrans (SMCoRefl (tArrLifted ModeP unmatchableTy TMultOne natTy natTy)) (SMCoOne ModeP unmatchableTy TMultMany natTy natTy))
+                (SMCoTrans (SMCoRefl (tArrLifted ModeP unmatchableTy TMultOne natTy natTy)) (SMCoOne ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted natTy natTy))
             )
             zeroE
         )
@@ -3899,7 +3937,7 @@ slice9fPhase1EvalTests =
             ( ETApp
                 ( ESubMult
                     (ETLam ModeP kType (ELam ModeP TMultOne (TVar n0) (EVar n0)))
-                    (SMCoAll ModeP unmatchableTy kType (SMCoOne ModeP unmatchableTy TMultMany (TVar n0) (TVar n0)))
+                    (SMCoAll ModeP unmatchableTy kType (SMCoOne ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted (TVar n0) (TVar n0)))
                 )
                 natTy
             )
@@ -3912,7 +3950,7 @@ slice9fPhase1EvalTests =
             ( EApp
                 ( ESubMult
                     (ELam ModeP TMultMany natTy (ELam ModeP TMultOne boolTy (EVar n0)))
-                    (SMCoArr ModeP unmatchableTy TMultMany (SMCoRefl natTy) (SMCoOne ModeP unmatchableTy TMultMany boolTy boolTy))
+                    (SMCoArr ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted (SMCoRefl natTy) (SMCoOne ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted boolTy boolTy))
                 )
                 zeroE
             )
@@ -3925,7 +3963,7 @@ slice9fPhase1EvalTests =
             ( EApp
                 ( ESubMult
                     (ELamR ModeP Required TMultOne natTy (ELam ModeP TMultOne (tagTy (TVar n0)) (EVar n0)))
-                    (SMCoPi ModeP Required TMultOne natTy (SMCoOne ModeP unmatchableTy TMultMany (tagTy (TVar n0)) (tagTy (TVar n0))))
+                    (SMCoPi ModeP Required TMultOne natTy (SMCoOne ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted (tagTy (TVar n0)) (tagTy (TVar n0))))
                 )
                 zeroE
             )
@@ -3941,7 +3979,7 @@ slice9fPhase1EraseZeroTests =
         ( "ESubMult SMCoTrans reduces in 0 erased steps"
         , ESubMult
             (ELam ModeP TMultOne natTy (EVar n0))
-            (SMCoTrans (SMCoRefl (tArrLifted ModeP unmatchableTy TMultOne natTy natTy)) (SMCoOne ModeP unmatchableTy TMultMany natTy natTy))
+            (SMCoTrans (SMCoRefl (tArrLifted ModeP unmatchableTy TMultOne natTy natTy)) (SMCoOne ModeP unmatchableTy TMultMany typeHeadLifted typeHeadLifted natTy natTy))
         )
     ]
 
@@ -4319,7 +4357,7 @@ slice9dEvalTests =
 -- | Run the supplied checks before the tests that use the kernel fixtures.
 runDepTests :: [(String, Bool)] -> IO [Bool]
 runDepTests checks = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (checks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (checks ++ dictionaryTests ++ subMultHeadTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests
