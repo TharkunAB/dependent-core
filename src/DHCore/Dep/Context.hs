@@ -289,6 +289,23 @@ shiftNoCoerCons (NCTerm nc) = (NCTerm NCNil, nc)
 shiftNoCoerCons (NCRet nc) = (NCRet NCNil, nc)
 shiftNoCoerCons (NCTypeR nc) = (NCTypeR NCNil, nc)
 
+{- Note [Demand in coercion-free lookup]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Keep the projection in 'shiftSelected' out of the recursive case. The
+independent kernel allocates less when it checks this smaller branch.
+
+Keep the case on 'entryAt' and the bang on the retained entry in
+'noCoerEntryAt'. The caller must inspect the entry before it evaluates
+the recursive proof. Moving both checks into the helper changed which
+exception the optimized code reported when both inputs failed.
+-}
+
+-- | Return the shifted singleton proof. See Note [Demand in coercion-free lookup].
+shiftSelected :: NoCoer [en] -> NoCoer [shiftEntry Zero en]
+shiftSelected nc = case shiftNoCoerCons nc of
+    (shifted, _) -> shifted
+{-# NOINLINE shiftSelected #-}
+
 -- | A lookup in a coercion-free context gives a coercion-free entry.
 noCoerEntryAt :: foreach (g :: List Entry) -> NoCoer g -> LookupEntry g x en -> NoCoer [en]
 noCoerEntryAt [] NCNil l = case l of {}
@@ -296,8 +313,7 @@ noCoerEntryAt (_ : g) nc l = case shiftNoCoerCons nc of
     (here, rest) -> case l of
         EHere -> here
         EThere below -> case entryAt g below of
-            Is !_ -> case shiftNoCoerCons (noCoerEntryAt g rest below) of
-                (shifted, _) -> shifted
+            Is !_ -> shiftSelected (noCoerEntryAt g rest below)
 
 -- | A context with no 'ECoer' entries cannot satisfy a coercion lookup.
 noCoerLookup ::

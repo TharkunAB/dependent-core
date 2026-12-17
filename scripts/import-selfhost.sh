@@ -675,8 +675,9 @@ run_step() {
 
 run_context() {
   local rc=0
-  run_check_module 67 "DHCore.Dep.Context" 0 48 "$ROOT/src/DHCore/Dep/Context.hs" || rc=1
-  run_check_module_omit 68 "DHCore.Dep.Context" 50 "$ROOT/src/DHCore/Dep/Context.hs" || rc=1
+  run_check_module 67 "DHCore.Dep.Context" 0 93 "$ROOT/src/DHCore/Dep/Context.hs" \
+    --show-assumptions shiftSelected noCoerEntryAt || rc=1
+  run_check_module_omit 68 "DHCore.Dep.Context" 95 "$ROOT/src/DHCore/Dep/Context.hs" || rc=1
   return "$rc"
 }
 
