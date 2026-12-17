@@ -397,10 +397,10 @@ run_pool() {
     spawn_job run_check_module 65 "DHCore.Dep.Ends" 0 19 "$ROOT/src/DHCore/Dep/Ends.hs"
   }
 
-  local cold_four=0
-  if [[ "$max_workers" -eq 4 && "$typing_cached" -eq 0 ]]; then
-    # Give the four longest checks a slot before queuing the other checks.
-    cold_four=1
+  local cold_priority=0
+  if [[ "$max_workers" -ge 4 && "$typing_cached" -eq 0 ]]; then
+    # Start the long checks first when four or more workers can run them.
+    cold_priority=1
     spawn_job run_roles
     spawn_job run_typing
     spawn_job run_step
@@ -412,7 +412,7 @@ run_pool() {
   # when the public entry points are outside the translation subset.
   spawn_job run_check_module 90 "DHCore.Dep.Check" 1 22 "$ROOT/src/DHCore/Dep/Check.hs" --show-assumptions \
     sameEndpoint lenDecls fieldsOfCheck isCloseCoValDec sameLenTysDec isJust isTrue isFalse findSlot sizeSortOfKind extractFieldPis
-  if [[ "$cold_four" -eq 1 ]]; then
+  if [[ "$cold_priority" -eq 1 ]]; then
     spawn_sig_untyped_ends
   fi
 
@@ -546,7 +546,7 @@ run_pool() {
     '$fShowArg_$cshowsPrec' '$fShowExpr_$cshow' '$fShowRepl_$cshowsPrec' \
     '$fEqEntry_$c==' '$fEqEntry_$c/=' '$fShowEntry_$cshowsPrec' '$fShowEntry_$cshow' '$fShowEntry_$cshowList' \
     --check-only '$fEqEntry' '$fShowEntry'
-  if [[ "$cold_four" -eq 0 ]]; then
+  if [[ "$cold_priority" -eq 0 ]]; then
     spawn_sig_untyped_ends
     if [[ "$typing_cached" -eq 0 ]]; then
       spawn_job run_typing
