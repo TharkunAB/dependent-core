@@ -603,7 +603,7 @@ run_pool() {
 }
 
 run_roles() {
-  run_check_module 69 "DHCore.Dep.Roles" 0 83 "$ROOT/src/DHCore/Dep/Roles.hs" \
+  run_check_module 69 "DHCore.Dep.Roles" 0 118 "$ROOT/src/DHCore/Dep/Roles.hs" \
     --dep "$thinning_proof" --dep "$syntax_proof" roleGeTrans notPhantGe rolesLeTrans inferLeastRoles1 \
     paramCtxAccLen belowNominal inferLeastRoles2 \
     bumpAt bumpVar 'bumpTy+bumpTyAct+bumpApp+bumpTys+bumpKind+bumpExpr+bumpExprs+bumpRCo+bumpRArgs+bumpSizeSub+bumpRCos+bumpSubMult+bumpCloseCo+bumpAppStep' \
@@ -611,27 +611,24 @@ run_roles() {
     bumpAtMono bumpVarMono lookupBumpAt lookupBumpVar \
     'bumpTyMono+bumpTyActMono+bumpTysMono+bumpKindMono+bumpExprMono+bumpExprsMono+bumpRCoMono+bumpRArgsMono+bumpSizeSubMono+bumpRCosMono+bumpSubMultMono+bumpCloseCoMono' \
     bumpTyMono bumpTyActMono bumpKindMono bumpTysMono bumpExprMono bumpExprsMono \
-    bumpAtLe bumpVarLe stepDeclsMono \
+    bumpAtLe bumpVarLe stepDeclsMono splitRolesLe \
+    'bumpTyLe+bumpTyActLe+bumpTysLe+bumpKindLe+bumpAppApplyLe+bumpExprLe+bumpExprsLe+bumpRCoLe+bumpRArgsLe+bumpSizeSubLe+bumpRCosLe+bumpSubMultLe+bumpCloseCoLe' \
+    bumpTyLe bumpTyActLe bumpTysLe bumpKindLe bumpAppApplyLe bumpExprLe bumpExprsLe \
+    bumpRCoLe bumpRArgsLe bumpSizeSubLe bumpRCosLe bumpSubMultLe bumpCloseCoLe \
+    bumpSlotsLe bumpConsLe bumpTyPairLe bumpEqSlotLe bumpFieldSlotLe \
     bumpCon bumpCons bumpConsMono bumpKinds bumpKindsMono bumpSlots stepDecl stepDecls \
     bumpRCo bumpRArgs bumpSizeSub bumpRCos bumpSubMult bumpCloseCo \
     bumpRCoMono bumpRArgsMono bumpSizeSubMono bumpRCosMono bumpSubMultMono bumpCloseCoMono \
     peelApplyKind splitApplyKindsByTys splitApplyKindsByRArgsL splitApplyKindsByRArgsR
   [[ ! -e "$WORK/failed/069" ]] || return 0
-  local log="$build_dir/import-selfhost/logs/069.log" name allowed
-  for name in bumpSlotsLe bumpConsLe bumpTyActOk bumpTyPairLe bumpEqSlotLe bumpFieldSlotLe; do
-    case "$name" in
-      bumpSlotsLe|bumpConsLe|bumpEqSlotLe) allowed='bumpKindLe@[0-9]+(, bumpTyLe@[0-9]+)?|bumpTyLe@[0-9]+' ;;
-      bumpTyActOk) allowed='bumpAppOk@[0-9]+' ;;
-      bumpTyPairLe|bumpFieldSlotLe) allowed='bumpTyLe@[0-9]+' ;;
-    esac
-    if ! grep -Fq "OK   $name ::" "$log" ||
-      ! grep -Fxq "OK   $name: the kernel rejects the changed binding" "$log" ||
-      ! grep -Eq "^LOCAL ASSUMPTIONS $name: (none|$allowed)$" "$log"; then
-      echo "FAIL DHCore.Dep.Roles (-O0): missing checked $name proof or unexpected local assumptions" >"$WORK/logs/069.log"
-      echo "DHCore.Dep.Roles" >"$WORK/failed/069"
-      return 0
-    fi
-  done
+  local log="$build_dir/import-selfhost/logs/069.log"
+  if ! grep -Fq "OK   bumpTyActOk ::" "$log" ||
+    ! grep -Fxq "OK   bumpTyActOk: the kernel rejects the changed binding" "$log" ||
+    ! grep -Eq '^LOCAL ASSUMPTIONS bumpTyActOk: (none|bumpAppOk@[0-9]+)$' "$log"; then
+    echo "FAIL DHCore.Dep.Roles (-O0): missing checked bumpTyActOk proof or unexpected local assumptions" >"$WORK/logs/069.log"
+    echo "DHCore.Dep.Roles" >"$WORK/failed/069"
+    return 0
+  fi
 }
 
 run_step() {

@@ -1383,6 +1383,20 @@ bumpVarLe Zero p req rs le l ge = bumpAtLe p req rs le l ge
 bumpVarLe (Succ _) Zero _ _ le _ _ = le
 bumpVarLe (Succ d) (Succ x) req rs le (LThere l) ge = bumpVarLe d x req rs le l ge
 
+{- Note [Upper bounds for inferred roles]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'bumpTyLe' knows the requested role. The 'RoleTy' evidence in 'bumpTyActLe'
+uses the upper role. Pass 'notPhantGe' as a lazy argument so the 'RTPhant'
+arm can eliminate the impossible witness directly. Other arms do not need
+to inspect the role order just to exclude 'RTPhant'.
+
+In 'bumpAppApplyLe', the upper list is nonempty. The order proof forces
+the lower list to be nonempty too. 'splitRolesLe' keeps that inversion
+outside the recursive group. Inspect the order and its head before the
+retained list, as in the direct proof. A separate match on the list alone
+can leave a pattern failure in the imported recursive group.
+-}
+
 -- | 'bumpTy' stays below any sound role table.
 bumpTyLe ::
     foreach (rt :: RoleTable) (d :: Nat) (t :: Ty) (req :: Role) (rs :: List Role) ->
@@ -1392,8 +1406,8 @@ bumpTyLe ::
     RoleTy rt' (prependNom d rs') t req' ->
     RolesLe (bumpTy rt d t req rs) rs'
 bumpTyLe _ _ _ RPhant _ _ le _ _ = le
-bumpTyLe rt d t RRep rs rtle le greq ok = bumpTyActLe rt d t RRep rs NPRep rtle le greq ok
-bumpTyLe rt d t RNom rs rtle le greq ok = bumpTyActLe rt d t RNom rs NPNom rtle le greq ok
+bumpTyLe rt d t RRep rs rtle le greq ok = bumpTyActLe rt d t RRep rs (notPhantGe NPRep greq) rtle le greq ok
+bumpTyLe rt d t RNom rs rtle le greq ok = bumpTyActLe rt d t RNom rs (notPhantGe NPNom greq) rtle le greq ok
 
 -- | Witness that a role is not 'RPhant'.
 type NotPhant :: Role -> Type
@@ -1450,6 +1464,16 @@ roleArgsSplit (Is f) RANil = Is2 f []
 roleArgsSplit it (RACons _ rargs) = case roleArgsSplit it rargs of
     Is2 (TApp f u) us -> Is2 f (u : us)
 
+-- | A role order with a nonempty upper list also has a nonempty lower list.
+type HeadLe :: List Role -> Role -> List Role -> Type
+data HeadLe rs r' rs' where
+    MkHeadLe :: Is2 r rs -> RoleGe r' r -> RolesLe rs rs' -> HeadLe (r : rs) r' rs'
+
+-- | Recover the two bounds from one ordered pair of nonempty role lists.
+{-# NOINLINE splitRolesLe #-}
+splitRolesLe :: RolesLe rs (r' : rs') -> Is rs -> HeadLe rs r' rs'
+splitRolesLe (ListLECons (MkRoleLe gr) rest) (Is (r : rs)) = MkHeadLe (Is2 r rs) gr rest
+
 -- | Walking a curried constructor prefix stays below any sound role table.
 bumpAppApplyLe ::
     foreach (rt :: RoleTable) (d :: Nat) (f :: Ty) (us :: List Ty) (drs :: List Role) (req :: Role) (rs :: List Role) (rs0 :: List Role) ->
@@ -1462,39 +1486,38 @@ bumpAppApplyLe ::
     RolesLe (bumpSpineRoles (bumpApp rt d (applyTyArgs f us) req rs)) rs'
 bumpAppApplyLe _ _ _ [] _ _ _ _ eq _ le0 _ _ RANil = case eq of
     Refl -> le0
-bumpAppApplyLe rt d f (u : us) drs req rs rs0 eq rtle le0 greq drle (RACons ru rargs) = case drle of
-    ListLECons (MkRoleLe gr) drle' -> case drs of
-        r : drs1 ->
-            let le1 = bumpTyLe rt d u (composeRole req r) rs0 rtle le0 (composeRoleMono greq gr) ru
-             in case eq of
-                    Refl ->
-                        bumpAppApplyLe
-                            rt
-                            d
-                            (TApp f u)
-                            us
-                            drs1
-                            req
-                            rs
-                            (bumpTy rt d u (composeRole req r) rs0)
-                            Refl
-                            rtle
-                            le1
-                            greq
-                            drle'
-                            rargs
+bumpAppApplyLe rt d f (u : us) drs req rs rs0 eq rtle le0 greq drle (RACons ru rargs) = case splitRolesLe drle (Is drs) of
+    MkHeadLe (Is2 r drs1) gr drle' ->
+        let le1 = bumpTyLe rt d u (composeRole req r) rs0 rtle le0 (composeRoleMono greq gr) ru
+         in case eq of
+                Refl ->
+                    bumpAppApplyLe
+                        rt
+                        d
+                        (TApp f u)
+                        us
+                        drs1
+                        req
+                        rs
+                        (bumpTy rt d u (composeRole req r) rs0)
+                        Refl
+                        rtle
+                        le1
+                        greq
+                        drle'
+                        rargs
 
 -- | 'bumpTyAct' stays below any sound role table.
 bumpTyActLe ::
     foreach (rt :: RoleTable) (d :: Nat) (t :: Ty) (req :: Role) (rs :: List Role) ->
-    NotPhant req ->
+    NotPhant req' ->
     RoleTableLe rt rt' ->
     RolesLe rs rs' ->
     RoleGe req' req ->
     RoleTy rt' (prependNom d rs') t req' ->
     RolesLe (bumpTyAct rt d t req rs) rs'
 bumpTyActLe rt d t req rs np rtle le greq ok = case ok of
-    RTPhant -> case notPhantGe np greq of {}
+    RTPhant -> case np of {}
     RTSort -> case t of TSort -> le
     RTTypeHead rr -> case t of TTypeHead _ r -> bumpTyLe rt d r RNom rs rtle le RGNom rr
     RTLevity -> case t of TLevity -> le
