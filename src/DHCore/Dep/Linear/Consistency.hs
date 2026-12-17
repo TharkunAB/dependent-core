@@ -663,7 +663,7 @@ linToManyCoerceOk ::
     UsageOk
         LinTestSig
         []
-        (ESubMult (ELam ModeP TMultOne natTy (EVar Zero)) (SMCoOne ModeP unmatchableTy TMultMany natTy natTy))
+        (ESubMult (ELam ModeP TMultOne natTy (EVar Zero)) (SMCoOne ModeP unmatchableTy TMultMany TypeHeadLifted TypeHeadLifted natTy natTy))
         (LArr MMany (LCon dNat) (LCon dNat))
         []
 linToManyCoerceOk = USubMult (SLTCOne SMOne) linIdOk

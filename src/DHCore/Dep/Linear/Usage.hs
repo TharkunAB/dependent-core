@@ -286,11 +286,11 @@ indexed by a kernel 'SubMultCo'. See Note [No symmetry on SubMult].
 type SubLTy :: SubMultCo -> LTy -> LTy -> Type
 data SubLTy sc a b where
     SLTCRefl :: SubLTy (SMCoRefl t) a a
-    SLTCOne :: SubMult MOne w -> SubLTy (SMCoOne tm mf wTy aTy bTy) (LArr MOne a b) (LArr w a b)
+    SLTCOne :: SubMult MOne w -> SubLTy (SMCoOne tm mf wTy ha hb aTy bTy) (LArr MOne a b) (LArr w a b)
     SLTCArr ::
         SubLTy sc1 a2 a1 ->
         SubLTy sc2 b1 b2 ->
-        SubLTy (SMCoArr tm mf mp sc1 sc2) (LArr m a1 b1) (LArr m a2 b2)
+        SubLTy (SMCoArr tm mf mp ha hb sc1 sc2) (LArr m a1 b1) (LArr m a2 b2)
     SLTCAll ::
         SubLTy sc b1 b2 ->
         SubLTy (SMCoAll tm mf k sc) (LAll b1) (LAll b2)

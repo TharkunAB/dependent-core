@@ -714,8 +714,8 @@ expectTMultMany c t eq = case shiftTyInj c TMultMany t eq of Refl -> Refl
 -- | 'shiftSubMultCo' preserves 'isAtomSubMult'.
 isAtomSubMultShift :: foreach (c :: Nat) (sc :: SubMultCo) -> isAtomSubMult (shiftSubMultCo c sc) :~: isAtomSubMult sc
 isAtomSubMultShift _ (SMCoRefl _) = Refl
-isAtomSubMultShift _ (SMCoOne _ _ _ _ _) = Refl
-isAtomSubMultShift _ (SMCoArr _ _ _ _ _) = Refl
+isAtomSubMultShift _ (SMCoOne _ _ _ _ _ _ _) = Refl
+isAtomSubMultShift _ (SMCoArr _ _ _ _ _ _ _) = Refl
 isAtomSubMultShift _ (SMCoAll _ _ _ _) = Refl
 isAtomSubMultShift _ (SMCoPi _ _ _ _ _) = Refl
 isAtomSubMultShift _ (SMCoTrans _ _) = Refl
@@ -2945,7 +2945,7 @@ subMultStrengthenShift ::
     SubMultHas sig g' (shiftSubMultCo c sc) t1' t2' ->
     StrengthenSubMult sig c g sc t1' t2'
 subMultStrengthenShift _ _ _ (SMCoRefl t) _ SMRefl = StrengthenSubMult (Is t) (Is t) Refl Refl SMRefl
-subMultStrengthenShift sig c g (SMCoOne tm mf w a b) ins (SMOne kmf kw ra rb) =
+subMultStrengthenShift sig c g (SMCoOne tm mf w ha hb a b) ins (SMOne kmf kw ra rb) =
     case kindStrengthenShift sig c g mf ins kmf of
         StrengthenKind (Is kmfk) eqmf kmf0 -> case expectKMatch c kmfk eqmf of
             Refl -> case kindStrengthenShift sig c g w ins kw of
@@ -2954,13 +2954,16 @@ subMultStrengthenShift sig c g (SMCoOne tm mf w a b) ins (SMOne kmf kw ra rb) =
                         StrengthenRuntime (Is s1) (Is rep1) Refl ra0 ->
                             case runtimeStrengthenShift sig c g b ins rb of
                                 StrengthenRuntime (Is s2) (Is rep2) Refl rb0 ->
-                                    StrengthenSubMult
-                                        (Is (TArr tm mf TMultOne (TTypeHead s1 rep1) (TTypeHead s2 rep2) a b))
-                                        (Is (TArr tm mf w (TTypeHead s1 rep1) (TTypeHead s2 rep2) a b))
-                                        Refl
-                                        Refl
-                                        (SMOne kmf0 kw0 ra0 rb0)
-subMultStrengthenShift sig c g (SMCoArr tm mf mp sc1 sc2) ins (SMArr kmf kmp ra1 ra2 rb1 rb2 d1 d2) =
+                                    case shiftTyInj c ha (TTypeHead s1 rep1) Refl of
+                                        Refl -> case shiftTyInj c hb (TTypeHead s2 rep2) Refl of
+                                            Refl ->
+                                                StrengthenSubMult
+                                                    (Is (TArr tm mf TMultOne (TTypeHead s1 rep1) (TTypeHead s2 rep2) a b))
+                                                    (Is (TArr tm mf w (TTypeHead s1 rep1) (TTypeHead s2 rep2) a b))
+                                                    Refl
+                                                    Refl
+                                                    (SMOne kmf0 kw0 ra0 rb0)
+subMultStrengthenShift sig c g (SMCoArr tm mf mp ha hb sc1 sc2) ins (SMArr kmf kmp ra1 ra2 rb1 rb2 d1 d2) =
     case kindStrengthenShift sig c g mf ins kmf of
         StrengthenKind (Is kmfk) eqmf kmf0 -> case expectKMatch c kmfk eqmf of
             Refl -> case kindStrengthenShift sig c g mp ins kmp of
@@ -2980,12 +2983,15 @@ subMultStrengthenShift sig c g (SMCoArr tm mf mp sc1 sc2) ins (SMArr kmf kmp ra1
                                                                     StrengthenRuntime (Is s2') (Is rep2') eq2 rb20 ->
                                                                         case shiftTyInj c (TTypeHead s2 rep2) (TTypeHead s2' rep2') eq2 of
                                                                             Refl ->
-                                                                                StrengthenSubMult
-                                                                                    (Is (TArr tm mf mp (TTypeHead s1 rep1) (TTypeHead s2 rep2) a1 b1))
-                                                                                    (Is (TArr tm mf mp (TTypeHead s1 rep1) (TTypeHead s2 rep2) a2 b2))
-                                                                                    Refl
-                                                                                    Refl
-                                                                                    (SMArr kmf0 kmp0 ra10 ra20 rb10 rb20 d10 d20)
+                                                                                case shiftTyInj c ha (TTypeHead s1 rep1) Refl of
+                                                                                    Refl -> case shiftTyInj c hb (TTypeHead s2 rep2) Refl of
+                                                                                        Refl ->
+                                                                                            StrengthenSubMult
+                                                                                                (Is (TArr tm mf mp (TTypeHead s1 rep1) (TTypeHead s2 rep2) a1 b1))
+                                                                                                (Is (TArr tm mf mp (TTypeHead s1 rep1) (TTypeHead s2 rep2) a2 b2))
+                                                                                                Refl
+                                                                                                Refl
+                                                                                                (SMArr kmf0 kmp0 ra10 ra20 rb10 rb20 d10 d20)
 subMultStrengthenShift sig c g (SMCoAll tm mf k sc) ins (SMAll kmf wk kb1 kb2 d) =
     case kindStrengthenShift sig c g mf ins kmf of
         StrengthenKind (Is kmfk) eqmf kmf0 -> case expectKMatch c kmfk eqmf of
@@ -4860,11 +4866,11 @@ stepStrengthenCore sig c g e ins st = case st of
                     StepFrom e1 st0 -> StepFrom (ESubMult e1 sc) (SSubMultCong eq st0)
     SSubMultAppOne vv -> case unshiftE c e Refl of
         Refl -> case e of
-            EApp (ESubMult v (SMCoOne _ _ _ _ _)) a ->
+            EApp (ESubMult v (SMCoOne _ _ _ _ _ _ _)) a ->
                 StepFrom (EApp v a) (SSubMultAppOne (valueStrengthenShift sig c g v ins vv))
     SSubMultAppArr vv -> case unshiftE c e Refl of
         Refl -> case e of
-            EApp (ESubMult v (SMCoArr _ _ _ sc1 sc2)) a ->
+            EApp (ESubMult v (SMCoArr _ _ _ _ _ sc1 sc2)) a ->
                 StepFrom (ESubMult (EApp v (ESubMult a sc1)) sc2) (SSubMultAppArr (valueStrengthenShift sig c g v ins vv))
     SSubMultTApp vv -> case unshiftE c e Refl of
         Refl -> case e of

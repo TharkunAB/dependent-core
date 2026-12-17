@@ -1841,7 +1841,7 @@ subMultRawScopedWith ::
     SubMultRawScoped g sc t2
 subMultRawScopedWith _ _ (SMCoRefl _) _ t1Img@(I.ImageTy (Is t1') Refl) SMRefl =
     SubMultRawScoped (I.ImageSubMultCo (Is (I.SMCoRefl t1')) Refl) t1Img
-subMultRawScopedWith sig g (SMCoOne tm mf w a b) wgc _ (SMOne hmf hw ra rb) =
+subMultRawScopedWith sig g (SMCoOne tm mf w _ _ a b) wgc _ (SMOne hmf hw ra rb) =
     case hasKindRawScopedWith sig g mf wgc hmf of
         I.ImageTy (Is mf') Refl -> case hasKindRawScopedWith sig g w wgc hw of
             I.ImageTy (Is w') Refl -> case runtimeHeadRawScopedWith sig g a wgc ra of
@@ -1850,9 +1850,9 @@ subMultRawScopedWith sig g (SMCoOne tm mf w a b) wgc _ (SMOne hmf hw ra rb) =
                         I.ImageTy (Is a') Refl -> case runtimeRawScopedWith sig g b wgc rb of
                             I.ImageTy (Is b') Refl ->
                                 SubMultRawScoped
-                                    (I.ImageSubMultCo (Is (I.SMCoOne tm mf' w' a' b')) Refl)
+                                    (I.ImageSubMultCo (Is (I.SMCoOne tm mf' w' h1' h2' a' b')) Refl)
                                     (I.ImageTy (Is (I.TArr tm mf' w' h1' h2' a' b')) Refl)
-subMultRawScopedWith sig g (SMCoArr tm mf mp sc1 sc2) wgc _ (SMArr hmf hmp _ ra2 rb1 _ d1 d2) =
+subMultRawScopedWith sig g (SMCoArr tm mf mp _ _ sc1 sc2) wgc _ (SMArr hmf hmp _ ra2 rb1 _ d1 d2) =
     case hasKindRawScopedWith sig g mf wgc hmf of
         I.ImageTy (Is mf') Refl -> case hasKindRawScopedWith sig g mp wgc hmp of
             I.ImageTy (Is mp') Refl -> case subMultEnds sig g sc1 d1 of
@@ -1868,7 +1868,7 @@ subMultRawScopedWith sig g (SMCoArr tm mf mp sc1 sc2) wgc _ (SMArr hmf hmp _ ra2
                                                 case a2Img of
                                                     I.ImageTy (Is a2') Refl ->
                                                         SubMultRawScoped
-                                                            (I.ImageSubMultCo (Is (I.SMCoArr tm mf' mp' sc1' sc2')) Refl)
+                                                            (I.ImageSubMultCo (Is (I.SMCoArr tm mf' mp' h1' h2' sc1' sc2')) Refl)
                                                             (I.ImageTy (Is (I.TArr tm mf' mp' h1' h2' a2' b2')) Refl)
 subMultRawScopedWith sig g (SMCoAll tm mf k sc) wgc t1Img (SMAll hmf wk _ _ dsc) =
     case hasKindRawScopedWith sig g mf wgc hmf of

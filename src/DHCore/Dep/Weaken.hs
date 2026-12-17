@@ -1179,9 +1179,9 @@ subMultWk ::
     SubMultHas sig g sc t1 t2 ->
     SubMultHas sig g' (shiftSubMultCo c sc) (shiftTy c t1) (shiftTy c t2)
 subMultWk _ _ _ (SMCoRefl _) _ SMRefl = SMRefl
-subMultWk sig c g (SMCoOne _ mf w a b) ins (SMOne km kw ka kb) =
+subMultWk sig c g (SMCoOne _ mf w _ _ a b) ins (SMOne km kw ka kb) =
     SMOne (kindWk sig c g mf ins km) (kindWk sig c g w ins kw) (runtimeWk sig c g a ins ka) (runtimeWk sig c g b ins kb)
-subMultWk sig c g (SMCoArr _ mf mp sc1 sc2) ins (SMArr km kpi ka1 ka2 kb1 kb2 d1 d2) = case subMultEnds sig g sc1 d1 of
+subMultWk sig c g (SMCoArr _ mf mp _ _ sc1 sc2) ins (SMArr km kpi ka1 ka2 kb1 kb2 d1 d2) = case subMultEnds sig g sc1 d1 of
     Is2 a2 a1 -> case subMultEnds sig g sc2 d2 of
         Is2 b1 b2 ->
             SMArr

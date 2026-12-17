@@ -366,10 +366,10 @@ bumpTys rt d (u : us) req rs = bumpTys rt d us req (bumpTy rt d u req rs)
 -- | Bump parameter roles for nominal demands inside a directed sub-multiplicity witness.
 bumpSubMult :: RoleTable -> Nat -> SubMultCo -> List Role -> List Role
 bumpSubMult _ _ (SMCoRefl _) rs = rs
-bumpSubMult rt d (SMCoOne _ mf w a b) rs =
-    bumpTy rt d b RNom (bumpTy rt d a RNom (bumpTy rt d w RNom (bumpTy rt d mf RNom rs)))
-bumpSubMult rt d (SMCoArr _ mf mp c1 c2) rs =
-    bumpSubMult rt d c2 (bumpSubMult rt d c1 (bumpTy rt d mp RNom (bumpTy rt d mf RNom rs)))
+bumpSubMult rt d (SMCoOne _ mf w ha hb a b) rs =
+    bumpTy rt d b RNom (bumpTy rt d a RNom (bumpTy rt d hb RNom (bumpTy rt d ha RNom (bumpTy rt d w RNom (bumpTy rt d mf RNom rs)))))
+bumpSubMult rt d (SMCoArr _ mf mp ha hb c1 c2) rs =
+    bumpSubMult rt d c2 (bumpSubMult rt d c1 (bumpTy rt d hb RNom (bumpTy rt d ha RNom (bumpTy rt d mp RNom (bumpTy rt d mf RNom rs)))))
 bumpSubMult rt d (SMCoAll _ mf k c) rs =
     bumpSubMult rt (Succ d) c (bumpKind rt d k (bumpTy rt d mf RNom rs))
 bumpSubMult rt d (SMCoPi _ _ mp a c) rs =
@@ -892,20 +892,20 @@ bumpSubMultMono ::
     foreach (rt :: RoleTable) (d :: Nat) (sc :: SubMultCo) (rs :: List Role) ->
     RolesLe rs (bumpSubMult rt d sc rs)
 bumpSubMultMono _ _ (SMCoRefl _) rs = rolesLeRefl rs
-bumpSubMultMono rt d (SMCoOne _ mf w a b) rs =
+bumpSubMultMono rt d (SMCoOne _ mf w ha hb a b) rs =
     let rs1 = bumpTy rt d mf RNom rs
         rs2 = bumpTy rt d w RNom rs1
-        rs3 = bumpTy rt d a RNom rs2
-     in rolesLeTrans
-            (bumpTyMono rt d mf RNom rs)
-            (rolesLeTrans (bumpTyMono rt d w RNom rs1) (rolesLeTrans (bumpTyMono rt d a RNom rs2) (bumpTyMono rt d b RNom rs3)))
-bumpSubMultMono rt d (SMCoArr _ mf mp c1 c2) rs =
+        rs3 = bumpTy rt d ha RNom rs2
+        rs4 = bumpTy rt d hb RNom rs3
+        rs5 = bumpTy rt d a RNom rs4
+     in rolesLeTrans (bumpTyMono rt d mf RNom rs) (rolesLeTrans (bumpTyMono rt d w RNom rs1) (rolesLeTrans (bumpTyMono rt d ha RNom rs2) (rolesLeTrans (bumpTyMono rt d hb RNom rs3) (rolesLeTrans (bumpTyMono rt d a RNom rs4) (bumpTyMono rt d b RNom rs5)))))
+bumpSubMultMono rt d (SMCoArr _ mf mp ha hb c1 c2) rs =
     let rs1 = bumpTy rt d mf RNom rs
         rs2 = bumpTy rt d mp RNom rs1
-        rs3 = bumpSubMult rt d c1 rs2
-     in rolesLeTrans
-            (bumpTyMono rt d mf RNom rs)
-            (rolesLeTrans (bumpTyMono rt d mp RNom rs1) (rolesLeTrans (bumpSubMultMono rt d c1 rs2) (bumpSubMultMono rt d c2 rs3)))
+        rs3 = bumpTy rt d ha RNom rs2
+        rs4 = bumpTy rt d hb RNom rs3
+        rs5 = bumpSubMult rt d c1 rs4
+     in rolesLeTrans (bumpTyMono rt d mf RNom rs) (rolesLeTrans (bumpTyMono rt d mp RNom rs1) (rolesLeTrans (bumpTyMono rt d ha RNom rs2) (rolesLeTrans (bumpTyMono rt d hb RNom rs3) (rolesLeTrans (bumpSubMultMono rt d c1 rs4) (bumpSubMultMono rt d c2 rs5)))))
 bumpSubMultMono rt d (SMCoAll _ mf k c) rs =
     let rs1 = bumpTy rt d mf RNom rs
         rs2 = bumpKind rt d k rs1
@@ -1675,22 +1675,30 @@ bumpSubMultLe ::
     RoleSubMultCo rt' (prependNom d rs') sc ->
     RolesLe (bumpSubMult rt d sc rs) rs'
 bumpSubMultLe _ _ (SMCoRefl _) _ _ le RSMRefl = le
-bumpSubMultLe rt d (SMCoOne _ mf w a b) rs rtle le (RSMOne rmf rw ra rb) =
+bumpSubMultLe rt d (SMCoOne _ mf w ha hb a b) rs rtle le (RSMOne rmf rw rha rhb ra rb) =
     let rs1 = bumpTy rt d mf RNom rs
         le1 = bumpTyLe rt d mf RNom rs rtle le RGNom rmf
         rs2 = bumpTy rt d w RNom rs1
         le2 = bumpTyLe rt d w RNom rs1 rtle le1 RGNom rw
-        rs3 = bumpTy rt d a RNom rs2
-        le3 = bumpTyLe rt d a RNom rs2 rtle le2 RGNom ra
-     in bumpTyLe rt d b RNom rs3 rtle le3 RGNom rb
-bumpSubMultLe rt d (SMCoArr _ mf mp c1 c2) rs rtle le (RSMArr rmf rmp rc1 rc2) =
+        rs3 = bumpTy rt d ha RNom rs2
+        le3 = bumpTyLe rt d ha RNom rs2 rtle le2 RGNom rha
+        rs4 = bumpTy rt d hb RNom rs3
+        le4 = bumpTyLe rt d hb RNom rs3 rtle le3 RGNom rhb
+        rs5 = bumpTy rt d a RNom rs4
+        le5 = bumpTyLe rt d a RNom rs4 rtle le4 RGNom ra
+     in bumpTyLe rt d b RNom rs5 rtle le5 RGNom rb
+bumpSubMultLe rt d (SMCoArr _ mf mp ha hb c1 c2) rs rtle le (RSMArr rmf rmp rha rhb rc1 rc2) =
     let rs1 = bumpTy rt d mf RNom rs
         le1 = bumpTyLe rt d mf RNom rs rtle le RGNom rmf
         rs2 = bumpTy rt d mp RNom rs1
         le2 = bumpTyLe rt d mp RNom rs1 rtle le1 RGNom rmp
-        rs3 = bumpSubMult rt d c1 rs2
-        le3 = bumpSubMultLe rt d c1 rs2 rtle le2 rc1
-     in bumpSubMultLe rt d c2 rs3 rtle le3 rc2
+        rs3 = bumpTy rt d ha RNom rs2
+        le3 = bumpTyLe rt d ha RNom rs2 rtle le2 RGNom rha
+        rs4 = bumpTy rt d hb RNom rs3
+        le4 = bumpTyLe rt d hb RNom rs3 rtle le3 RGNom rhb
+        rs5 = bumpSubMult rt d c1 rs4
+        le5 = bumpSubMultLe rt d c1 rs4 rtle le4 rc1
+     in bumpSubMultLe rt d c2 rs5 rtle le5 rc2
 bumpSubMultLe rt d (SMCoAll _ mf k c) rs rtle le (RSMAll rmf rk rc) =
     let rs1 = bumpTy rt d mf RNom rs
         le1 = bumpTyLe rt d mf RNom rs rtle le RGNom rmf
@@ -2825,30 +2833,42 @@ bumpSubMultOk ::
     RolesLe (bumpSubMult rt d sc rs) rsFin ->
     RoleSubMultCo rt (prependNom d rsFin) sc
 bumpSubMultOk _ _ (SMCoRefl _) _ _ _ SMRefl _ = RSMRefl
-bumpSubMultOk rt d (SMCoOne _ mf w a b) rs sh cl (SMOne hmf hw ha hb) le =
+bumpSubMultOk rt d (SMCoOne _ mf w ha hb a b) rs sh cl (SMOne hmf hw ra rb) le =
     let rs1 = bumpTy rt d mf RNom rs
         rs2 = bumpTy rt d w RNom rs1
-        rs3 = bumpTy rt d a RNom rs2
-        le3 = rolesLeTrans (bumpTyMono rt d b RNom rs3) le
-        le2 = rolesLeTrans (bumpTyMono rt d a RNom rs2) le3
+        rs3 = bumpTy rt d ha RNom rs2
+        rs4 = bumpTy rt d hb RNom rs3
+        rs5 = bumpTy rt d a RNom rs4
+        le5 = rolesLeTrans (bumpTyMono rt d b RNom rs5) le
+        le4 = rolesLeTrans (bumpTyMono rt d a RNom rs4) le5
+        le3 = rolesLeTrans (bumpTyMono rt d hb RNom rs3) le4
+        le2 = rolesLeTrans (bumpTyMono rt d ha RNom rs2) le3
         le1 = rolesLeTrans (bumpTyMono rt d w RNom rs1) le2
      in RSMOne
             (bumpTyOk rt d mf RNom rs sh cl hmf le1)
             (bumpTyOk rt d w RNom rs1 sh cl hw le2)
-            (bumpRuntimeOk rt d a rs2 sh cl ha le3)
-            (bumpRuntimeOk rt d b rs3 sh cl hb le)
-bumpSubMultOk rt d (SMCoArr _ mf mp c1 c2) rs sh cl (SMArr hmf hmp _ _ _ _ dc1 dc2) le =
+            (bumpTyOk rt d ha RNom rs2 sh cl (KTypeHead (runtimeTypeRepKind ra)) le3)
+            (bumpTyOk rt d hb RNom rs3 sh cl (KTypeHead (runtimeTypeRepKind rb)) le4)
+            (bumpRuntimeOk rt d a rs4 sh cl ra le5)
+            (bumpRuntimeOk rt d b rs5 sh cl rb le)
+bumpSubMultOk rt d (SMCoArr _ mf mp ha hb c1 c2) rs sh cl (SMArr hmf hmp ra _ rb _ dc1 dc2) le =
     let rs1 = bumpTy rt d mf RNom rs
         rs2 = bumpTy rt d mp RNom rs1
-        rs3 = bumpSubMult rt d c1 rs2
-        le3 = rolesLeTrans (bumpSubMultMono rt d c2 rs3) le
-        le2 = rolesLeTrans (bumpSubMultMono rt d c1 rs2) le3
+        rs3 = bumpTy rt d ha RNom rs2
+        rs4 = bumpTy rt d hb RNom rs3
+        rs5 = bumpSubMult rt d c1 rs4
+        le5 = rolesLeTrans (bumpSubMultMono rt d c2 rs5) le
+        le4 = rolesLeTrans (bumpSubMultMono rt d c1 rs4) le5
+        le3 = rolesLeTrans (bumpTyMono rt d hb RNom rs3) le4
+        le2 = rolesLeTrans (bumpTyMono rt d ha RNom rs2) le3
         le1 = rolesLeTrans (bumpTyMono rt d mp RNom rs1) le2
      in RSMArr
             (bumpTyOk rt d mf RNom rs sh cl hmf le1)
             (bumpTyOk rt d mp RNom rs1 sh cl hmp le2)
-            (bumpSubMultOk rt d c1 rs2 sh cl dc1 le3)
-            (bumpSubMultOk rt d c2 rs3 sh cl dc2 le)
+            (bumpTyOk rt d ha RNom rs2 sh cl (KTypeHead (runtimeTypeRepKind ra)) le3)
+            (bumpTyOk rt d hb RNom rs3 sh cl (KTypeHead (runtimeTypeRepKind rb)) le4)
+            (bumpSubMultOk rt d c1 rs4 sh cl dc1 le5)
+            (bumpSubMultOk rt d c2 rs5 sh cl dc2 le)
 bumpSubMultOk rt d (SMCoAll _ mf k c) rs sh cl (SMAll hmf wk _ _ dc) le =
     let rs1 = bumpTy rt d mf RNom rs
         rs2 = bumpKind rt d k rs1

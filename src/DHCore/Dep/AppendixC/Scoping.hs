@@ -1261,7 +1261,7 @@ subMultTargetScopedU ::
     ScopedU (lenCtx g) (eraseTy t1) ->
     ScopedU (lenCtx g) (eraseTy t2)
 subMultTargetScopedU _ _ (SMCoRefl _) SMRefl st1 = st1
-subMultTargetScopedU sig g (SMCoOne _ mf w a b) (SMOne kmf kw ra rb) _ =
+subMultTargetScopedU sig g (SMCoOne _ mf w _ _ a b) (SMOne kmf kw ra rb) _ =
     SUNode
         ( SUsCons
             SUVis
@@ -1279,7 +1279,7 @@ subMultTargetScopedU sig g (SMCoOne _ mf w a b) (SMOne kmf kw ra rb) _ =
                 )
             )
         )
-subMultTargetScopedU sig g (SMCoArr _ mf mp sc1 sc2) (SMArr kmf kmp _ ra2 _ rb2 d1 d2) _ = case subMultEnds sig g sc1 d1 of
+subMultTargetScopedU sig g (SMCoArr _ mf mp _ _ sc1 sc2) (SMArr kmf kmp _ ra2 _ rb2 d1 d2) _ = case subMultEnds sig g sc1 d1 of
     Is2 a2 _ -> case subMultEnds sig g sc2 d2 of
         Is2 _ b2 ->
             SUNode

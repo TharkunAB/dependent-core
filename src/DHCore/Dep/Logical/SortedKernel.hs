@@ -1029,7 +1029,7 @@ subMultS ::
     SubMultHas sig g sc t1 t2 ->
     SubMultSorted g sc t2
 subMultS _ g _ _ s1 SMRefl = SubMultSorted (sCon (aO s1 (nl g))) s1
-subMultS sig g cx (SMCoOne _ mf w a b) s1 (SMOne km kw ka kb) =
+subMultS sig g cx (SMCoOne _ mf w _ _ a b) s1 (SMOne km kw ka kb) =
     let smf = hkS sig g cx mf km
         sw = hkS sig g cx w kw
         sa = rtS sig g cx a ka
@@ -1038,9 +1038,9 @@ subMultS sig g cx (SMCoOne _ mf w a b) s1 (SMOne km kw ka kb) =
         sh1 = argOneInv (argsHead a1)
         sh2 = argOneInv (argsHead (argsTail a1))
      in SubMultSorted
-            (sCon (aO smf (aO sw (aO sa (aO sb (nl g))))))
             (sCon (aO smf (aO sw (aO sh1 (aO sh2 (aO sa (aO sb (nl g))))))))
-subMultS sig g cx (SMCoArr _ mf mp sc1 sc2) s0 (SMArr km kpi ka1 ka2 kb1 kb2 d1 d2) = case subMultEnds sig g sc1 d1 of
+            (sCon (aO smf (aO sw (aO sh1 (aO sh2 (aO sa (aO sb (nl g))))))))
+subMultS sig g cx (SMCoArr _ mf mp _ _ sc1 sc2) s0 (SMArr km kpi ka1 ka2 kb1 kb2 d1 d2) = case subMultEnds sig g sc1 d1 of
     Is2 a2 _ -> case subMultEnds sig g sc2 d2 of
         Is2 b1 b2 -> case subMultS sig g cx sc1 (rtS sig g cx a2 ka2) d1 of
             SubMultSorted s1 _ -> case subMultS sig g cx sc2 (rtS sig g cx b1 kb1) d2 of
@@ -1051,7 +1051,7 @@ subMultS sig g cx (SMCoArr _ mf mp sc1 sc2) s0 (SMArr km kpi ka1 ka2 kb1 kb2 d1 
                         sh1 = argOneInv (argsHead a0)
                         sh2 = argOneInv (argsHead (argsTail a0))
                      in SubMultSorted
-                            (sCon (aO smf (aO smp (aO s1 (aO s2 (nl g))))))
+                            (sCon (aO smf (aO smp (aO sh1 (aO sh2 (aO s1 (aO s2 (nl g))))))))
                             (sCon (aO smf (aO smp (aO sh1 (aO sh2 (aO (rtS sig g cx a2 ka2) (aO (rtS sig g cx b2 kb2) (nl g))))))))
 subMultS sig g cx (SMCoAll _ mf k sc) _ (SMAll km wk kb1 kb2 d) = case subMultEnds sig (EType k : g) sc d of
     Is2 b1 b2 ->

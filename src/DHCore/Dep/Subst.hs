@@ -1747,13 +1747,13 @@ subMultSubst ::
     SubMultHas sig g sc t1 t2 ->
     SubMultHas sig g' (substSubMultCo c (cohEvidence k0 e0) sc) (substTy c (cohEvidence k0 e0) t1) (substTy c (cohEvidence k0 e0) t2)
 subMultSubst _ _ _ _ _ _ (SMCoRefl _) _ SMRefl = SMRefl
-subMultSubst sig c g g' k0 e0 (SMCoOne _ mf w a b) sub (SMOne km kw ka kb) =
+subMultSubst sig c g g' k0 e0 (SMCoOne _ mf w _ _ a b) sub (SMOne km kw ka kb) =
     SMOne
         (kindSubst sig c g g' k0 e0 mf sub km)
         (kindSubst sig c g g' k0 e0 w sub kw)
         (runtimeSubst sig c g g' k0 e0 a sub ka)
         (runtimeSubst sig c g g' k0 e0 b sub kb)
-subMultSubst sig c g g' k0 e0 (SMCoArr _ mf mp sc1 sc2) sub (SMArr km kpi ka1 ka2 kb1 kb2 d1 d2) = case subMultEnds sig g sc1 d1 of
+subMultSubst sig c g g' k0 e0 (SMCoArr _ mf mp _ _ sc1 sc2) sub (SMArr km kpi ka1 ka2 kb1 kb2 d1 d2) = case subMultEnds sig g sc1 d1 of
     Is2 a2 a1 -> case subMultEnds sig g sc2 d2 of
         Is2 b1 b2 ->
             SMArr

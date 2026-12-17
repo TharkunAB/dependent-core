@@ -733,8 +733,8 @@ roleTySize (RTTm re) = 1 + roleExprSize re
 
 roleSubMultCoSize :: RoleSubMultCo rt rs sc -> Int
 roleSubMultCoSize RSMRefl = 1
-roleSubMultCoSize (RSMOne rmf rw ra rb) = 1 + roleTySize rmf + roleTySize rw + roleTySize ra + roleTySize rb
-roleSubMultCoSize (RSMArr rmf rmp r1 r2) = 1 + roleTySize rmf + roleTySize rmp + roleSubMultCoSize r1 + roleSubMultCoSize r2
+roleSubMultCoSize (RSMOne rmf rw rha rhb ra rb) = 1 + roleTySize rmf + roleTySize rw + roleTySize rha + roleTySize rhb + roleTySize ra + roleTySize rb
+roleSubMultCoSize (RSMArr rmf rmp rha rhb r1 r2) = 1 + roleTySize rmf + roleTySize rmp + roleTySize rha + roleTySize rhb + roleSubMultCoSize r1 + roleSubMultCoSize r2
 roleSubMultCoSize (RSMAll rmf rk r) = 1 + roleTySize rmf + roleKindSize rk + roleSubMultCoSize r
 roleSubMultCoSize (RSMPi rmp ra r) = 1 + roleTySize rmp + roleTySize ra + roleSubMultCoSize r
 roleSubMultCoSize (RSMTrans r1 r2) = 1 + roleSubMultCoSize r1 + roleSubMultCoSize r2

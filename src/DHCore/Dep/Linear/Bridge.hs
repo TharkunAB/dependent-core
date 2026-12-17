@@ -46,10 +46,8 @@ import DHCore.Dep.Sig (Con (..), Decl (..), Found (..), Is (..), Sig, Slot (..),
 import DHCore.Dep.Syntax (
     ConSpine (..),
     Expr (..),
-    LevityVal (..),
     RArg (..),
     SlotTag (..),
-    SortTyCon (..),
     SubMultCo (..),
     TermMode (..),
     Ty (..),
@@ -193,8 +191,8 @@ tyToMultAt _ _ = Nothing
 -- | Syntactic left endpoint of a 'SubMultCo'.
 subMultCoLhs :: SubMultCo -> Ty
 subMultCoLhs (SMCoRefl t) = t
-subMultCoLhs (SMCoOne tm mf _ a b) = TArr tm mf TMultOne (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b
-subMultCoLhs (SMCoArr tm mf mp sc1 sc2) = TArr tm mf mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (subMultCoRhs sc1) (subMultCoLhs sc2)
+subMultCoLhs (SMCoOne tm mf _ ha hb a b) = TArr tm mf TMultOne ha hb a b
+subMultCoLhs (SMCoArr tm mf mp ha hb sc1 sc2) = TArr tm mf mp ha hb (subMultCoRhs sc1) (subMultCoLhs sc2)
 subMultCoLhs (SMCoAll tm mf k sc) = TAll tm mf k (subMultCoLhs sc)
 subMultCoLhs (SMCoPi tm vis mp a sc) = TPi tm vis mp a (subMultCoLhs sc)
 subMultCoLhs (SMCoTrans sc1 _) = subMultCoLhs sc1
@@ -202,8 +200,8 @@ subMultCoLhs (SMCoTrans sc1 _) = subMultCoLhs sc1
 -- | Syntactic right endpoint of a 'SubMultCo'.
 subMultCoRhs :: SubMultCo -> Ty
 subMultCoRhs (SMCoRefl t) = t
-subMultCoRhs (SMCoOne tm mf w a b) = TArr tm mf w (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) a b
-subMultCoRhs (SMCoArr tm mf mp sc1 sc2) = TArr tm mf mp (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) (subMultCoLhs sc1) (subMultCoRhs sc2)
+subMultCoRhs (SMCoOne tm mf w ha hb a b) = TArr tm mf w ha hb a b
+subMultCoRhs (SMCoArr tm mf mp ha hb sc1 sc2) = TArr tm mf mp ha hb (subMultCoLhs sc1) (subMultCoRhs sc2)
 subMultCoRhs (SMCoAll tm mf k sc) = TAll tm mf k (subMultCoRhs sc)
 subMultCoRhs (SMCoPi tm vis mp a sc) = TPi tm vis mp a (subMultCoRhs sc)
 subMultCoRhs (SMCoTrans _ sc2) = subMultCoRhs sc2
@@ -373,7 +371,7 @@ checkSubLTy ::
 checkSubLTy _ _ _ (SMCoRefl _) a b = case eqLTy a b of
     Just Refl -> Just SLTCRefl
     Nothing -> Nothing
-checkSubLTy _ _ depth (SMCoOne _ _ wTy _ _) a b = case a of
+checkSubLTy _ _ depth (SMCoOne _ _ wTy _ _ _ _) a b = case a of
     LArr MOne a1 b1 -> case b of
         LArr w a2 b2 -> case tyToMultAt depth wTy of
             Just w' -> case eqMult w w' of
@@ -386,7 +384,7 @@ checkSubLTy _ _ depth (SMCoOne _ _ wTy _ _) a b = case a of
             Nothing -> Nothing
         _ -> Nothing
     _ -> Nothing
-checkSubLTy fuel sig depth (SMCoArr _ _ mpTy sc1 sc2) a b = case a of
+checkSubLTy fuel sig depth (SMCoArr _ _ mpTy _ _ sc1 sc2) a b = case a of
     LArr m1 a1 b1 -> case b of
         LArr m2 a2 b2 -> case tyToMultAt depth mpTy of
             Just m' -> case eqMult m1 m2 of
