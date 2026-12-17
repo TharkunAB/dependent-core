@@ -732,12 +732,32 @@ coUniqueAgree ag (CSizeArrDom d1) (CSizeArrDom d2) = case rcoUniqueAgree ag d1 d
 coUniqueAgree ag (CSizeArrCod d1) (CSizeArrCod d2) = case coUniqueAgree ag d1 d2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
 
--- | Nominal coercion argument list endpoints are unique in every context @g@.
-coArgsUniqueAgree :: CtxAgree g1 g2 -> CoArgs sig g1 kos ts1 us1 -> CoArgs sig g2 kos ts2 us2 -> Eq2 ts1 ts2 us1 us2
-coArgsUniqueAgree ag CoArgsNil CoArgsNil = Eq2 Refl Refl
-coArgsUniqueAgree ag (CoArgsCons c1 r1) (CoArgsCons c2 r2) = case coUniqueAgree ag c1 c2 of
-    Eq2 Refl Refl -> case coArgsUniqueAgree ag r1 r2 of
+{- Note [Coercion list comparisons]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The comparison across agreeing contexts belongs to the mutual proof for
+coercions. In a single context we can recurse on the lists directly and
+use only the scalar endpoint comparisons. Share the constructor cases
+between the two proofs. Compare the head before the tail. A phantom
+argument fixes both endpoints in the syntax and needs no comparison.
+-}
+
+-- | Compare nominal argument lists with the given head and tail proofs.
+coArgsUniqueWith ::
+    (forall co a b c d. CoHas sig g1 co a b -> CoHas sig g2 co c d -> Eq2 a c b d) ->
+    (forall cs as bs xs ys. CoArgs sig g1 cs as bs -> CoArgs sig g2 cs xs ys -> Eq2 as xs bs ys) ->
+    CoArgs sig g1 kos ts1 us1 ->
+    CoArgs sig g2 kos ts2 us2 ->
+    Eq2 ts1 ts2 us1 us2
+coArgsUniqueWith _ _ CoArgsNil CoArgsNil = Eq2 Refl Refl
+coArgsUniqueWith nominal rest (CoArgsCons c1 r1) (CoArgsCons c2 r2) = case nominal c1 c2 of
+    Eq2 Refl Refl -> case rest r1 r2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
+{-# NOINLINE coArgsUniqueWith #-}
+
+-- | Nominal coercion argument list endpoints are unique across agreeing contexts.
+coArgsUniqueAgree :: CtxAgree g1 g2 -> CoArgs sig g1 kos ts1 us1 -> CoArgs sig g2 kos ts2 us2 -> Eq2 ts1 ts2 us1 us2
+coArgsUniqueAgree ag left right =
+    coArgsUniqueWith (\l r -> coUniqueAgree ag l r) (\l r -> coArgsUniqueAgree ag l r) left right
 
 -- | Representational coercion endpoints are unique in every context @g@.
 rcoUniqueAgree :: CtxAgree g1 g2 -> RCoHas sig g1 rco t1 t2 -> RCoHas sig g2 rco u1 u2 -> Eq2 t1 u1 t2 u2
@@ -846,24 +866,52 @@ rcoUniqueAgree ag (RCUSumElem d1 l11 l12) (RCUSumElem d2 l21 l22) = case rcoUniq
         Refl -> case lookupUnique l12 l22 of
             Refl -> Eq2 Refl Refl
 
--- | Representational coercion list endpoints are unique in every context @g@.
-rcoListUniqueAgree :: CtxAgree g1 g2 -> RCoList sig g1 rcos ts1 us1 -> RCoList sig g2 rcos ts2 us2 -> Eq2 ts1 ts2 us1 us2
-rcoListUniqueAgree _ RCoListNil RCoListNil = Eq2 Refl Refl
-rcoListUniqueAgree ag (RCoListCons c1 r1) (RCoListCons c2 r2) = case rcoUniqueAgree ag c1 c2 of
-    Eq2 Refl Refl -> case rcoListUniqueAgree ag r1 r2 of
+-- | Compare representational lists with the given head and tail proofs.
+rcoListUniqueWith ::
+    (forall co a b c d. RCoHas sig g1 co a b -> RCoHas sig g2 co c d -> Eq2 a c b d) ->
+    (forall cs as bs xs ys. RCoList sig g1 cs as bs -> RCoList sig g2 cs xs ys -> Eq2 as xs bs ys) ->
+    RCoList sig g1 rcos ts1 us1 ->
+    RCoList sig g2 rcos ts2 us2 ->
+    Eq2 ts1 ts2 us1 us2
+rcoListUniqueWith _ _ RCoListNil RCoListNil = Eq2 Refl Refl
+rcoListUniqueWith representational rest (RCoListCons c1 r1) (RCoListCons c2 r2) = case representational c1 c2 of
+    Eq2 Refl Refl -> case rest r1 r2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
+{-# NOINLINE rcoListUniqueWith #-}
 
--- | Representational coercion argument list endpoints are unique in every context @g@.
-rcoArgsUniqueAgree :: CtxAgree g1 g2 -> RCoArgs sig g1 rargs rs1 ts1 us1 -> RCoArgs sig g2 rargs rs2 ts2 us2 -> Eq2 ts1 ts2 us1 us2
-rcoArgsUniqueAgree ag RCoArgsNil RCoArgsNil = Eq2 Refl Refl
-rcoArgsUniqueAgree ag (RCoArgsNom c1 r1) (RCoArgsNom c2 r2) = case coUniqueAgree ag c1 c2 of
-    Eq2 Refl Refl -> case rcoArgsUniqueAgree ag r1 r2 of
+-- | Representational coercion list endpoints are unique across agreeing contexts.
+rcoListUniqueAgree :: CtxAgree g1 g2 -> RCoList sig g1 rcos ts1 us1 -> RCoList sig g2 rcos ts2 us2 -> Eq2 ts1 ts2 us1 us2
+rcoListUniqueAgree ag left right =
+    rcoListUniqueWith (\l r -> rcoUniqueAgree ag l r) (\l r -> rcoListUniqueAgree ag l r) left right
+
+-- | Compare role-tagged arguments. See Note [Coercion list comparisons].
+rcoArgsUniqueWith ::
+    (forall co a b c d. CoHas sig g1 co a b -> CoHas sig g2 co c d -> Eq2 a c b d) ->
+    (forall co a b c d. RCoHas sig g1 co a b -> RCoHas sig g2 co c d -> Eq2 a c b d) ->
+    (forall cs rs ss as bs xs ys. RCoArgs sig g1 cs rs as bs -> RCoArgs sig g2 cs ss xs ys -> Eq2 as xs bs ys) ->
+    RCoArgs sig g1 rargs rs1 ts1 us1 ->
+    RCoArgs sig g2 rargs rs2 ts2 us2 ->
+    Eq2 ts1 ts2 us1 us2
+rcoArgsUniqueWith _ _ _ RCoArgsNil RCoArgsNil = Eq2 Refl Refl
+rcoArgsUniqueWith nominal _ rest (RCoArgsNom c1 r1) (RCoArgsNom c2 r2) = case nominal c1 c2 of
+    Eq2 Refl Refl -> case rest r1 r2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoArgsUniqueAgree ag (RCoArgsRep c1 r1) (RCoArgsRep c2 r2) = case rcoUniqueAgree ag c1 c2 of
-    Eq2 Refl Refl -> case rcoArgsUniqueAgree ag r1 r2 of
+rcoArgsUniqueWith _ representational rest (RCoArgsRep c1 r1) (RCoArgsRep c2 r2) = case representational c1 c2 of
+    Eq2 Refl Refl -> case rest r1 r2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoArgsUniqueAgree ag (RCoArgsPhant r1) (RCoArgsPhant r2) = case rcoArgsUniqueAgree ag r1 r2 of
+rcoArgsUniqueWith _ _ rest (RCoArgsPhant r1) (RCoArgsPhant r2) = case rest r1 r2 of
     Eq2 Refl Refl -> Eq2 Refl Refl
+{-# NOINLINE rcoArgsUniqueWith #-}
+
+-- | Representational coercion argument list endpoints are unique across agreeing contexts.
+rcoArgsUniqueAgree :: CtxAgree g1 g2 -> RCoArgs sig g1 rargs rs1 ts1 us1 -> RCoArgs sig g2 rargs rs2 ts2 us2 -> Eq2 ts1 ts2 us1 us2
+rcoArgsUniqueAgree ag left right =
+    rcoArgsUniqueWith
+        (\l r -> coUniqueAgree ag l r)
+        (\l r -> rcoUniqueAgree ag l r)
+        (\l r -> rcoArgsUniqueAgree ag l r)
+        left
+        right
 
 -- | Kind coercion endpoints are unique in every context @g@.
 kcoUnique :: KCoHas sig g kco k1 k2 -> KCoHas sig g kco j1 j2 -> Eq2 k1 j1 k2 j2
@@ -875,7 +923,7 @@ coUnique = coUniqueAgree CtxAgreeRefl
 
 -- | Nominal coercion argument list endpoints are unique in every context @g@.
 coArgsUnique :: CoArgs sig g kos ts1 us1 -> CoArgs sig g kos ts2 us2 -> Eq2 ts1 ts2 us1 us2
-coArgsUnique = coArgsUniqueAgree CtxAgreeRefl
+coArgsUnique left right = coArgsUniqueWith coUnique (\l r -> coArgsUnique l r) left right
 
 -- | Representational coercion endpoints are unique in every context @g@.
 rcoUnique :: RCoHas sig g rco t1 t2 -> RCoHas sig g rco u1 u2 -> Eq2 t1 u1 t2 u2
@@ -883,11 +931,11 @@ rcoUnique = rcoUniqueAgree CtxAgreeRefl
 
 -- | Representational coercion list endpoints are unique in every context @g@.
 rcoListUnique :: RCoList sig g rcos ts1 us1 -> RCoList sig g rcos ts2 us2 -> Eq2 ts1 ts2 us1 us2
-rcoListUnique = rcoListUniqueAgree CtxAgreeRefl
+rcoListUnique left right = rcoListUniqueWith rcoUnique (\l r -> rcoListUnique l r) left right
 
 -- | Representational coercion argument list endpoints are unique in every context @g@.
 rcoArgsUnique :: RCoArgs sig g rargs rs1 ts1 us1 -> RCoArgs sig g rargs rs2 ts2 us2 -> Eq2 ts1 ts2 us1 us2
-rcoArgsUnique = rcoArgsUniqueAgree CtxAgreeRefl
+rcoArgsUnique left right = rcoArgsUniqueWith coUnique rcoUnique (\l r -> rcoArgsUnique l r) left right
 
 -- | Directed sub-multiplicity coercion endpoints are unique across agreeing contexts.
 subMultUniqueAgree :: CtxAgree g1 g2 -> SubMultHas sig g1 sc t1 t2 -> SubMultHas sig g2 sc u1 u2 -> Eq2 t1 u1 t2 u2
