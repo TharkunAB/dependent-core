@@ -32,6 +32,24 @@ They do not enable these flags in GHC. The specifications are in
 Run `scripts/check.sh full` and
 `runhaskell -package-env=- scripts/check-totality.hs --strict`.
 
+## Checked example programs
+
+See [the examples guide](examples/README.md) for the inputs and commands.
+Use one compiler for the full check, the library package databases and
+the host tools. Keep the two HOL source revisions separate.
+
+- The public CFTA grammar enumerated 144 candidates and 108 with the
+  narrower scope. The historical substitution first accepted an invalid
+  derivation at rank 94. Rank 95 proves the same sequent. The corrected
+  substitution agreed with the independent reference on all 251 inputs.
+- The eight-input specialization ran through the CPU interaction net,
+  the token machine and the compiled Delta looped transformer.
+- The list example replayed 32 ordered pairs and the controls. Only
+  the status of one result passed through the CPU interaction net.
+
+These checks used the CPU backends. CUDA replay is optional. Keep the
+host checks for the ordered rules, returned values and resource limits.
+
 ## Earlier priorities (2026-12-13)
 
 Continue the Core extensions in Slice 9. Slice 12c covers the four
