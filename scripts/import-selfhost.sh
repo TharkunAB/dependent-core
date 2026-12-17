@@ -117,6 +117,7 @@ include_flags=(-I "$DHCORE_LIB" -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH"
   -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src")
 vec_proof="$WORK/vec-proofs/Data.Vec.Dependent.ohs"
 vec_o1_proof="$WORK/vec-o1-proofs/Data.Vec.Dependent.ohs"
+bool_o1_proof="$WORK/bool-o1-proofs/Data.Bool.Dependent.ohs"
 avl_proof="$WORK/avl-proofs/Data.Tree.AVL.Dependent.ohs"
 map_proof="$WORK/map-proofs/Data.Map.Dependent.ohs"
 nat_proof="$WORK/nat-proofs/Data.Nat.Dependent.ohs"
@@ -567,11 +568,13 @@ run_pool() {
   spawn_job run_check_module 79 "Data.Iso.Dependent" 1 53 "$DEPENDENT_MATH/Data/Iso/Dependent.hs"
   spawn_job run_check_module 80 "Data.Relation.Dependent" 1 29 "$DEPENDENT_MATH/Data/Relation/Dependent.hs" \
     --dep "$nat_proof" compareNatRefl compareNatEq natTotalOrder1
-  spawn_job run_check_module 81 "Data.Algebra.Dependent" 1 43 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs" \
-    --dep "$nat_proof" --dep "$nat_properties_proof" \
+  spawn_job run_check_module 81 "Data.Algebra.Dependent" 1 47 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs" \
+    --dep "$nat_proof" --dep "$nat_properties_proof" --dep "$bool_o1_proof" \
     natIsSemiring1 natMulCommMonoid1 natPlusCommMonoid1 natPlusIsMonoid1 natIsSemiring natPlusIsMonoid natMulIsMonoid \
+    boolSemiring2 \
     --check-only natPlusIsSemigroup natPlusIsCommMonoid natMulIsSemigroup natMulIsCommMonoid \
-    natMulCommMonoid natMulMonoid natMulSemigroup natPlusCommMonoid natPlusMonoid natPlusSemigroup natSemiring
+    natMulCommMonoid natMulMonoid natMulSemigroup natPlusCommMonoid natPlusMonoid natPlusSemigroup natSemiring \
+    boolAndCommMonoid4 boolOrCommMonoid4 boolAndCommMonoid boolOrCommMonoid boolSemiring
   spawn_job run_check_module 82 "Data.Heap.Dependent" 1 25 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs" \
     --dep "$nat_proof" rankLeftist rankHeap '$wmakeT' sizeLeftist sizeHeap
   spawn_job run_check_module 83 "Data.List.Sorted.Dependent" 1 10 "$DEPENDENT_CONTAINERS/Data/List/Sorted/Dependent.hs"
@@ -696,6 +699,13 @@ stage_provider 1 nat-properties "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.h
   --dep "$nat_proof" -I "${nat_proof%/*}"
 require_provider_mutations nat-properties \
   plusAssoc plusZero plusComm mulAssoc mulComm mulDistribL mulDistribR mulOneL1 mulOneR mulZero leTrans
+# Preserve the monoid constructor mutations before Algebra links Bool.
+stage_provider 1 algebra-standalone "$DEPENDENT_MATH/Data/Algebra/Dependent.hs" "" \
+  --dep "$nat_proof" -I "${nat_proof%/*}" \
+  --dep "$nat_properties_proof" -I "${nat_properties_proof%/*}"
+require_provider_mutations algebra-standalone boolAndCommMonoid2 boolOrCommMonoid2
+stage_provider 1 bool-o1 "$DEPENDENT_BASE/Data/Bool/Dependent.hs" "$bool_o1_proof"
+require_provider_mutations bool-o1 andComm orComm andAssoc orAssoc
 # The O1 Category wrappers need the checked Vec bodies from the same profile.
 stage_provider 1 vec-o1 "$DEPENDENT_BASE/Data/Vec/Dependent.hs" "$vec_o1_proof"
 require_provider_mutations vec-o1 mapVec toListVec
