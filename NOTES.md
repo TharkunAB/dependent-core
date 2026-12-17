@@ -2456,5 +2456,7 @@ The subsystems `Logical`, `Sized`, `SystemDE`, `AlmostDevoid` and `Surface` each
     coercion or a runtime operation.
   * `subMultUniqueAgree` proves that two derivations of the same
     elaborated coercion in agreeing contexts have the same endpoints.
-    Removing the classifier fields changes this premise. A proof for
-    syntax without those fields is a separate obligation.
+    `subMultShapeUnique` in `DHCore.Dep.AppendixC.Determinacy` also
+    recovers the classifiers when both derivations agree on the other
+    fields. It compares child coercions recursively and leaves types
+    and embedded expressions intact.

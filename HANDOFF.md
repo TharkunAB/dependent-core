@@ -50,6 +50,33 @@ the host tools. Keep the two HOL source revisions separate.
 These checks used the CPU backends. CUDA replay is optional. Keep the
 host checks for the ordered rules, returned values and resource limits.
 
+## Directed multiplicity coercions
+
+Use binary format 26. Re-export each dependency before its consumers.
+The [manual](docs/MANUAL.md) describes the explicit `smOneHead` and
+`smArrHead` forms. Older text can use the shorthand if the resolver can
+reconstruct both classifiers. Supply both fields explicitly for a
+representation variable.
+
+- [Typing](src/DHCore/Dep/Typing.hs) records the domain and result heads.
+  [Check](src/DHCore/Dep/Check.hs) compares both with the inferred heads.
+  Keep both nominal role checks and the direction of the argument coercion.
+- [Step](src/DHCore/Dep/Step.hs) proves endpoint uniqueness for the same
+  annotated coercion. In the self-import output, check `subMultUnique`
+  and `subMultUniqueAgree` for zero local assumptions and rejected
+  mutations. Keep the existing size and reduction checks.
+- [Appendix C](src/DHCore/Dep/AppendixC/Determinacy.hs) compares two
+  typed coercions in agreeing contexts. `SameSubMultShape` ignores the
+  two arrow heads and recurses on child coercions. It requires identical
+  types, kinds and expressions in the remaining fields.
+  `subMultShapeUnique` uses kind determinacy to recover the annotations
+  and both endpoints. It is separate from the Step self-import.
+- **Open work.** Check the Appendix C result with the independent
+  importer. A theorem that also removes annotations inside expressions
+  embedded in types needs a stronger relation. Comparing annotations
+  can change which fields of a partial derivation the proof inspects.
+  Do not assume identical evaluation on partial inputs.
+
 ## Earlier priorities (2026-12-13)
 
 Continue the Core extensions in Slice 9. Slice 12c covers the four
