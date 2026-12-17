@@ -67,7 +67,7 @@ The commands below use the sibling library sources by default. Override paths wi
 ```sh
 # Full verification gate: -O0 and -O2 builds with Core/STG lint, kernel tests,
 # compile-time checks, host tools, .ohs/.dhs round-trips, combinators,
-# negative controls, TyVarTrap audit, and 90-run self-hosting
+# negative controls, TyVarTrap audit, and 91-run self-hosting
 scripts/check.sh full
 
 # Fast -O0 verification suite
@@ -85,7 +85,7 @@ _build/fun-ext-model +RTS -M1G -RTS
 # Check one Dependent Haskell module with mutation controls
 scripts/import-dep.sh importer/examples/DepTag.hs 0 2
 
-# Run the 90-run self-hosting suite
+# Run the 91-run self-hosting suite
 scripts/import-selfhost.sh
 ```
 

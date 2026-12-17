@@ -404,9 +404,16 @@ run_pool() {
     spawn_job run_roles
     spawn_job run_typing
     spawn_job run_step
-    spawn_sig_untyped_ends
   elif [[ "$typing_cached" -eq 1 ]]; then
     spawn_job run_typing
+  fi
+
+  # Import the whole checker at O1. Require proofs for these helpers even
+  # when the public entry points are outside the translation subset.
+  spawn_job run_check_module 90 "DHCore.Dep.Check" 1 22 "$ROOT/src/DHCore/Dep/Check.hs" --show-assumptions \
+    sameEndpoint lenDecls fieldsOfCheck isCloseCoValDec sameLenTysDec isJust isTrue isFalse findSlot sizeSortOfKind extractFieldPis
+  if [[ "$cold_four" -eq 1 ]]; then
+    spawn_sig_untyped_ends
   fi
 
   # Base, math, containers, transformers, and mtl modules at -O0 (upstream-first).
@@ -701,7 +708,7 @@ if [[ "$SELFHOST_JOBS" -eq 1 ]]; then
   run_context || rc=1
 fi
 
-for idx in $(seq -f '%03g' 0 89); do
+for idx in $(seq -f '%03g' 0 90); do
   if [[ -f "$WORK/logs/$idx.log" ]]; then
     cat "$WORK/logs/$idx.log"
   else

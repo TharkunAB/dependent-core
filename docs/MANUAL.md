@@ -185,9 +185,13 @@ dhcore-import LIBDIR OUTDIR OPTLEVEL FILE [mutate]
 
 ## 5. Self-hosting the second kernel
 
-`scripts/import-selfhost.sh` exercises `dhcore-import-dep` across 90 runs covering modules from `dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and the `DHCore.Dep.*` kernel itself (`Syntax`, `Context`, `Roles`, `Step`, `Typing`, and companion modules).
+`scripts/import-selfhost.sh` runs `dhcore-import-dep` 91 times on modules from `dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and the kernel. The kernel targets include `Syntax`, `Context`, `Roles`, `Step`, `Typing` and `Check`.
 
-* Each run enforces a minimum count of checked bindings, requires `0` failed bindings, and verifies that every injected mutation is rejected.
+The checker compiled by GHC checks the types of translated bindings with `--no-eval`. The importer counts a binding outside the subset if it assumes only its type or skips the binding entirely. The translated code does not run the checker.
+
+Row `090` imports the full `DHCore.Dep.Check` module at `-O1`. It requires at least 22 checked bindings. Eleven named helpers, including `fieldsOfCheck`, `findSlot` and `sizeSortOfKind`, must have no local assumptions and must reject mutations. The importer skips public entry points such as `synth`, `check` and `checkClosed`. This is partial self-hosting.
+
+* Each run requires a minimum number of checked bindings and zero failures. The `both` profile also requires rejection of every injected mutation. The `omit` profile removes eligible pattern-match failures before translation to check omitted alternatives. It does not inject mutations.
 * Provider staging exports checked `.ohs` artifacts for upstream modules (`Data.Vec.Dependent`, `Data.Tree.AVL.Dependent`, `Data.Map.Dependent`, `Data.Nat.Dependent`, `Data.Nat.Dependent.Properties`, `Data.List.Thinning.Dependent`, `DHCore.Dep.Syntax`) so downstream self-host runs verify against linked proofs.
 * Installed proof directories (`--installed-proof-dir`) and native equation publication (`--publish-native-equation`) allow checking installed definitions that lack usable unfoldings while pinning exact fingerprints.
 * Set `DHCORE_SELFHOST_JOBS` (default `4`) to control parallel worker lanes.
@@ -285,7 +289,7 @@ import "dependent-math" Data.Algebra.Combinatory.Term.Dependent
 ```sh
 # 1. Full gate: -O0 and -O2 (-dcore-lint -dstg-lint), all kernel tests,
 #    compile-time tests, host tools, .ohs v26 and .dhs round-trips,
-#    combinators/BLC/LF, negative controls, TyVarTrap audit, 90-run self-host
+#    combinators/BLC/LF, negative controls, TyVarTrap audit, 91-run self-host
 scripts/check.sh full
 
 # 2. Fast -O0 gate for development iteration
