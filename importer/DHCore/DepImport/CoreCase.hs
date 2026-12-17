@@ -5,7 +5,6 @@
 module DHCore.DepImport.CoreCase (
     CaseApartness (..),
     closedEnumTagComparison,
-    closedPayloadTagGuard,
     completeRepeatedCases,
     eqSides,
     exactNominalCaseCo,
@@ -15,6 +14,7 @@ module DHCore.DepImport.CoreCase (
     isWiredCaseFailure,
     ordinaryCaseValue,
     ordinaryFailureCase,
+    payloadTagGuard,
     retainedTele,
     specialiseCaseDefault,
     specialiseUnitJoin,
@@ -70,8 +70,8 @@ closedEnumTagComparison expr = do
     (leftCase, leftTag, inner) <- nativeTagCase boolTy expr
     (rightCase, rightTag, result) <- nativeTagCase boolTy inner
     guard (leftTag /= rightTag)
-    (tag, tc, left) <- nativeTagOperand leftCase
-    (tag', tc', right) <- nativeTagOperand rightCase
+    (tag, tc, _, left) <- nativeTagOperand closed leftCase
+    (tag', tc', _, right) <- nativeTagOperand closed rightCase
     guard (tag == tag' && idType tag `eqType` idType tag')
     guard (wiredTagOp DataToTagSmallOp tag || wiredTagOp DataToTagLargeOp tag)
     guard (isEnumerationTyCon tc && not (isTypeDataTyCon tc))
@@ -80,6 +80,8 @@ closedEnumTagComparison expr = do
     guard (not (leftTag `elemVarSet` exprFreeVars right))
     pure (tc, tag, same, left, right)
   where
+    closed args _ = null args
+
     comparison leftTag rightTag result =
         case result of
             Core.Case
@@ -145,14 +147,14 @@ nativeTagComparisonOp leftTag rightTag e = do
     guard (lhs == leftTag && rhs == rightTag && all (tagCaseBinder intPrimTy) [lhs, rhs])
     pure op
 
--- | Read a saturated, lifted tag operand of closed kind Type.
-nativeTagOperand :: Core.CoreExpr -> Maybe (Id, TyCon, Core.CoreExpr)
-nativeTagOperand e = do
+-- | Read a lifted tag operand and retain the arguments of its type constructor.
+nativeTagOperand :: ([R.Type] -> Core.CoreExpr -> Bool) -> Core.CoreExpr -> Maybe (Id, TyCon, [R.Type], Core.CoreExpr)
+nativeTagOperand allowed e = do
     (Core.Var tag, [Core.Type levity, Core.Type t, value]) <- pure (Core.collectArgs e)
     guard (levity `eqType` liftedDataConTy)
-    (tc, []) <- splitTyConApp_maybe t
-    guard (isLiftedTypeKind (typeKind t) && not (Core.isTyCoArg value) && exprType value `eqType` t)
-    pure (tag, tc, value)
+    (tc, args) <- splitTyConApp_maybe t
+    guard (isLiftedTypeKind (typeKind t) && not (Core.isTyCoArg value) && allowed args value && exprType value `eqType` t)
+    pure (tag, tc, args, value)
 
 -- | Match both the wired-in primitive identity and its type.
 wiredTagOp :: PrimOp -> Id -> Bool
@@ -249,14 +251,14 @@ completeRepeatedCases expr = do
         pure decoded
 
 -- | Recognize the strict tag mismatch guard around a Bool result.
-closedPayloadTagGuard :: Core.CoreExpr -> Maybe (TyCon, Id, Core.CoreExpr, Core.CoreExpr, Core.CoreExpr, Core.CoreExpr)
-closedPayloadTagGuard expr = do
+payloadTagGuard :: Core.CoreExpr -> Maybe (TyCon, [R.Type], Id, Core.CoreExpr, Core.CoreExpr, Core.CoreExpr, Core.CoreExpr)
+payloadTagGuard expr = do
     ((leftCase, leftTag), (rightCase, rightTag), cmp, resultBinders, matched, different) <- enclosing <|> nested
-    (tag, tc, left) <- nativeTagOperand leftCase
-    (tag', tc', right) <- nativeTagOperand rightCase
+    (tag, tc, args, left) <- nativeTagOperand unrestrictedOperand leftCase
+    (tag', tc', args', right) <- nativeTagOperand unrestrictedOperand rightCase
+    guard (length args == tyConArity tc && length args' == tyConArity tc' && exprType left `eqType` exprType right)
     guard (tc == tc' && not (isEnumerationTyCon tc) && tag == tag' && idType tag `eqType` idType tag')
-    guard (wiredTagOp DataToTagSmallOp tag || wiredTagOp DataToTagLargeOp tag)
-    guard (all unrestrictedOperand [left, right])
+    guard (any (\op -> wiredTagOp op tag && wiredTagOp op tag') [DataToTagSmallOp, DataToTagLargeOp])
     op <- nativeTagComparisonOp leftTag rightTag cmp
     guard (wiredTagOp IntNeOp op)
     let binders = leftTag : rightTag : resultBinders
@@ -264,7 +266,7 @@ closedPayloadTagGuard expr = do
     guard (all isLocalId binders && length (nub binders) == length binders)
     guard (all (not . (`elemVarSet` arms)) binders)
     guard (not (leftTag `elemVarSet` exprFreeVars right))
-    pure (tc, tag, left, right, matched, different)
+    pure (tc, args, tag, left, right, matched, different)
   where
     enclosing = do
         (scrut, binders, matched, different) <- forwarded <|> direct
@@ -310,8 +312,8 @@ closedPayloadTagGuard expr = do
                 Just (scrut, binder, matched, different)
     resultCase _ = Nothing
 
-    unrestrictedOperand (Core.Var v) = Var.isNonCoVarId v && not (isJoinId v) && isManyTy (Var.idMult v)
-    unrestrictedOperand _ = False
+    unrestrictedOperand _ (Core.Var v) = Var.isNonCoVarId v && not (isJoinId v) && isManyTy (Var.idMult v)
+    unrestrictedOperand _ _ = False
 
 {- Note [Unboxed unit join arguments]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

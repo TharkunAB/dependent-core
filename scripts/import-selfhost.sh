@@ -471,15 +471,20 @@ run_pool() {
     '$fGenCatUnitUnitCat_$ccompSpec' '$ceqRefl' '$ceqSym' '$ceqTrans' bDecide boolDoubleNegElim boolExcludedMiddle \
     exponentialUnique subobjectClassifierUnique toposPowerObj heytingMeetDistributesOverJoin \
     propTrueOp1 propTrueOp2 propTrueOp withPropTrue
-  spawn_job run_check_module 37 "Data.NatMap.Dependent" 0 95 "$DEPENDENT_CONTAINERS/Data/NatMap/Dependent.hs"
+  # GHC gives the PosMap equality method a NatMap name with a generated suffix.
+  spawn_job run_check_module 37 "Data.NatMap.Dependent" 0 107 "$DEPENDENT_CONTAINERS/Data/NatMap/Dependent.hs" --show-assumptions \
+    '$fEqNatMap_$c==1' '$fEqPosMap_$c/=' '$fEqPosMap' '$fEqNatMap_$c==' '$fEqNatMap_$c/=' '$fEqNatMap'
   # GHC gives the PosSet equality method a NatSet name with a generated suffix.
   # Check the raw row log for this method after a compiler update.
   spawn_job run_check_module 38 "Data.NatSet.Dependent" 0 47 "$DEPENDENT_CONTAINERS/Data/NatSet/Dependent.hs" \
     '$fEqNatSet_$c==1'
   spawn_job run_check_module 39 "Data.Tree.Dependent" 0 40 "$DEPENDENT_CONTAINERS/Data/Tree/Dependent.hs" '$fEqTree_$c=='
-  spawn_job run_check_module 40 "Data.Trie.Dependent" 0 49 "$DEPENDENT_CONTAINERS/Data/Trie/Dependent.hs" \
-    '$fEqBal_$c==' '$fEqBal_$c/=' balLeft balRight
-  spawn_job run_check_module 41 "Data.Tree.BST.Dependent" 0 30 "$DEPENDENT_CONTAINERS/Data/Tree/BST/Dependent.hs"
+  spawn_job run_check_module 40 "Data.Trie.Dependent" 0 61 "$DEPENDENT_CONTAINERS/Data/Trie/Dependent.hs" --show-assumptions \
+    '$fEqBal_$c==' '$fEqBal_$c/=' balLeft balRight \
+    '$fEqChildMap_$c==' '$fEqChildMap_$c/=' '$fEqChildMap' \
+    '$fEqTrie+$fEqTrie_$c==+$fEqTrie_$c/=' '$fEqTrie' '$fEqTrie_$c==' '$fEqTrie_$c/='
+  spawn_job run_check_module 41 "Data.Tree.BST.Dependent" 0 36 "$DEPENDENT_CONTAINERS/Data/Tree/BST/Dependent.hs" --show-assumptions \
+    '$fEqExt_$c==' '$fEqExt_$c/=' '$fEqExt' '$fEqPlainBST_$c==' '$fEqPlainBST_$c/=' '$fEqPlainBST'
   spawn_job run_check_module 42 "Data.Tree.AVL.Dependent" 0 21 "$DEPENDENT_CONTAINERS/Data/Tree/AVL/Dependent.hs"
   # dependent-libraries@606589f (ef42e6e) indexed RNode/BNode directly (22 -> 15; 0 failed).
   spawn_job run_check_module 43 "Data.Tree.RedBlack.Dependent" 0 15 "$DEPENDENT_CONTAINERS/Data/Tree/RedBlack/Dependent.hs"

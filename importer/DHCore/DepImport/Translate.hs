@@ -53,7 +53,7 @@ import DHCore.Dep.Syntax (Arg (..), CloseCoSlot (..), CloseCoTarget (..), Co (..
 import DHCore.Dep.Syntax qualified as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import DHCore.Dep.Typing qualified as D
-import DHCore.DepImport.CoreCase (CaseApartness (..), closedEnumTagComparison, closedPayloadTagGuard, completeRepeatedCases, eqSides, exactNominalCaseCo, findAlt, indexedFailureJoin, isUnitToken, isWiredCaseFailure, ordinaryCaseValue, ordinaryFailureCase, retainedTele, specialiseCaseDefault, specialiseUnitJoin, stripUnitJumps, unitJoin, varUsedInTypes, wiredTagOp)
+import DHCore.DepImport.CoreCase (CaseApartness (..), closedEnumTagComparison, completeRepeatedCases, eqSides, exactNominalCaseCo, findAlt, indexedFailureJoin, isUnitToken, isWiredCaseFailure, ordinaryCaseValue, ordinaryFailureCase, payloadTagGuard, retainedTele, specialiseCaseDefault, specialiseUnitJoin, stripUnitJumps, unitJoin, varUsedInTypes, wiredTagOp)
 import DHCore.DepImport.CoreDependencies (declTypesFor, exprAllVarNames, exprCoRuleTyCons, exprCoTyCons, exprGlobalIds, exprTyCons, maskSubst, orderBindsForSlots, pinnedSourceDefs, splitRecBinds, typeSlotRefs, unmasked)
 import DHCore.DepImport.Family qualified as Fam
 import DHCore.DepImport.KernelTerm (betaChain, bridgeCastKind, bridgeCastTy, bridgeCastTyWith, bridgeConArgsWith, bridgeConCoProofs, chainTrans, checkedCodomainApplication, hasSharedWrapperSpine, joinCall, joinCallWith, joinTys, mkFieldSlots, nat, rebuildAppSpine, separateNormalForms, shiftByE, shiftByTy, shiftCoN, shiftEN, shiftFrameOne, shiftTyN, splitAppSpine, splitCallArgs, stepTy, whnfCo, whnfCoWith, wrapAppLams)
@@ -104,7 +104,7 @@ import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity, eqTypes)
 import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import GHC.Core.TyCo.Rep qualified as R
 import GHC.Core.TyCo.Subst qualified as TySubst
-import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, isUnboxedSumTyCon, isUnboxedTupleTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (FamTyConFlav (ClosedTypeFamilyTyCon, OpenTypeFamilyTyCon), TyCon, closedFamilyTyConCoAxiom_maybe, famTyConFlav_maybe, isAlgTyCon, isClassTyCon, isCoinductiveTyCon, isEnumerationTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, isUnboxedSumTyCon, isUnboxedTupleTyCon, isVanillaAlgTyCon, newTyConCo_maybe, tyConArity, tyConBinders, tyConDataCons, tyConKind, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isConstraintLikeKind, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, mkAppTy, mkCastTy, mkTyConApp, newTyConInstRhs, splitAppTys, splitForAllTyCoVars, splitTyConApp_maybe, tcIsLiftedTypeKind, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, applyTypeToArgs, applyTypeToArgs_maybe, exprType, mkCastMCo)
 import GHC.Data.FastString (FastString, fsLit)
@@ -11214,8 +11214,8 @@ trExpr env expr = case expr of
     Core.Case scrut b resTy alts
         | Just (tc, tag, same, left, right) <- closedEnumTagComparison expr ->
             trClosedEnumTagComparison env tc tag same left right
-        | Just (tc, tag, left, right, matched, different) <- closedPayloadTagGuard expr ->
-            trClosedPayloadTagGuard env tc tag left right matched different
+        | Just (tc, args, tag, left, right, matched, different) <- payloadTagGuard expr ->
+            trPayloadTagGuard env tc args tag left right matched different
         | Just complete <- completeRepeatedCases expr ->
             trExpr env complete
         | Just field <- liftedSoloField (idType b) -> trSoloCase env field scrut b resTy alts
@@ -11670,8 +11670,8 @@ trClosedEnumTagComparison env tc tag same left right = do
     let row i = ECase TMultMany b r [if (i == j) == same then yes else no | j <- tags]
     pure (ECase TMultMany a r (map row tags))
 
-{- Note [Closed datatype tag guards]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+{- Note [Datatype tag guards]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 See Note [Generating Eq instances] in GHC.Tc.Deriv.Generate. The guard
 forces the left operand, then the right operand, before comparing their
 tags. On unequal tags the simplified guard returns False for equality or
@@ -11689,48 +11689,64 @@ equal-tag alternative.
 Check the live constructor order and field slots before using the kernel
 declaration. Select the primop that fits the target as specified by DTT3
 in Note [DataToTag overview] in GHC.Tc.Instance.Class.
+
+Both operands must have the same applied type. For a parameterized
+datatype, accept only ordinary lifted type parameters. Instantiate each
+alternative with the actual arguments in reverse binder order. Under
+the left fields, shift the arguments for the right case together with
+its scrutinee. A field can refer to an outer type variable even though
+the comparison does not inspect that field.
 -}
 
--- | Translate a checked Bool guard on a closed datatype with lazy fields.
-trClosedPayloadTagGuard :: [Bnd] -> TyCon -> Id -> Core.CoreExpr -> Core.CoreExpr -> Core.CoreExpr -> Core.CoreExpr -> M Expr
-trClosedPayloadTagGuard env tc tag left right matched different = do
+-- | Translate a checked Bool guard on a datatype with lazy fields.
+trPayloadTagGuard :: [Bnd] -> TyCon -> [R.Type] -> Id -> Core.CoreExpr -> Core.CoreExpr -> Core.CoreExpr -> Core.CoreExpr -> M Expr
+trPayloadTagGuard env tc args tag left right matched different = do
     let constructors = tyConDataCons tc
         tags = map dataConTag constructors
         size = length constructors
+        mask = maskOf tc args
     limit <- M (\s -> Right (maxSmallTag (stLiteralBounds s), s))
     unless
         ( isAlgTyCon tc
             && not (isNewTyCon tc || isClassTyCon tc || isCoinductiveTyCon tc || isTypeDataTyCon tc)
-            && null (tyConTyVars tc)
+            && (null args || isVanillaAlgTyCon tc)
+            && length args == length (tyConTyVars tc)
+            && all ((`eqType` liftedTypeKind) . tyVarKind) (tyConTyVars tc)
+            && all ((`eqType` liftedTypeKind) . typeKind) args
+            && all isNothing mask
             && size >= 2
             && any ((> 0) . dataConSourceArity) constructors
             && tags == [1 .. size]
             && all lazyLayout constructors
             && maybe False (\bound -> wiredTagOp (if size <= bound then DataToTagSmallOp else DataToTagLargeOp) tag) limit
         )
-        $ failM ("unsupported closed datatype tag table: " ++ pp tc)
-    (d, declSlots) <- tyConInfoMasked tc []
+        $ failM ("unsupported datatype tag table: " ++ pp tc)
+    (d, declSlots) <- tyConInfoMasked tc mask
     decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
-    live <- trDeclMasked tc [] []
+    live <- trDeclMasked tc mask declSlots
     slots <- case (decl, live) of
-        (Just cached, MkDecl [] cons)
+        (Just cached, MkDecl ks cons)
             | null declSlots
+            , ks == replicate (length args) kType
             , cached == live
             , length cons == size
             , and (zipWith slotsMatch constructors cons) ->
                 pure (zip constructors cons)
-        _ -> failM ("closed datatype tag table differs from the kernel declaration: " ++ pp tc)
+        _ -> failM ("datatype tag table differs from the kernel declaration: " ++ pp tc)
+    ts <- mapM (trTy env) args
     a <- trExpr env left
     b <- trExpr env right
     r <- trTy env boolTy
     yes <- workerApp env trueDataCon [] []
     no <- workerApp env falseDataCon [] []
-    let arm (dc, MkCon fields) scope =
-            defaultAlt scope dc fields (galtTy fields (slotFieldPis TMultMany fields []) [] r)
+    let argEnv = Syn.tyArgs (revTys ts)
+        arm params (dc, MkCon fields) scope =
+            defaultAlt scope dc fields (galtTy fields (slotFieldPis TMultMany fields params) params r)
         open fields e = foldr (const (shiftE Zero)) e fields
-    rows <- forM slots $ \entry@(dc, MkCon fields) -> arm entry env $ \scope -> do
+    rows <- forM slots $ \entry@(dc, MkCon fields) -> arm argEnv entry env $ \scope -> do
+        let inner = foldr (const (shiftArgs Zero)) argEnv fields
         columns <- forM slots $ \column@(other, MkCon otherFields) ->
-            arm column scope $ \_ -> pure (open fields (open otherFields (if dc == other then yes else no)))
+            arm inner column scope $ \_ -> pure (open fields (open otherFields (if dc == other then yes else no)))
         pure (ECase TMultMany (open fields b) r columns)
     different' <- trExprAt env boolTy different
     matched' <- trExprAt env boolTy matched
@@ -11739,7 +11755,8 @@ trClosedPayloadTagGuard env tc tag left right matched different = do
     lazyLayout dc =
         isVanillaDataCon dc
             && not (retainedTele dc)
-            && null (dataConUserTyVars dc)
+            && dataConUserTyVars dc == dataConUnivTyVars dc
+            && length (dataConUnivTyVars dc) == length args
             && dataConTyCon dc == tc
             && length source == dataConSourceArity dc
             && length worker == length source
