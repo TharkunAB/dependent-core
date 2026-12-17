@@ -393,7 +393,8 @@ run_pool() {
   spawn_job run_check_module 7 "Data.Nat.Dependent" 0 45 "$DEPENDENT_BASE/Data/Nat/Dependent.hs" --show-assumptions \
     '$fEqNat_$c==' '$fNumNat3' '$fNumNat5' '$fNumNat7' '$fNumNat9' '$fNumNat13' '$fNumNat15' '$fNumNat17' '$fNumNat19' \
     '$fShowNat_$cshowsPrec' '$fShowLE_$cshowsPrec'
-  spawn_job run_check_module 8 "Data.Decision" 0 32 "$DEPENDENT_BASE/Data/Decision.hs"
+  spawn_job run_check_module 8 "Data.Decision" 0 34 "$DEPENDENT_BASE/Data/Decision.hs" \
+    --show-assumptions eqNatSoundLocal '$fDecEqNat_$cdecEq' --check-only '$fDecEqNat'
   spawn_job run_check_module 9 "Data.Fin.Dependent" 0 8 "$DEPENDENT_BASE/Data/Fin/Dependent.hs"
   spawn_job run_check_module 10 "Data.Vec.Dependent" 0 30 "$DEPENDENT_BASE/Data/Vec/Dependent.hs" --show-assumptions \
     '$fShowVec_$cshowsPrec' mkFinVec
