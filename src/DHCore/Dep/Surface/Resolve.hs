@@ -96,6 +96,7 @@ module DHCore.Dep.Surface.Resolve (
     resRCos (..),
     resRArg (..),
     resRArgs (..),
+    surfaceSubMultHead (..),
     resSubMultCo (..),
     resSizeOrdEv (..),
     resSizeSubEv (..),
@@ -160,6 +161,7 @@ import DHCore.Dep.Syntax (
     tConSpine (..),
     termRepl (..),
     tyArgs (..),
+    typeHeadLifted (..),
     typeRepl (..),
  )
 import Data.Nat.Dependent (Nat (..))
@@ -1930,10 +1932,44 @@ resRArgs env (a : as) = case resRArg env a of
         ElabErr err -> ElabErr err
         ElabOk as' -> ElabOk (a' : as')
 
+-- | Recover a shorthand arrow classifier. The domain uses the right
+-- endpoint of its witness because the domain is contravariant.
+surfaceSubMultHead :: Bool -> SubMultCo -> Ty
+surfaceSubMultHead _ (SMCoRefl t) = surfaceHeadOf t
+surfaceSubMultHead False (SMCoTrans left _) = surfaceSubMultHead False left
+surfaceSubMultHead True (SMCoTrans _ right) = surfaceSubMultHead True right
+surfaceSubMultHead _ _ = typeHeadLifted
+
 resSubMultCo :: ResEnv -> SSubMultCo -> ElabResult SubMultCo
 resSubMultCo env (SSMCoRefl st) = case resTy env st of
     ElabErr err -> ElabErr err
     ElabOk t -> ElabOk (SMCoRefl t)
+resSubMultCo env (SSMCoOneHead tm smf smp sh1 sh2 sa sb) = case resTy env smf of
+    ElabErr err -> ElabErr err
+    ElabOk mf -> case resTy env smp of
+        ElabErr err -> ElabErr err
+        ElabOk mp -> case resTy env sh1 of
+            ElabErr err -> ElabErr err
+            ElabOk h1 -> case resTy env sh2 of
+                ElabErr err -> ElabErr err
+                ElabOk h2 -> case resTy env sa of
+                    ElabErr err -> ElabErr err
+                    ElabOk a -> case resTy env sb of
+                        ElabErr err -> ElabErr err
+                        ElabOk b -> ElabOk (SMCoOne tm mf mp h1 h2 a b)
+resSubMultCo env (SSMCoArrHead tm smf smp sh1 sh2 sa sb) = case resTy env smf of
+    ElabErr err -> ElabErr err
+    ElabOk mf -> case resTy env smp of
+        ElabErr err -> ElabErr err
+        ElabOk mp -> case resTy env sh1 of
+            ElabErr err -> ElabErr err
+            ElabOk h1 -> case resTy env sh2 of
+                ElabErr err -> ElabErr err
+                ElabOk h2 -> case resSubMultCo env sa of
+                    ElabErr err -> ElabErr err
+                    ElabOk a -> case resSubMultCo env sb of
+                        ElabErr err -> ElabErr err
+                        ElabOk b -> ElabOk (SMCoArr tm mf mp h1 h2 a b)
 resSubMultCo env (SSMCoOne smf sw sa sb) = case resTy env smf of
     ElabErr err -> ElabErr err
     ElabOk mf -> case resTy env sw of
@@ -1942,7 +1978,7 @@ resSubMultCo env (SSMCoOne smf sw sa sb) = case resTy env smf of
             ElabErr err -> ElabErr err
             ElabOk a -> case resTy env sb of
                 ElabErr err -> ElabErr err
-                ElabOk b -> ElabOk (SMCoOne ModeP mf w a b)
+                ElabOk b -> ElabOk (SMCoOne ModeP mf w (surfaceHeadOf a) (surfaceHeadOf b) a b)
 resSubMultCo env (SSMCoArr smf smp sc1 sc2) = case resTy env smf of
     ElabErr err -> ElabErr err
     ElabOk mf -> case resTy env smp of
@@ -1951,7 +1987,7 @@ resSubMultCo env (SSMCoArr smf smp sc1 sc2) = case resTy env smf of
             ElabErr err -> ElabErr err
             ElabOk c1 -> case resSubMultCo env sc2 of
                 ElabErr err -> ElabErr err
-                ElabOk c2 -> ElabOk (SMCoArr ModeP mf mp c1 c2)
+                ElabOk c2 -> ElabOk (SMCoArr ModeP mf mp (surfaceSubMultHead True c1) (surfaceSubMultHead False c2) c1 c2)
 resSubMultCo env (SSMCoAll smf nm sk sc) = case resTy env smf of
     ElabErr err -> ElabErr err
     ElabOk mf -> case resKind env sk of
@@ -1979,7 +2015,7 @@ resSubMultCo env (SSMCoOneMode tm smf sw sa sb) = case resTy env smf of
             ElabErr err -> ElabErr err
             ElabOk a -> case resTy env sb of
                 ElabErr err -> ElabErr err
-                ElabOk b -> ElabOk (SMCoOne tm mf w a b)
+                ElabOk b -> ElabOk (SMCoOne tm mf w (surfaceHeadOf a) (surfaceHeadOf b) a b)
 resSubMultCo env (SSMCoArrMode tm smf smp sc1 sc2) = case resTy env smf of
     ElabErr err -> ElabErr err
     ElabOk mf -> case resTy env smp of
@@ -1988,7 +2024,7 @@ resSubMultCo env (SSMCoArrMode tm smf smp sc1 sc2) = case resTy env smf of
             ElabErr err -> ElabErr err
             ElabOk c1 -> case resSubMultCo env sc2 of
                 ElabErr err -> ElabErr err
-                ElabOk c2 -> ElabOk (SMCoArr tm mf mp c1 c2)
+                ElabOk c2 -> ElabOk (SMCoArr tm mf mp (surfaceSubMultHead True c1) (surfaceSubMultHead False c2) c1 c2)
 resSubMultCo env (SSMCoAllMode tm smf nm sk sc) = case resTy env smf of
     ElabErr err -> ElabErr err
     ElabOk mf -> case resKind env sk of

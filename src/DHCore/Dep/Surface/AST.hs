@@ -595,6 +595,8 @@ data SSubMultCo
     | SSMCoArrMode TermMode STy STy SSubMultCo SSubMultCo
     | SSMCoAllMode TermMode STy Name SKind SSubMultCo
     | SSMCoPiMode TermMode RetVis STy Name STy SSubMultCo
+    | SSMCoOneHead TermMode STy STy STy STy STy STy
+    | SSMCoArrHead TermMode STy STy STy STy SSubMultCo SSubMultCo
     deriving (Eq, Show)
 
 -- | Surface zero-bit size ordering evidence.

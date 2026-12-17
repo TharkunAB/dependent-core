@@ -74,7 +74,6 @@ import DHCore.Dep.Syntax (
     substParamsD,
     substParamsKindD,
     substTy,
-    tArrLifted,
     tConApp,
     tConSpine,
     termRepl,
@@ -317,6 +316,8 @@ coKeywords =
         , "smRefl"
         , "smOne"
         , "smArr"
+        , "smOneHead"
+        , "smArrHead"
         , "smAll"
         , "smPi"
         , "smTrans"
@@ -727,8 +728,8 @@ inferRCoRhs env sc e = \case
 inferSubMultCoLhs :: SubMultCo -> Maybe Ty
 inferSubMultCoLhs = \case
     SMCoRefl t -> Just t
-    SMCoOne tm mf _ a b -> Just (tArrLifted tm mf TMultOne a b)
-    SMCoArr tm mf mp sc1 sc2 -> tArrLifted tm mf mp <$> inferSubMultCoRhs sc1 <*> inferSubMultCoLhs sc2
+    SMCoOne tm mf _ ha hb a b -> Just (TArr tm mf TMultOne ha hb a b)
+    SMCoArr tm mf mp ha hb sc1 sc2 -> TArr tm mf mp ha hb <$> inferSubMultCoRhs sc1 <*> inferSubMultCoLhs sc2
     SMCoAll tm mf k sc -> TAll tm mf k <$> inferSubMultCoLhs sc
     SMCoPi tm vis mp a sc -> TPi tm vis mp a <$> inferSubMultCoLhs sc
     SMCoTrans sc1 _ -> inferSubMultCoLhs sc1
@@ -736,8 +737,8 @@ inferSubMultCoLhs = \case
 inferSubMultCoRhs :: SubMultCo -> Maybe Ty
 inferSubMultCoRhs = \case
     SMCoRefl t -> Just t
-    SMCoOne tm mf w a b -> Just (tArrLifted tm mf w a b)
-    SMCoArr tm mf mp sc1 sc2 -> tArrLifted tm mf mp <$> inferSubMultCoLhs sc1 <*> inferSubMultCoRhs sc2
+    SMCoOne tm mf w ha hb a b -> Just (TArr tm mf w ha hb a b)
+    SMCoArr tm mf mp ha hb sc1 sc2 -> TArr tm mf mp ha hb <$> inferSubMultCoLhs sc1 <*> inferSubMultCoRhs sc2
     SMCoAll tm mf k sc -> TAll tm mf k <$> inferSubMultCoRhs sc
     SMCoPi tm vis mp a sc -> TPi tm vis mp a <$> inferSubMultCoRhs sc
     SMCoTrans _ sc2 -> inferSubMultCoRhs sc2
@@ -1833,20 +1834,24 @@ renderRCoAtom env sc = \case
 renderSubMultCo :: RenderEnv -> Scope -> SubMultCo -> Either String String
 renderSubMultCo env sc = \case
     SMCoRefl t -> ("smRefl " ++) <$> renderTyAtom env sc t
-    SMCoOne tm mf w a b -> do
+    SMCoOne tm mf w ha hb a b -> do
         let tmStr = renderModeTag tm
         smf <- renderTyAtom env sc mf
         sw <- renderTyAtom env sc w
+        sha <- renderTyAtom env sc ha
+        shb <- renderTyAtom env sc hb
         sa <- renderTyAtom env sc a
         sb <- renderTyAtom env sc b
-        Right ("smOne " ++ tmStr ++ unwords [smf, sw, sa, sb])
-    SMCoArr tm mf mp sc1 sc2 -> do
+        Right ("smOneHead " ++ tmStr ++ unwords [smf, sw, sha, shb, sa, sb])
+    SMCoArr tm mf mp ha hb sc1 sc2 -> do
         let tmStr = renderModeTag tm
         smf <- renderTyAtom env sc mf
         smp <- renderTyAtom env sc mp
+        sha <- renderTyAtom env sc ha
+        shb <- renderTyAtom env sc hb
         s1 <- renderSubMultCoAtom env sc sc1
         s2 <- renderSubMultCoAtom env sc sc2
-        Right ("smArr " ++ tmStr ++ unwords [smf, smp, s1, s2])
+        Right ("smArrHead " ++ tmStr ++ unwords [smf, smp, sha, shb, s1, s2])
     SMCoAll tm mf k body -> do
         let nm = freshLocal "a" sc
             tmStr = renderModeTag tm

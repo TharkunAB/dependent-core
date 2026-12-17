@@ -793,10 +793,12 @@ kwLamMultCo = bl : ba : bm : bM : bu : bl : bt : bC : bo : []
 kwLamRMultCo = bl : ba : bm : bR : bM : bu : bl : bt : bC : bo : []
 kwLetMultCo = bl : be : bt : bM : bu : bl : bt : bC : bo : []
 
-kwSMRefl, kwSMOne, kwSMArr, kwSMAll, kwSMPi, kwSMTrans :: List Binary
+kwSMRefl, kwSMOne, kwSMArr, kwSMOneHead, kwSMArrHead, kwSMAll, kwSMPi, kwSMTrans :: List Binary
 kwSMRefl = bs : bm : bR : be : bf : bl : []
 kwSMOne = bs : bm : bO : bn : be : []
 kwSMArr = bs : bm : bA : br : br : []
+kwSMOneHead = bs : bm : bO : bn : be : bH : be : ba : bd : []
+kwSMArrHead = bs : bm : bA : br : br : bH : be : ba : bd : []
 kwSMAll = bs : bm : bA : bl : bl : []
 kwSMPi = bs : bm : bP : bi : []
 kwSMTrans = bs : bm : bT : br : ba : bn : bs : []
@@ -3729,6 +3731,34 @@ parseSubMultCo (Succ f) (TokLower nm : ts)
     | isKw kwSMRefl nm = case parseTyAtom f ts of
         ParseErr err -> ParseErr err
         ParseOk (MkStep t ts1) -> ParseOk (MkStep (SSMCoRefl t) ts1)
+    | isKw kwSMOneHead nm = case parseModeDefaultP ts of
+        MkStep tm ts0 -> case parseTyAtom f ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep mf ts1) -> case parseTyAtom f ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep mp ts2) -> case parseTyAtom f ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep h1 ts3) -> case parseTyAtom f ts3 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep h2 ts4) -> case parseTyAtom f ts4 of
+                            ParseErr err -> ParseErr err
+                            ParseOk (MkStep a ts5) -> case parseTyAtom f ts5 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep b ts6) -> ParseOk (MkStep (SSMCoOneHead tm mf mp h1 h2 a b) ts6)
+    | isKw kwSMArrHead nm = case parseModeDefaultP ts of
+        MkStep tm ts0 -> case parseTyAtom f ts0 of
+            ParseErr err -> ParseErr err
+            ParseOk (MkStep mf ts1) -> case parseTyAtom f ts1 of
+                ParseErr err -> ParseErr err
+                ParseOk (MkStep mp ts2) -> case parseTyAtom f ts2 of
+                    ParseErr err -> ParseErr err
+                    ParseOk (MkStep h1 ts3) -> case parseTyAtom f ts3 of
+                        ParseErr err -> ParseErr err
+                        ParseOk (MkStep h2 ts4) -> case parseSubMultCoAtom f ts4 of
+                            ParseErr err -> ParseErr err
+                            ParseOk (MkStep a ts5) -> case parseSubMultCoAtom f ts5 of
+                                ParseErr err -> ParseErr err
+                                ParseOk (MkStep b ts6) -> ParseOk (MkStep (SSMCoArrHead tm mf mp h1 h2 a b) ts6)
     | isKw kwSMOne nm = case parseOptMode ts of
         MkStep om ts0 -> case parseTyAtom f ts0 of
             ParseErr err -> ParseErr err
