@@ -89,6 +89,65 @@ scripts/import-dep.sh importer/examples/DepTag.hs 0 2
 scripts/import-selfhost.sh
 ```
 
+### Preview and recheck one module
+
+```sh
+scripts/dev-import.sh preview importer/examples/OpaqueDependency.hs
+scripts/dev-import.sh watch importer/examples/OpaqueDependency.hs
+```
+
+`preview` translates the input and reports provisional assumption names.
+It skips the kernel checks on the target and its dependencies.
+`watch` starts with a full check of the target and its supplied proofs.
+After each `READY`, edit the source and enter `check`, `preview` or `quit`.
+Each request reloads the input. A check can reuse results from the last
+successful check in this process. A preview never updates that cache.
+An error keeps the previous cache. Only a successful check clears the
+error for the exit status. For a batch job, pipe commands to the script.
+
+```sh
+printf 'preview\ncheck\nquit\n' | scripts/dev-import.sh watch importer/examples/OpaqueDependency.hs
+```
+
+The first invocation builds the development tool at `-O2`. Later
+invocations use GHC's recompilation check. Input profiles default to
+`-O0`. Use a separate `DHCORE_BUILD_DIR` for concurrent runs. To seed an
+empty tool cache, set `previous` to a completed build with the same GHC,
+library sources and flags. Copy its objects without the other executable's
+`Main`. Omit this step if the inputs differ.
+
+```sh
+cache=$(scripts/dev-import.sh --print-cache)
+mkdir -p "$cache/O2"
+rsync -a --exclude '/Main.*' "$previous/O2/" "$cache/O2/"
+```
+
+For `Step`, use the matching `-O0` Thinning and Syntax proofs with their
+installed term proofs and pins. Set `thinning` and `syntax` to the two
+proof directories. Reissue proofs after editing a provider. The importer
+checks exported names for missing rows. It cannot detect a changed body
+with the same type. See [Note on stale artifacts](importer/DHCoreHost/GhcExport.hs).
+
+```sh
+scripts/dev-import.sh preview -O0 \
+  --dep "$thinning/Data.List.Thinning.Dependent.ohs" \
+  --dep "$syntax/DHCore.Dep.Syntax.ohs" --installed-proof-dir "$syntax" \
+  --baseline "$previous/import-selfhost/logs/070.log" \
+  --overlay "$links" --overlay "$assumptions" src/DHCore/Dep/Step.hs
+```
+
+The comparison flags are optional. Use a matching verified
+`--show-assumptions` log for `--baseline`. Each `--overlay` takes a tab-separated
+table such as `links.tsv` or `assumptions.tsv` from that run. It replaces
+only this module and profile, then counts distinct module and assumption
+name pairs across the table. Slot renumbering does not change the count.
+
+Use only reports that end in `SUMMARY`. `DEV-ROOTS` counts the distinct
+assumptions used by the module. `ADDED` and `REMOVED` identify caller and
+assumption pairs. Inspect `UNAVAILABLE` first. A missing caller can reduce
+the count without discharging any proof. These commands do not publish
+artifacts. Run the full gate for verification.
+
 ### Kernel feedback at `-O0`
 
 ```sh
