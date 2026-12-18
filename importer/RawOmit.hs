@@ -2,16 +2,17 @@
 module RawOmit (run) where
 
 import Control.Monad (unless)
+import DHCore.DepImport.CoreCase (isWiredCaseFailure)
 import DHCoreHost.GhcExport (omitBind)
 import GHC.Builtin.WiredIn.Prim (intPrimTy)
-import GHC.Builtin.WiredIn.Types (boolTy, manyDataConTy, trueDataCon)
+import GHC.Builtin.WiredIn.Types (boolTy, manyDataConTy, trueDataCon, unitTy)
 import qualified GHC.Core as Core
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.FVs (exprFreeVars)
 import GHC.Core.Make (mkRuntimeErrorApp, pAT_ERROR_ID)
 import GHC.Core.TyCo.Rep (mkVisFunTyManyU)
 import GHC.Data.FastString (fsLit)
-import GHC.Types.Id (asJoinId, mkSysLocal)
+import GHC.Types.Id (asJoinId, idType, mkSysLocal, setIdType)
 import GHC.Types.Literal (mkLitIntUnchecked)
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
 import GHC.Types.Var.Set (elemVarSet)
@@ -32,6 +33,7 @@ run = do
         fallback = Core.Alt Core.DEFAULT [] yes
         yes = Core.Var (dataConWorkId trueDataCon)
         failure = Core.Case (mkRuntimeErrorApp pAT_ERROR_ID boolTy "omitted arm") dead boolTy []
+        sentinel v = Core.Case (mkRuntimeErrorApp v unitTy "omitted arm") (setIdType dead unitTy) boolTy []
         fakeFailure = Core.Case (Core.Var fake) dead boolTy []
         jump = Core.App (Core.Var join) yes
         arm = Core.Alt zero []
@@ -42,6 +44,12 @@ run = do
             _ -> error "expected one nonrecursive Core binding"
         tags (Core.Case _ _ _ alts) = [tag | Core.Alt tag _ _ <- alts]
         tags _ = error "expected Core case"
+    unless (isWiredCaseFailure boolTy (sentinel pAT_ERROR_ID)) $
+        fail "expected a wired match failure"
+    unless (not (isWiredCaseFailure boolTy (sentinel (setIdType fake (idType pAT_ERROR_ID))))) $
+        fail "failure recognition accepted a local Id with the same spelling and type"
+    unless (not (isWiredCaseFailure boolTy (sentinel (setIdType pAT_ERROR_ID boolTy)))) $
+        fail "failure recognition accepted a wired Id with a different type"
     unless (tags (omit (select [fallback, arm failure])) == [Core.DEFAULT, zero]) $
         fail "omission extended DEFAULT to an explicitly matched literal"
     unless (tags (omit (select [arm failure])) == []) $

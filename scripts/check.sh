@@ -502,10 +502,36 @@ check_dep_nominal_default() {
     grep -q '^LOCAL ASSUMPTIONS sameEndpoint: none$' <<<"$result" &&
     grep -q '^OK   sameEndpoint: the kernel rejects the changed binding$' <<<"$result" &&
     grep -q '^SKIP missingEndpoint .*free or imported variable: patError' <<<"$result" &&
-    grep -q '^1 checked, 0 failed, 1 outside the subset$' <<<"$result"; then
+    grep -q '^OK   appliedEndpoint ::' <<<"$result" &&
+    grep -q '^LOCAL ASSUMPTIONS appliedEndpoint: none$' <<<"$result" &&
+    grep -q '^OK   appliedEndpoint: the kernel rejects the changed binding$' <<<"$result" &&
+    grep -q '^SKIP missingAppliedEndpoint .*free or imported variable: patError' <<<"$result" &&
+    grep -q '^2 checked, 0 failed, 2 outside the subset$' <<<"$result"; then
     echo "PASS DepNominalDefault.hs"
   else
     echo "FAIL DepNominalDefault.hs"
+    echo "$result"
+    exit 1
+  fi
+  echo "=== DepAppliedIndex.hs at -O0 ==="
+  result=$("$build_dir/dhcore-import-dep" --no-eval --show-assumptions "$ohs_libdir" \
+    "$build_dir/import-dep-out/DepAppliedIndex-O0" 0 "$ROOT/importer/examples/DepAppliedIndex.hs" both)
+  local name
+  for name in plain nonempty; do
+    if ! grep -q "^OK   $name ::" <<<"$result" ||
+      ! grep -q "^LOCAL ASSUMPTIONS $name: none$" <<<"$result" ||
+      ! grep -q "^OK   $name: the kernel rejects the changed binding$" <<<"$result"; then
+      echo "FAIL DepAppliedIndex.hs ($name)"
+      echo "$result"
+      exit 1
+    fi
+  done
+  if grep -q '^SKIP missingOver .*free or imported variable: patError' <<<"$result" &&
+    grep -q '^SKIP missingMatched .*free or imported variable: patError' <<<"$result" &&
+    grep -q '^4 checked, 0 failed, 2 outside the subset$' <<<"$result"; then
+    echo "PASS DepAppliedIndex.hs"
+  else
+    echo "FAIL DepAppliedIndex.hs"
     echo "$result"
     exit 1
   fi

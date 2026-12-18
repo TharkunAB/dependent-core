@@ -531,6 +531,7 @@ the failure as a value or relax the demand on either scrutinee.
 data CaseApartness
     = InferApartness
     | FailureDefault [Var]
+    | AppliedFailureDefault [Var]
     | RetainedFailureDefault
     | FailureJoin [(DataCon, Int)] [(DataCon, (Var, Core.CoreExpr, Id, Core.CoreAlt))]
     | FailureJoinInner Var [(DataCon, Int)]

@@ -2,7 +2,7 @@
 {-# LANGUAGE GADTs #-}
 {-# OPTIONS_GHC -Wno-incomplete-patterns #-}
 
-module DepNominalDefault (Endpoint (..), Tag (..), sameEndpoint, missingEndpoint) where
+module DepNominalDefault (Endpoint (..), Tag (..), sameEndpoint, missingEndpoint, appliedEndpoint, missingAppliedEndpoint) where
 
 import Data.Type.Equality ((:~:) (Refl))
 
@@ -39,3 +39,28 @@ missingEndpoint x y = case x of
     B _ -> case y of
         B _ -> Refl
 {-# NOINLINE missingEndpoint #-}
+
+-- | The inner case scrutinizes an application with the same tag.
+appliedEndpoint :: Endpoint tag a -> (Bool -> Endpoint tag b) -> a :~: b
+appliedEndpoint x next = case x of
+    A0 _ -> case next True of
+        A0 _ -> Refl
+        A1 _ -> Refl
+    A1 _ -> case next False of
+        A0 _ -> Refl
+        A1 _ -> Refl
+    B _ -> case next True of
+        B _ -> Refl
+{-# NOINLINE appliedEndpoint #-}
+
+-- | The application can return A1 in the first arm.
+missingAppliedEndpoint :: Endpoint tag a -> (Bool -> Endpoint tag b) -> a :~: b
+missingAppliedEndpoint x next = case x of
+    A0 _ -> case next True of
+        A0 _ -> Refl
+    A1 _ -> case next False of
+        A0 _ -> Refl
+        A1 _ -> Refl
+    B _ -> case next True of
+        B _ -> Refl
+{-# NOINLINE missingAppliedEndpoint #-}

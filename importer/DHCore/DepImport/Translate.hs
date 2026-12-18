@@ -13341,6 +13341,36 @@ actual nominal coercions and the omitted constructor's nominal slots.
 It does not use a lifted equality field or a call equation.
 -}
 
+{- Note [Failure defaults on an application]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A constructor arm can refine the index of a case on an application.
+For example, the arm can supply an equation f x ~ Box Nothing.
+A missing constructor of the inner case can supply tag (f x) ~ Just ys.
+Use CoCall on tag with the exact first equation. Reduce tag (Box Nothing)
+to Nothing. The two heads now give the required contradiction.
+
+Keep the application as the scrutinee. Check its result against the case
+binder. The only external equations come from the native nominal
+EqSpecs of the immediate enclosing arm. Earlier nominal slots of
+the omitted constructor are also in scope.
+Require fresh binders and a complete enclosing table. A linked singleton
+table, such as the table for Refl, must match its live telescope.
+-}
+
+-- | Validate an enclosing arm that supplies equations for an application.
+checkFailureSource :: TyCon -> Int -> [Maybe R.Type] -> [DeclSlot] -> [Core.CoreAlt] -> M ()
+checkFailureSource tc d mask ds arms = do
+    st <- M (\s -> Right (s, s))
+    let native = tyConDataCons tc
+        refuse = failM ("failure source requires a complete native constructor table: " ++ pp tc)
+    unless ([dc | Core.Alt (Core.DataAlt dc) _ _ <- arms] == native && length arms == length native) refuse
+    case (IntMap.lookup d (stLiveCaseDecls st), native, Map.lookup d (stDecls st)) of
+        (Nothing, [dc], Just cached@MkDecl{})
+            | not (stInType st || retainedTele dc || isNewTyCon tc || isClassTyCon tc || isCoinductiveTyCon tc) -> do
+                live <- trDeclMasked tc mask ds
+                unless (live == cached) refuse
+        _ -> void (liveCaseConstructors tc d)
+
 -- | Check the scoped variable and the fresh case binder of an inner case.
 ordinaryFailureScrutinee :: [Bnd] -> Id -> Id -> Bool
 ordinaryFailureScrutinee env v b = case bndOf v env of
@@ -13538,17 +13568,19 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                 native <- liveCaseConstructors tc d
                 unless (map fst slots == native) $
                     failM "failure join requires a complete live constructor table"
+        let checkFailureArms = do
+                native <- liveCaseConstructors tc d
+                let explicit = [dc | Core.Alt (Core.DataAlt dc) _ _ <- originalAlts]
+                unless (length explicit == length originalAlts && explicit == filter (`elem` explicit) native) $
+                    failM "failure default has an alternative outside the live constructor table"
         let checkLiveDefault constructor i = do
                 unless (null originalAlts) $ failM "certified default must omit every alternative"
                 _ <- liveCaseConstructors constructor i
                 pure ()
         case apartness of
             InferApartness -> pure ()
-            FailureDefault _ -> do
-                native <- liveCaseConstructors tc d
-                let explicit = [dc | Core.Alt (Core.DataAlt dc) _ _ <- originalAlts]
-                unless (length explicit == length originalAlts && explicit == filter (`elem` explicit) native) $
-                    failM "failure default has an alternative outside the live constructor table"
+            AppliedFailureDefault _ -> checkFailureArms
+            FailureDefault _ -> checkFailureArms
             RetainedFailureDefault -> do
                 checkLiveDefault tc d
                 mapM_ checkRetainedCaseTable (nub [(owner, i) | BRetainedCase owner i _ _ _ <- env])
@@ -13596,6 +13628,22 @@ trCaseWithApartness apartness env scrut b resTy originalAlts = case Core.collect
                         | FailureJoin slots arms <- apartness
                         , Just (co, inner, innerBinder, selected) <- lookup dc arms =
                             trCaseWithApartness (FailureJoinInner co slots) scope inner innerBinder resTy [selected]
+                        | Core.Case inner@Core.App{} innerBinder innerResult (Core.Alt Core.DEFAULT [] failure : kept) <- rhs
+                        , isWiredCaseFailure innerResult failure
+                        , innerResult `eqType` resTy && isLiftedTypeKind (typeKind resTy)
+                        , all ordinaryCaseValue [b, innerBinder]
+                        , idType b `eqType` exprType scrut
+                        , idType innerBinder `eqType` exprType inner
+                        , not (innerBinder `elemVarSet` tyCoVarsOfType innerResult)
+                        , isNothing (indexOf innerBinder scope)
+                        , length (b : bs) == length (nub (b : bs))
+                        , all (\v -> isNothing (indexOf v env)) (b : bs)
+                        , (_, exs, specs@(_ : _), _, _, _) <- dataConFullSig dc
+                        , Just evidence <- zipWithM (\pos spec -> exactNominalCaseCo b dc pos spec bs) [length exs ..] specs = do
+                            checked <- tryM $ do
+                                checkFailureSource tc d mask declSlots originalAlts
+                                trCaseWithApartness (AppliedFailureDefault evidence) scope inner innerBinder innerResult kept
+                            either (const (trArm scope rhs)) pure checked
                         | Just (inner, innerBinder, innerResult, kept) <- ordinaryFailureCase rhs
                         , innerResult `eqType` resTy
                         , isLiftedTypeKind (typeKind resTy)
@@ -13830,6 +13878,7 @@ absurdAlt FailureJoin{} _ dc _ _ = failM ("failure join omitted an outer constru
 absurdAlt apartness env0 dc slots ty = do
     eqs0 <- case apartness of
         RetainedFailureDefault -> envEqsFrom isRetainedCaseEvidence env0
+        AppliedFailureDefault vs -> envEqsFrom (namedCaseEvidence vs) env0
         FailureDefault vs -> envEqsFrom (namedCaseEvidence vs) env0
         _ -> envEqs env0
     go env0 eqs0 slots ty
@@ -13838,6 +13887,9 @@ absurdAlt apartness env0 dc slots ty = do
         case findApartCo eqs of
             Just co -> pure (Just co)
             Nothing -> case apartness of
+                AppliedFailureDefault{} -> do
+                    sig <- currentSig
+                    pure (apartUnary sig scope eqs)
                 InferApartness -> do
                     proxyD <- ensureProxyDecl
                     sig' <- currentSig
@@ -13863,6 +13915,24 @@ absurdAlt apartness env0 dc slots ty = do
             Just co -> pure (EAbsurd r co)
             Nothing -> failM ("omitted alternative without a contradictory equation: " ++ pp dc)
     go _ _ _ _ = failM "importer bug: an alternative type does not match its constructor"
+
+-- | Push one nominal argument equation through a unary call at the missing slot.
+apartUnary :: Sig -> [Bnd] -> [(Ty, Ty, Co)] -> Maybe Co
+apartUnary sig scope ((l, r, c) : outer) =
+    listToMaybe
+        [ apart (chainTrans [headEq, CoCall f [argEq], reduction])
+        | (other@TPro{}, TTm (EApp f arg), headEq) <- orient (l, r, c)
+        , (from, to@TPro{}, argEq) <- concatMap orient outer
+        , from == reflect arg && unreflect from == arg && reflect (unreflect to) == to
+        , let call = EApp f (unreflect to)
+              (prefix, body) = fromMaybe (CoRefl (reflect call), call) (unfoldTransparentHead sig scope call)
+        , (Just steps, target) <- [whnfCo sig 12 body]
+        , let reduction = CoTrans prefix steps
+        , Just apart <- [apartCo other (reflect target)]
+        ]
+  where
+    orient (a, b, p) = [(a, b, p), (b, a, CoSym p)]
+apartUnary _ _ [] = Nothing
 
 -- | Collect nominal equality coercions bound in @env@.
 envEqs :: [Bnd] -> M [(Ty, Ty, Co)]
