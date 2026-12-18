@@ -90,7 +90,7 @@ import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Prim.IntAdd (addMachineInt (..))
 import DHCore.Dep.Prim.Ops (evalPrimOp1Lit (..), evalPrimOp2Lit (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
-import DHCore.Dep.Retained (FunView (..))
+import DHCore.Dep.Retained (FunView (..), mkRetFun (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax
@@ -1140,7 +1140,82 @@ coArgsUniqueAgree :: CtxAgree g1 g2 -> CoArgs sig g1 kos ts1 us1 -> CoArgs sig g
 coArgsUniqueAgree ag left right =
     coArgsUniqueWith (\l r -> coUniqueAgree ag l r) (\l r -> coArgsUniqueAgree ag l r) left right
 
--- | Representational coercion endpoints are unique in every context @g@.
+{- Note [Representational endpoint comparison]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The proof for agreeing contexts is mutually recursive with kinding and
+nominal comparison. Match both arguments directly there. The termination
+check needs to see both smaller premises in those calls.
+
+For one context, take nominal comparison as a premise. Use it for
+nominal children, runtime classifiers and binder kinds. CArr on a reflexive
+domain records its runtime classifier in the left arrow type. CAllD
+on a constant body records both binder kinds. Compare the original
+multiplicities before the components of an arrow. Compare the binder
+kinds before comparing the bodies under a common entry.
+-}
+
+-- | Expose the classifier of a runtime type in an arrow endpoint.
+runtimeArrow ::
+    HasKind sig g mf (KVal TMatchability) ->
+    RuntimeType sig g h t ->
+    CoHas
+        sig
+        g
+        (CoArr ModeP mf (CoRefl TMultMany) (CoRefl t) (CoRefl TSize))
+        (TArr ModeP mf TMultMany h (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) t TSize)
+        (TArr ModeP mf TMultMany h (TTypeHead SortType (TRepBoxed (TLevVal LevLifted))) t TSize)
+runtimeArrow mf rt@(RuntimeType _ kt) =
+    CArr mf (CRefl KMultMany) KMultMany KMultMany (CRefl kt) rt rt (CRefl KSize) (RuntimeType (KRepBoxed KLevVal) KSize) (RuntimeType (KRepBoxed KLevVal) KSize)
+{-# NOINLINE runtimeArrow #-}
+
+-- | Expose both binder kinds without inspecting the given body.
+binderAll ::
+    HasKind sig g mf (KVal TMatchability) ->
+    SameKindTag k l ->
+    WfKind sig g k ->
+    WfKind sig g l ->
+    KCoHas sig g kc k l ->
+    CoHas
+        sig
+        g
+        (CoAllD ModeP (CoRefl mf) kc (CoRefl TSize))
+        (TAll ModeP mf k TSize)
+        (TAll ModeP mf l (adjustAllBody k kc TSize))
+binderAll mf tag wk wl kc = CAllD tag (CRefl mf) mf mf kc wk wl KSize KSize (CRefl KSize)
+{-# NOINLINE binderAll #-}
+
+-- | Compare nominal coercions in any single context.
+type NominalComparison sig =
+    forall ctx co a b c d. CoHas sig ctx co a b -> CoHas sig ctx co c d -> Eq2 a c b d
+
+-- | Compare representational endpoints in a common context.
+rcoBy ::
+    NominalComparison sig ->
+    RCoHas sig g r a b ->
+    RCoHas sig g r c d ->
+    Eq2 a c b d
+rcoBy nominal left right =
+    rcoUniqueWith nominal (\l r -> rcoBy nominal l r) (\l r -> rcoListBy nominal l r) (\l r -> rcoArgsBy nominal l r) left right
+
+-- | Compare components with the same nominal comparison.
+rcoListBy ::
+    NominalComparison sig ->
+    RCoList sig g rs as bs ->
+    RCoList sig g rs cs ds ->
+    Eq2 as cs bs ds
+rcoListBy nominal left right =
+    rcoListUniqueWith (\l r -> rcoBy nominal l r) (\l r -> rcoListBy nominal l r) left right
+
+-- | Compare arguments with the same nominal comparison.
+rcoArgsBy ::
+    NominalComparison sig ->
+    RCoArgs sig g rs roles as bs ->
+    RCoArgs sig g rs roles' cs ds ->
+    Eq2 as cs bs ds
+rcoArgsBy nominal left right =
+    rcoArgsUniqueWith nominal (\l r -> rcoBy nominal l r) (\l r -> rcoArgsBy nominal l r) left right
+
+-- | Representational coercion endpoints are unique across agreeing contexts.
 rcoUniqueAgree :: CtxAgree g1 g2 -> RCoHas sig g1 rco t1 t2 -> RCoHas sig g2 rco u1 u2 -> Eq2 t1 u1 t2 u2
 rcoUniqueAgree ag (RCRefl _) (RCRefl _) = Eq2 Refl Refl
 rcoUniqueAgree ag (RCVar l1) (RCVar l2) = case ctxAgreeLookup ag l1 l2 of
@@ -1247,6 +1322,373 @@ rcoUniqueAgree ag (RCUSumElem d1 l11 l12) (RCUSumElem d2 l21 l22) = case rcoUniq
         Refl -> case lookupUnique l12 l22 of
             Refl -> Eq2 Refl Refl
 
+{- Note [Right premises of representational comparison]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Matching the full right derivation in every clause produces a quadratic
+number of proofs for impossible alternatives. Inspect its outer rule
+once. The syntax fixes some endpoints. A unary projection determines
+both endpoints from its child. For other rules, retain only the premises
+needed for that group. Leave the fields lazy to keep the order in which
+the comparisons inspect them.
+-}
+
+-- | The evidence required from the right derivation.
+data RepShape = RepFixed Ty Ty | RepUnary RCo | RepTerm | RepBinder | RepSelector | RepVector | RepInst
+
+-- | Choose the required premises from the coercion syntax.
+type family RepClass (r :: RCo) :: RepShape where
+    RepClass (RCoRefl t) = RepFixed t t
+    RepClass (RCoPackPush a b e r) = RepFixed a b
+    RepClass (RCoReplay a b x y) = RepFixed a b
+    RepClass (RCoSym r) = RepUnary r
+    RepClass (RCoRCoArrL r) = RepUnary r
+    RepClass (RCoRCoArrR r) = RepUnary r
+    RepClass (RCoExists f r) = RepUnary r
+    RepClass (RCoDom r) = RepUnary r
+    RepClass (RCoCod r) = RepUnary r
+    RepClass (RCoSoloField r) = RepUnary r
+    RepClass (RCoPiDom r) = RepUnary r
+    RepClass (RCoSizeArrCod r) = RepUnary r
+    RepClass (RCoInst r t) = RepInst
+    RepClass (RCoInstK r t) = RepInst
+    RepClass (RCoInstArr r t) = RepInst
+    RepClass (RCoInstR r e) = RepInst
+    RepClass (RCoCoInst r co) = RepInst
+    RepClass (RCoRCoInst r co) = RepInst
+    RepClass (RCoVar x) = RepTerm
+    RepClass (RCoTrans r s) = RepTerm
+    RepClass (RCoSub c) = RepTerm
+    RepClass (RCoNew d ts) = RepTerm
+    RepClass (RCoCon d rs) = RepTerm
+    RepClass (RCoApp f a) = RepTerm
+    RepClass (RCoSizeArr p r) = RepTerm
+    RepClass (RCoArr tm mf mp a b) = RepBinder
+    RepClass (RCoAll tm mf k r) = RepBinder
+    RepClass (RCoAllD tm m k r) = RepBinder
+    RepClass (RCoPi tm vl vr mp a r) = RepBinder
+    RepClass (RCoPiD tm vl vr mp a r) = RepBinder
+    RepClass (RCoFunDom r) = RepSelector
+    RepClass (RCoFunInst r x) = RepSelector
+    RepClass (RCoField j k xs kos es r) = RepSelector
+    RepClass (RCoUTuple rs cs) = RepVector
+    RepClass (RCoUTupleElem i r) = RepVector
+    RepClass (RCoUSum rs cs) = RepVector
+    RepClass (RCoUSumElem i r) = RepVector
+
+-- | Find the left endpoint from the endpoints of a unary premise.
+type family RepFirst (r :: RCo) (a :: Ty) (b :: Ty) :: Ty where
+    RepFirst (RCoSym _) _ b = b
+    RepFirst (RCoRCoArrL _) (TCoArrR t _ _) _ = t
+    RepFirst (RCoRCoArrR _) (TCoArrR _ t _) _ = t
+    RepFirst (RCoExists f _) (TAll _ _ k t) _ = TExists f k t
+    RepFirst (RCoDom _) (TArr _ _ _ _ _ t _) _ = t
+    RepFirst (RCoCod _) (TArr _ _ _ _ _ _ t) _ = t
+    RepFirst (RCoSoloField _) (TSolo t) _ = t
+    RepFirst (RCoPiDom _) (TPi _ _ _ t _) _ = t
+    RepFirst (RCoSizeArrCod _) (TSizeArr _ t) _ = t
+
+-- | Find the right endpoint from the endpoints of a unary premise.
+type family RepSecond (r :: RCo) (a :: Ty) (b :: Ty) :: Ty where
+    RepSecond (RCoSym _) a _ = a
+    RepSecond (RCoRCoArrL _) _ (TCoArrR t _ _) = t
+    RepSecond (RCoRCoArrR _) _ (TCoArrR _ t _) = t
+    RepSecond (RCoExists f _) _ (TAll _ _ k t) = TExists f k t
+    RepSecond (RCoDom _) _ (TArr _ _ _ _ _ t _) = t
+    RepSecond (RCoCod _) _ (TArr _ _ _ _ _ _ t) = t
+    RepSecond (RCoSoloField _) _ (TSolo t) = t
+    RepSecond (RCoPiDom _) _ (TPi _ _ _ t _) = t
+    RepSecond (RCoSizeArrCod _) _ (TSizeArr _ t) = t
+
+-- | Premises for context, application and congruence rules.
+data RepTerms sig g (r :: RCo) a b where
+    RVVar :: LookupEntry g x (ECoerR a b) -> RepTerms sig g (RCoVar x) a b
+    RVTrans :: RCoHas sig g r a b -> RCoHas sig g s b c -> RepTerms sig g (RCoTrans r s) a c
+    RVSub :: CoHas sig g c a b -> RepTerms sig g (RCoSub c) a b
+    RVNew :: Lookup sig d (MkNewDecl ks rep) -> RepTerms sig g (RCoNew d ts) (tConApp d ts) (substParams (revTys ts) rep)
+    RVCon :: RCoArgs sig g rs roles as bs -> RepTerms sig g (RCoCon d rs) (tConApp d as) (tConApp d bs)
+    RVApp :: RCoHas sig g f a b -> CoHas sig g c x y -> RepTerms sig g (RCoApp f c) (TApp a x) (TApp b y)
+    RVSizeArr :: CoHas sig g p a b -> RCoHas sig g r x y -> RepTerms sig g (RCoSizeArr p r) (TSizeArr a x) (TSizeArr b y)
+
+-- | Premises for arrows and binders.
+data RepBinders sig g (r :: RCo) a b where
+    RVArr :: HasKind sig g mf (KVal TMatchability) -> CoHas sig g p m n -> RCoHas sig g f x y -> RuntimeType sig g h x -> RCoHas sig g b s t -> RuntimeType sig g k s -> RepBinders sig g (RCoArr tm mf p f b) (TArr tm mf m h k x s) (TArr tm mf n h k y t)
+    RVAll :: RCoHas sig (EType k : g) r a b -> RepBinders sig g (RCoAll tm mf k r) (TAll tm mf k a) (TAll tm mf k b)
+    RVAllD :: SameKindTag k l -> CoHas sig g m x y -> HasKind sig g x (KVal TMatchability) -> KCoHas sig g kc k l -> WfKind sig g k -> WfKind sig g l -> RCoHas sig (EType k : g) r a b -> RepBinders sig g (RCoAllD tm m kc r) (TAll tm x k a) (TAll tm y l (adjustAllBody k kc b))
+    RVPi :: RCoHas sig (ERet a : g) r x y -> RepBinders sig g (RCoPi tm vl vr mp a r) (mkRetFun tm vl mp a x) (mkRetFun tm vr mp a y)
+    RVPiD :: CoHas sig g p m n -> CoHas sig g c a b -> RCoHas sig (ERet a : g) r x y -> RepBinders sig g (RCoPiD tm vl vr p c r) (mkRetFun tm vl m a x) (mkRetFun tm vr n b (instTm (shiftTy (Succ Zero) y) (ECast (EVar Zero) (CoSym (shiftCo Zero c)))))
+
+-- | Premises that identify function components and fields.
+data RepSelectors sig g (r :: RCo) a b where
+    RVFunDom :: FunView x tm m a s -> FunView y tn n b t -> RCoHas sig g r x y -> RepSelectors sig g (RCoFunDom r) a b
+    RVFunInst :: FunView x tm m a s -> FunView y tn n b t -> RCoHas sig g r x y -> RepSelectors sig g (RCoFunInst r e) (instTm s (ECastR e (RCoSym (RCoFunDom r)))) (instTm t e)
+    RVField :: RCoHas sig g r x y -> tConSpine x :~: IsConSpine d ts -> tConSpine y :~: IsConSpine d us -> LookupAlg sig d ks cs -> Lookup cs j (MkCon slots) -> instSlotAt slots k (tyArgs (revTys ts)) xs kos es :~: Just a -> instSlotAt slots k (tyArgs (revTys us)) (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es) (pushKosOrdR (slotOrder slots) j r xs Zero kos es kos es) (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es) :~: Just b -> RepSelectors sig g (RCoField j k xs kos es r) a b
+
+-- | Premises that identify unboxed tuple and sum elements.
+data RepVectors sig g (r :: RCo) a b where
+    RVUTuple :: RCoList sig g cs as bs -> RepVectors sig g (RCoUTuple rs cs) (TUnboxedTuple rs as) (TUnboxedTuple rs bs)
+    RVUTupleElem :: RCoHas sig g r (TUnboxedTuple rs as) (TUnboxedTuple ss bs) -> Lookup as i a -> Lookup bs i b -> RepVectors sig g (RCoUTupleElem i r) a b
+    RVUSum :: RCoList sig g cs as bs -> RepVectors sig g (RCoUSum rs cs) (TUnboxedSum rs as) (TUnboxedSum rs bs)
+    RVUSumElem :: RCoHas sig g r (TUnboxedSum rs as) (TUnboxedSum ss bs) -> Lookup as i a -> Lookup bs i b -> RepVectors sig g (RCoUSumElem i r) a b
+
+-- | Premises for instantiations with a dependent result.
+data RepInsts sig g (r :: RCo) a b where
+    RVInst :: RCoHas sig g r (TAll tm1 mf1 k b1) (TAll tm2 mf2 k b2) -> RepInsts sig g (RCoInst r t) (instTy b1 t) (instTy b2 t)
+    RVInstK :: RCoHas sig g r (TAll tm1 mf1 (KTy (KClassVal h1) a1) b1) (TAll tm2 mf2 (KTy (KClassVal h2) a2) b2) -> RepInsts sig g (RCoInstK r t) (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoKindDom (KCoAllDom r)))))) (instTy b2 t)
+    RVInstArr :: RCoHas sig g r (TAll tm1 mf1 k1 b1) (TAll tm2 mf2 k2 b2) -> RepInsts sig g (RCoInstArr r t) (instTy b1 (TCast t (KCoSym (KCoAllDom r)))) (instTy b2 t)
+    RVInstR :: RCoHas sig g r (TPi tm1 vl mp1 a1 b1) (TPi tm2 vr mp2 a2 b2) -> RepInsts sig g (RCoInstR r e) (instTm b1 (ECastR e (RCoSym (RCoPiDom r)))) (instTm b2 e)
+    RVCoInst :: RCoHas sig g r (TCoArr k1 k1' t1 t2 b1) (TCoArr k2 k2' u1 u2 b2) -> RepInsts sig g (RCoCoInst r co) (instCo b1 (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) (instCo b2 co)
+    RVCoInstR :: RCoHas sig g r (TCoArrR t1 t2 b1) (TCoArrR u1 u2 b2) -> RepInsts sig g (RCoRCoInst r co) (instRCo b1 (RCoTrans (RCoRCoArrL r) (RCoTrans co (RCoSym (RCoRCoArrR r))))) (instRCo b2 co)
+
+-- | The right witness, grouped by the comparison that needs it.
+data RepView sig g (r :: RCo) a b (shape :: RepShape) where
+    RVFixed :: RepView sig g r a b (RepFixed a b)
+    RVUnary :: RCoHas sig g d a b -> RepView sig g r (RepFirst r a b) (RepSecond r a b) (RepUnary d)
+    RVTerms :: RepTerms sig g r a b -> RepView sig g r a b RepTerm
+    RVBinders :: RepBinders sig g r a b -> RepView sig g r a b RepBinder
+    RVSelectors :: RepSelectors sig g r a b -> RepView sig g r a b RepSelector
+    RVInsts :: RepInsts sig g r a b -> RepView sig g r a b RepInst
+    RVVectors :: RepVectors sig g r a b -> RepView sig g r a b RepVector
+
+-- | Inspect only the outer constructor. Leave all its fields lazy.
+repView :: RCoHas sig g r a b -> RepView sig g r a b (RepClass r)
+repView RCRefl{} = RVFixed
+repView RCPackField{} = RVFixed
+repView RCPackKind{} = RVFixed
+repView RCReplay{} = RVFixed
+repView (RCSym r) = RVUnary r
+repView (RCCoArrLR r) = RVUnary r
+repView (RCCoArrRR r) = RVUnary r
+repView (RCExists r _ _) = RVUnary r
+repView (RCDom r) = RVUnary r
+repView (RCCod r) = RVUnary r
+repView (RCSoloField _ _ r) = RVUnary r
+repView (RCPiDom r) = RVUnary r
+repView (RCSizeArrCod r) = RVUnary r
+repView (RCInst r _) = RVInsts (RVInst r)
+repView (RCInstK r _) = RVInsts (RVInstK r)
+repView (RCInstArr _ r _) = RVInsts (RVInstArr r)
+repView (RCInstR r _) = RVInsts (RVInstR r)
+repView (RCCoInst r _) = RVInsts (RVCoInst r)
+repView (RCCoInstR r _) = RVInsts (RVCoInstR r)
+repView (RCVar l) = RVTerms (RVVar l)
+repView (RCTrans x y) = RVTerms (RVTrans x y)
+repView (RCSub c) = RVTerms (RVSub c)
+repView (RCNew l _) = RVTerms (RVNew l)
+repView (RCCon _ _ ds _ _) = RVTerms (RVCon ds)
+repView (RCApp f a _ _) = RVTerms (RVApp f a)
+repView (RCSizeArr a b _ _ _ _) = RVTerms (RVSizeArr a b)
+repView (RCArr m p _ _ x h _ y k _) = RVBinders (RVArr m p x h y k)
+repView (RCAll _ _ _ _ r) = RVBinders (RVAll r)
+repView (RCAllD tag f mf _ k wk wl _ _ r) = RVBinders (RVAllD tag f mf k wk wl r)
+repView (RCPi _ _ _ _ _ r) = RVBinders (RVPi r)
+repView (RCPiD _ p _ _ a _ _ _ _ r) = RVBinders (RVPiD p a r)
+repView (RCFunDom x y r) = RVSelectors (RVFunDom x y r)
+repView (RCFunInst x y r _) = RVSelectors (RVFunInst x y r)
+repView (RCField r x y d j _ _ _ _ s t) = RVSelectors (RVField r x y d j s t)
+repView (RCUTuple r _ _) = RVVectors (RVUTuple r)
+repView (RCUTupleElem r x y) = RVVectors (RVUTupleElem r x y)
+repView (RCUSum r _ _) = RVVectors (RVUSum r)
+repView (RCUSumElem r x y) = RVVectors (RVUSumElem r x y)
+{-# NOINLINE repView #-}
+
+-- | Compare the endpoints fixed by the syntax.
+repFixedCompare :: RepView sig g r a b (RepFixed x y) -> Eq2 x a y b
+repFixedCompare RVFixed = Eq2 Refl Refl
+{-# NOINLINE repFixedCompare #-}
+
+-- | Use the equality of the child endpoints in the two projections.
+repUnaryCompare ::
+    (forall r a b c d. RCoHas sig g r a b -> RCoHas sig g r c d -> Eq2 a c b d) ->
+    RCoHas sig g child x y ->
+    RepView sig g r a b (RepUnary child) ->
+    Eq2 (RepFirst r x y) a (RepSecond r x y) b
+repUnaryCompare child left (RVUnary right) = case child left right of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+{-# NOINLINE repUnaryCompare #-}
+
+-- | Select the instantiation premises for the current rule.
+repInsts :: RepView sig g r a b RepInst -> RepInsts sig g r a b
+repInsts (RVInsts p) = p
+{-# NOINLINE repInsts #-}
+
+-- | Select the terms for the current rule.
+repTerms :: RepView sig g r a b RepTerm -> RepTerms sig g r a b
+repTerms (RVTerms p) = p
+{-# NOINLINE repTerms #-}
+
+-- | Select the binders for the current rule.
+repBinders :: RepView sig g r a b RepBinder -> RepBinders sig g r a b
+repBinders (RVBinders p) = p
+{-# NOINLINE repBinders #-}
+
+-- | Select the function or field premises for the current rule.
+repSelectors :: RepView sig g r a b RepSelector -> RepSelectors sig g r a b
+repSelectors (RVSelectors p) = p
+{-# NOINLINE repSelectors #-}
+
+-- | Select the vectors for the current rule.
+repVectors :: RepView sig g r a b RepVector -> RepVectors sig g r a b
+repVectors (RVVectors p) = p
+{-# NOINLINE repVectors #-}
+
+-- | Compare both derivations in the order of the left premises.
+rcoUniqueWith ::
+    NominalComparison sig ->
+    (forall ctx r a b c d. RCoHas sig ctx r a b -> RCoHas sig ctx r c d -> Eq2 a c b d) ->
+    (forall rs as bs cs ds. RCoList sig g rs as bs -> RCoList sig g rs cs ds -> Eq2 as cs bs ds) ->
+    (forall rs roles roles' as bs cs ds. RCoArgs sig g rs roles as bs -> RCoArgs sig g rs roles' cs ds -> Eq2 as cs bs ds) ->
+    RCoHas sig g rco t1 t2 ->
+    RCoHas sig g rco u1 u2 ->
+    Eq2 t1 u1 t2 u2
+rcoUniqueWith _ _ _ _ (RCRefl _) right = repFixedCompare (repView right)
+rcoUniqueWith _ _ _ _ (RCVar l1) right = case repTerms (repView right) of
+    RVVar l2 -> case lookupEntryUnique l1 l2 of
+        Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCCoArrRR d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ child _ _ (RCCoArrLR d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ child _ _ (RCSym d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ child _ _ (RCTrans a1 b1) right = case repTerms (repView right) of
+    RVTrans a2 b2 -> case child a1 a2 of
+        Eq2 Refl _ -> case child b1 b2 of
+            Eq2 _ Refl -> Eq2 Refl Refl
+rcoUniqueWith nominal _ _ _ (RCSub d1) right = case repTerms (repView right) of
+    RVSub d2 -> nominal d1 d2
+rcoUniqueWith _ _ _ _ (RCNew l1 _) right = case repTerms (repView right) of
+    RVNew l2 -> case lookupUnique l1 l2 of
+        Refl -> Eq2 Refl Refl
+rcoUniqueWith nominal child _ _ left@RCArr{} right = rcoArrCompare nominal child left (repBinders (repView right))
+rcoUniqueWith _ child _ _ (RCAll _ _ _ _ d1) right = case repBinders (repView right) of
+    RVAll d2 -> case child d1 d2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith nominal child _ _ (RCAllD tag1 m1 km1 _ k1 wk1 wl1 _ _ b1) right = case repBinders (repView right) of
+    RVAllD tag2 m2 km2 k2 wk2 wl2 b2 -> case nominal m1 m2 of
+        Eq2 Refl Refl -> case nominal (binderAll km1 tag1 wk1 wl1 k1) (binderAll km2 tag2 wk2 wl2 k2) of
+            Eq2 Refl Refl -> case child b1 b2 of
+                Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCExists d1 _ _) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ _ _ RCReplay{} right = repFixedCompare (repView right)
+rcoUniqueWith _ _ _ _ RCPackKind{} right = repFixedCompare (repView right)
+rcoUniqueWith _ _ _ _ RCPackField{} right = repFixedCompare (repView right)
+rcoUniqueWith _ child _ _ left@RCPi{} right = rcoPiCompare child left (repBinders (repView right))
+rcoUniqueWith nominal child _ _ left@RCPiD{} right = rcoPiDCompare nominal child left (repBinders (repView right))
+rcoUniqueWith _ _ _ args (RCCon _ _ ds1 _ _) right = case repTerms (repView right) of
+    RVCon ds2 -> case args ds1 ds2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith nominal child _ _ (RCApp f1 a1 _ _) right = case repTerms (repView right) of
+    RVApp f2 a2 -> case child f1 f2 of
+        Eq2 Refl Refl -> case nominal a1 a2 of
+            Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCFunDom v11 v12 d1) right = case repSelectors (repView right) of
+    RVFunDom v21 v22 d2 -> case child d1 d2 of
+        Eq2 Refl Refl -> case funViewUnique v11 v21 of
+            Eq2 Refl _ -> case funViewUnique v12 v22 of
+                Eq2 Refl _ -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCFunInst v11 v12 d1 _) right = case repSelectors (repView right) of
+    RVFunInst v21 v22 d2 -> case child d1 d2 of
+        Eq2 Refl Refl -> case funViewUnique v11 v21 of
+            Eq2 _ Refl -> case funViewUnique v12 v22 of
+                Eq2 _ Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCDom d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ child _ _ (RCSoloField _ _ d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ child _ _ (RCCod d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ child _ _ (RCInst d1 _) right = case repInsts (repView right) of
+    RVInst d2 -> case child d1 d2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCInstK d1 _) right = case repInsts (repView right) of
+    RVInstK d2 -> case child d1 d2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCInstArr _ d1 _) right = case repInsts (repView right) of
+    RVInstArr d2 -> case child d1 d2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCPiDom d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ child _ _ (RCInstR d1 _) right = case repInsts (repView right) of
+    RVInstR d2 -> case child d1 d2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCCoInst d1 _) right = case repInsts (repView right) of
+    RVCoInst d2 -> case child d1 d2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCCoInstR d1 _) right = case repInsts (repView right) of
+    RVCoInstR d2 -> case child d1 d2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCField d1 e11 e12 ld1 lj1 _ _ _ _ i11 i12) right = case repSelectors (repView right) of
+    RVField d2 e21 e22 ld2 lj2 i21 i22 ->
+        case child d1 d2 of
+            Eq2 Refl Refl -> case e11 of
+                Refl -> case e21 of
+                    Refl -> case e12 of
+                        Refl -> case e22 of
+                            Refl -> case lookupAlgUnique ld1 ld2 of
+                                AlgEq Refl Refl -> case lookupUnique lj1 lj2 of
+                                    Refl -> case i11 of
+                                        Refl -> case i21 of
+                                            Refl -> case i12 of
+                                                Refl -> case i22 of
+                                                    Refl -> Eq2 Refl Refl
+rcoUniqueWith nominal child _ _ (RCSizeArr a1 b1 _ _ _ _) right = case repTerms (repView right) of
+    RVSizeArr a2 b2 -> case nominal a1 a2 of
+        Eq2 Refl Refl -> case child b1 b2 of
+            Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCSizeArrCod d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ list _ (RCUTuple d1 _ _) right = case repVectors (repView right) of
+    RVUTuple d2 -> case list d1 d2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCUTupleElem d1 l11 l12) right = case repVectors (repView right) of
+    RVUTupleElem d2 l21 l22 -> case child d1 d2 of
+        Eq2 Refl Refl -> case lookupUnique l11 l21 of
+            Refl -> case lookupUnique l12 l22 of
+                Refl -> Eq2 Refl Refl
+rcoUniqueWith _ _ list _ (RCUSum d1 _ _) right = case repVectors (repView right) of
+    RVUSum d2 -> case list d1 d2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUniqueWith _ child _ _ (RCUSumElem d1 l11 l12) right = case repVectors (repView right) of
+    RVUSumElem d2 l21 l22 -> case child d1 d2 of
+        Eq2 Refl Refl -> case lookupUnique l11 l21 of
+            Refl -> case lookupUnique l12 l22 of
+                Refl -> Eq2 Refl Refl
+{-# NOINLINE rcoUniqueWith #-}
+
+-- | Check the runtime premises on the left before the right witness.
+rcoArrCompare ::
+    NominalComparison sig ->
+    (forall r a b c d. RCoHas sig g r a b -> RCoHas sig g r c d -> Eq2 a c b d) ->
+    RCoHas sig g (RCoArr tm mf mp a b) t1 t2 ->
+    RepBinders sig g (RCoArr tm mf mp a b) u1 u2 ->
+    Eq2 t1 u1 t2 u2
+rcoArrCompare nominal child (RCArr m1 p1 _ _ a1 a1rt@RuntimeType{} _ b1 b1rt@RuntimeType{} _) right = case right of
+    RVArr m2 p2 a2 a2rt@RuntimeType{} b2 b2rt@RuntimeType{} ->
+        case nominal p1 p2 of
+            Eq2 Refl Refl -> case child a1 a2 of
+                Eq2 Refl Refl -> case child b1 b2 of
+                    Eq2 Refl Refl -> case nominal (runtimeArrow m1 a1rt) (runtimeArrow m2 a2rt) of
+                        Eq2 Refl _ -> case nominal (runtimeArrow m1 b1rt) (runtimeArrow m2 b2rt) of
+                            Eq2 Refl _ -> Eq2 Refl Refl
+{-# NOINLINE rcoArrCompare #-}
+
+-- | Compare the retained function premises at a fixed syntax index.
+rcoPiCompare ::
+    (forall ctx c x y u v. RCoHas sig ctx c x y -> RCoHas sig ctx c u v -> Eq2 x u y v) ->
+    RCoHas sig g (RCoPi tm vl vr mp a r) t1 t2 ->
+    RepBinders sig g (RCoPi tm vl vr mp a r) u1 u2 ->
+    Eq2 t1 u1 t2 u2
+rcoPiCompare child (RCPi _ _ _ _ _ d1) right = case right of
+    RVPi d2 -> case child d1 d2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+{-# NOINLINE rcoPiCompare #-}
+
+-- | Compare the dependent retained function premises at a fixed syntax index.
+rcoPiDCompare ::
+    NominalComparison sig ->
+    (forall ctx c x y u v. RCoHas sig ctx c x y -> RCoHas sig ctx c u v -> Eq2 x u y v) ->
+    RCoHas sig g (RCoPiD tm vl vr mp a r) t1 t2 ->
+    RepBinders sig g (RCoPiD tm vl vr mp a r) u1 u2 ->
+    Eq2 t1 u1 t2 u2
+rcoPiDCompare nominal child (RCPiD _ p1 _ _ a1 _ _ _ _ b1) right = case right of
+    RVPiD p2 a2 b2 -> case nominal p1 p2 of
+        Eq2 Refl Refl -> case nominal a1 a2 of
+            Eq2 Refl Refl -> case child b1 b2 of
+                Eq2 Refl Refl -> Eq2 Refl Refl
+{-# NOINLINE rcoPiDCompare #-}
+
 -- | Compare representational lists with the given head and tail proofs.
 rcoListUniqueWith ::
     (forall co a b c d. RCoHas sig g1 co a b -> RCoHas sig g2 co c d -> Eq2 a c b d) ->
@@ -1308,15 +1750,15 @@ coArgsUnique left right = coArgsUniqueWith coUnique (\l r -> coArgsUnique l r) l
 
 -- | Representational coercion endpoints are unique in every context @g@.
 rcoUnique :: RCoHas sig g rco t1 t2 -> RCoHas sig g rco u1 u2 -> Eq2 t1 u1 t2 u2
-rcoUnique = rcoUniqueAgree CtxAgreeRefl
+rcoUnique left right = rcoBy coUnique left right
 
 -- | Representational coercion list endpoints are unique in every context @g@.
 rcoListUnique :: RCoList sig g rcos ts1 us1 -> RCoList sig g rcos ts2 us2 -> Eq2 ts1 ts2 us1 us2
-rcoListUnique left right = rcoListUniqueWith rcoUnique (\l r -> rcoListUnique l r) left right
+rcoListUnique left right = rcoListBy coUnique left right
 
 -- | Representational coercion argument list endpoints are unique in every context @g@.
 rcoArgsUnique :: RCoArgs sig g rargs rs1 ts1 us1 -> RCoArgs sig g rargs rs2 ts2 us2 -> Eq2 ts1 ts2 us1 us2
-rcoArgsUnique left right = rcoArgsUniqueWith coUnique rcoUnique (\l r -> rcoArgsUnique l r) left right
+rcoArgsUnique left right = rcoArgsBy coUnique left right
 
 -- | Directed sub-multiplicity coercion endpoints are unique across agreeing contexts.
 subMultUniqueAgree :: CtxAgree g1 g2 -> SubMultHas sig g1 sc t1 t2 -> SubMultHas sig g2 sc u1 u2 -> Eq2 t1 u1 t2 u2
