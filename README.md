@@ -120,9 +120,13 @@ the type or a transparent equation requires new checks from that row on.
 
 If upstream proofs change order, the current files must also link in
 the previous order and reproduce the previous declarations and bodies.
-Otherwise the checker starts from scratch. Reports always follow the
-current translation. The checker recomputes assumption roots, so a reused
-result can show a new slot number.
+If declaration numbers move, the checker validates the fresh signature.
+It matches declarations by key and updates references in the target
+types and bodies. Applying a mutation before or after this renumbering
+must give the same result. If the match fails, or if the signature has
+registered families and its numbers move, the checker starts from scratch.
+Reports follow the current translation. The checker recomputes assumption
+roots, so a reused result can show a new slot number.
 
 The first invocation builds the development tool at `-O2`. Later
 invocations use GHC's recompilation check. Input profiles default to

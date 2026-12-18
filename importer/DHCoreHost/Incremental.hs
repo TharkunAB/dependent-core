@@ -170,18 +170,19 @@ checkIncrementalWith artifacts name previous upstream imported = do
     start <- getMonotonicTimeNSec
     inputs <- either (fail . ("importer failed during replay: " ++)) pure (sequence (cirBindings imported))
     let sig = cirSig imported
-        header = Header name sig (cirDeclKeys imported) (cirRegisteredDecls imported) (cirFamilyNormalizations imported)
+        header target = Header name (cirSig target) (cirDeclKeys target) (cirRegisteredDecls target) (cirFamilyNormalizations target)
         distinct = Set.size (Set.fromList (map fst inputs)) == length inputs
     (current, initial, prior, rows) <- case previous of
         Just (Cache old@(Header _ _ _ _ _ before) env saved)
-            | header upstream == old -> pure (old, env, saved, inputs)
+            | header imported upstream == old -> pure (old, env, saved, inputs)
             | distinct
-            , Just (ordered, moved) <- orderUpstream artifacts before upstream inputs
-            , header (Just ordered) == old ->
+            , Just (ordered, candidate) <- orderUpstream artifacts before upstream imported
+            , header candidate (Just ordered) == old
+            , Right moved <- sequence (cirBindings candidate) ->
                 pure (old, env, saved, moved)
         _ -> do
             env <- either fail pure (verifyUpstreamModules False False False sig (maybe [] luModules upstream))
-            pure (header upstream, env, [], inputs)
+            pure (header imported upstream, env, [], inputs)
     let depth = checkedEnvDepth initial
         previousRows = if distinct then prior else []
         planned = orderBindings depth (map checkpointKey previousRows) rows
