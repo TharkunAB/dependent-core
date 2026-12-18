@@ -10,14 +10,14 @@ module Main (main) where
 
 import Control.Exception (SomeAsyncException, SomeException, displayException, fromException, tryJust)
 import Control.Monad (foldM, forM_, when)
-import DHCore.Dep.Syntax (Expr, Ty)
 import DHCore.DepImport (Binding (..), CheckImportResult (..), UpstreamEnv (..), importBindsForCheckNamed, importBindsForCheckWithUpstreamNamed, targetIntWidth)
-import DHCoreHost.CheckedEnv (Assumption, formatAssumptions, localAssumptions)
+import DHCoreHost.CheckedEnv (formatAssumptions)
+import DHCoreHost.DevelopmentRoots (extend, upstreamSlots)
 import DHCoreHost.GhcExport (CompiledCore (..), GhcCompileOpts (..), compileWithDepsWithOpts, compileWithInstalledTerms, toUpstreamEnv)
-import DHCoreHost.Incremental (Cache, checkIncrementalNamed)
+import DHCoreHost.Incremental (Cache, checkIncrementalWith)
 import DHCoreHost.InstalledTerms (InstalledTermProof (..))
-import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..), checkUpstreamTarget, discoverOhsUpstreamRoots, linkUpstreamOhs)
-import DHCoreHost.OHS (OhsBinding (..), OhsStatus (..))
+import DHCoreHost.Link (LinkedUpstream (..), checkUpstreamTarget, discoverOhsUpstreamRoots, linkUpstreamOhs)
+import DHCoreHost.OHS (OhsModule)
 import qualified Data.IntMap.Strict as IntMap
 import Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as Map
@@ -80,7 +80,7 @@ withPrivateProofs out dir action =
 {- | Repeat production discovery and compilation in a fresh GHC session.
 Keep GHC objects out of the watch state.
 -}
-loadTarget :: Options -> IO (String, Maybe LinkedUpstream, CheckImportResult)
+loadTarget :: Options -> IO (String, [OhsModule], Maybe LinkedUpstream, CheckImportResult)
 loadTarget opts = do
     let inc = includes opts
         lib = libdir opts
@@ -99,7 +99,8 @@ loadTarget opts = do
             pure (core, [])
         Just dir -> withPrivateProofs out dir $ \tmp ->
             compileWithInstalledTerms tmp (packages opts) deps inc lib out opt file >>= requireCompile
-    linked <- if null installed then pure explicit else link (deps ++ map itpArtifact installed)
+    let artifacts = deps ++ map itpArtifact installed
+    linked <- if null installed then pure explicit else link artifacts
     let name = ccModuleName cc
         platform = ccPlatform cc
         families = ccFamilies cc
@@ -114,46 +115,7 @@ loadTarget opts = do
     result <- either fail pure $ case linked of
         Nothing -> importBindsForCheckNamed (Just name) platform families ext (ccBinds cc)
         Just lu -> importBindsForCheckWithUpstreamNamed (Just name) platform families ext (upstream lu) (ccBinds cc)
-    pure (name, linked, result)
-
--- | Current depth, presence of any assumptions, and roots in de Bruijn order.
-data Slots = Slots !Int !Bool ![Set.Set Assumption]
-
-{- Note [Preview assumption slots]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Mirror the successful layout in DHCoreHost.CheckedEnv. A row without a
-type takes no slot. An assumed row takes one slot. It adds itself to the
-roots of its type. A translated row carries the roots of its type and
-body. Its equation, if present, carries the same roots as its value.
-The names use one-based levels. The list starts at index zero with the
-most recent slot. None of these operations validates a typing judgment.
--}
-
--- | Add one typed row. See Note [Preview assumption slots].
-extend :: Slots -> String -> Ty -> Maybe Expr -> Bool -> (Slots, Set.Set Assumption)
-extend (Slots depth hasRoots past) name ty body transparent =
-    let inherited = if hasRoots then localAssumptions ty body past else Set.empty
-        !roots = case body of
-            Nothing -> Set.insert (name, depth + 1) inherited
-            Just _ -> inherited
-        !next =
-            if transparent
-                then Slots (depth + 2) hasRoots (roots : roots : past)
-                else Slots (depth + 1) (hasRoots || not (Set.null roots)) (roots : past)
-     in (next, roots)
-
--- | Use the linked order and the same qualified names as verifyLinkedModule.
-upstreamSlots :: Maybe LinkedUpstream -> IO Slots
-upstreamSlots linked = foldM addModule (Slots 0 False []) (maybe [] luModules linked)
-  where
-    addModule slots lm = foldM (add (lmName lm)) slots (lmBindings lm)
-    add owner slots row =
-        let name = owner ++ "." ++ ohbName row
-         in case (ohbStatus row, ohbType row, ohbBody row) of
-                (OhsSkipped, _, _) -> pure slots
-                (OhsAssumed, Just ty, _) -> pure $! fst (extend slots name ty Nothing False)
-                (status, Just ty, Just expr) -> pure $! fst (extend slots name ty (Just expr) (status == OhsTransparent))
-                _ -> fail ("missing upstream type or body for " ++ name)
+    pure (name, artifacts, linked, result)
 
 -- | Print unchecked rows without creating or replacing a checked prefix.
 preview :: String -> Maybe LinkedUpstream -> CheckImportResult -> IO ()
@@ -214,10 +176,10 @@ watch opts = run Nothing False "check"
         if next == "quit" then when bad exitFailure else run good bad next
     dispatch :: Maybe Cache -> String -> IO (Maybe Cache)
     dispatch cache "check" = do
-        (name, linked, result) <- loadTarget opts
-        Just <$> checkIncrementalNamed name cache linked result
+        (name, artifacts, linked, result) <- loadTarget opts
+        Just <$> checkIncrementalWith artifacts name cache linked result
     dispatch cache "preview" = do
-        (name, linked, result) <- loadTarget opts
+        (name, _, linked, result) <- loadTarget opts
         preview name linked result
         pure cache
     dispatch _ _ = fail "expected check, preview or quit"
@@ -231,7 +193,7 @@ main = do
         "preview" : rest -> do
             opts <- parseOptions rest
             result <- attempt $ do
-                (name, linked, target) <- loadTarget opts
+                (name, _, linked, target) <- loadTarget opts
                 preview name linked target
             either (\e -> reportError e >> exitFailure) pure result
         "watch" : rest -> parseOptions rest >>= watch

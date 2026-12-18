@@ -97,7 +97,9 @@ scripts/dev-import.sh watch importer/examples/OpaqueDependency.hs
 ```
 
 `preview` translates the input and reports provisional assumption names.
-It skips the kernel checks on the target and its dependencies.
+It skips the kernel checks on the target and linked rows. The loader still
+checks installed terms when you supply `--installed-proof-dir`.
+
 `watch` starts with a full check of the target and its supplied proofs.
 After each `READY`, edit the source and enter `check`, `preview` or `quit`.
 Each request reloads the input. A check can reuse results from the last
@@ -108,6 +110,19 @@ error for the exit status. For a batch job, pipe commands to the script.
 ```sh
 printf 'preview\ncheck\nquit\n' | scripts/dev-import.sh watch importer/examples/OpaqueDependency.hs
 ```
+
+A check can reuse a verified scope after you reorder independent
+definitions. If the previous order puts a use before its definition,
+the checker keeps the new order. For an opaque definition, only its type
+enters the scope. If you edit its body at the same type, the checker
+rechecks that definition and its direct and indirect users. A change to
+the type or a transparent equation requires new checks from that row on.
+
+If upstream proofs change order, the current files must also link in
+the previous order and reproduce the previous declarations and bodies.
+Otherwise the checker starts from scratch. Reports always follow the
+current translation. The checker recomputes assumption roots, so a reused
+result can show a new slot number.
 
 The first invocation builds the development tool at `-O2`. Later
 invocations use GHC's recompilation check. Input profiles default to
