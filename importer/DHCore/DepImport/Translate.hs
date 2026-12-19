@@ -88,7 +88,7 @@ import GHC.Core qualified as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarRole, coVarTypes, coercionKind, coercionLKind, coercionRKind, coercionRole, existsCoRule, liftCoSubstWith, matchableAppProjectionRule, mkReflCo, mkSymCo, mkTyConAppCo, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BranchedAxiom, BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, coAxiomBranches, coAxiomName, coAxiomNthBranch, coAxiomRole, coAxiomSingleBranch, matchableProjectionDirection, numBranches)
-import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon, promotedDataConMatchabilityArity, stripPromotedDataConMatchabilityArgs)
+import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, HsImplBang (..), dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConRepArgTys, dataConRepArity, dataConRepFieldCounts, dataConRepStrictness, dataConRetainedResultProofs, dataConSourceArity, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, dataConWrapId_maybe, eqSpecPreds, eqSpecTyVar, eqSpecType, isMarkedStrict, isUnpacked, isVanillaDataCon, promotedDataConMatchabilityArity, stripPromotedDataConMatchabilityArgs)
 import GHC.Core.FVs (exprFreeVars, exprSomeFreeVars, exprsFreeVars)
 import GHC.Core.Make (
     mkCharExpr,
@@ -11696,12 +11696,12 @@ Check the live constructor order and field slots before using the kernel
 declaration. Select the primop that fits the target as specified by DTT3
 in Note [DataToTag overview] in GHC.Tc.Instance.Class.
 
-Both operands must have the same applied type. For a parameterized
-datatype, accept only ordinary lifted type parameters. Instantiate each
-alternative with the actual arguments in reverse binder order. Under
-the left fields, shift the arguments for the right case together with
-its scrutinee. A field can refer to an outer type variable even though
-the comparison does not inspect that field.
+Both operands must have the same applied type. Allow lifted type
+parameters and indices over closed datatypes. For an indexed constructor,
+check that the worker takes the original nominal result equalities before
+its lazy fields. Its alternative binds the existential types first, then
+the equalities and fields. Shift the right case arguments and scrutinee
+under every binder of the left alternative.
 -}
 
 -- | Translate a checked Bool guard on a datatype with lazy fields.
@@ -11711,29 +11711,31 @@ trPayloadTagGuard env tc args tag left right matched different = do
         tags = map dataConTag constructors
         size = length constructors
         mask = maskOf tc args
+        params = tyConTyVars tc
+        indexed = any (indexKind . tyVarKind) params
     limit <- M (\s -> Right (maxSmallTag (stLiteralBounds s), s))
     unless
         ( isAlgTyCon tc
             && not (isNewTyCon tc || isClassTyCon tc || isCoinductiveTyCon tc || isTypeDataTyCon tc)
-            && (null args || isVanillaAlgTyCon tc)
-            && length args == length (tyConTyVars tc)
-            && all ((`eqType` liftedTypeKind) . tyVarKind) (tyConTyVars tc)
-            && all ((`eqType` liftedTypeKind) . typeKind) args
+            && (indexed || null args || isVanillaAlgTyCon tc)
+            && length args == length params
+            && and (zipWith parameter params args)
             && all isNothing mask
             && size >= 2
             && any ((> 0) . dataConSourceArity) constructors
             && tags == [1 .. size]
-            && all lazyLayout constructors
+            && all (lazyLayout indexed) constructors
             && maybe False (\bound -> wiredTagOp (if size <= bound then DataToTagSmallOp else DataToTagLargeOp) tag) limit
         )
         $ failM ("unsupported datatype tag table: " ++ pp tc)
     (d, declSlots) <- tyConInfoMasked tc mask
     decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
     live <- trDeclMasked tc mask declSlots
+    kinds <- fst <$> trParamKinds TySubst.emptySubst params
     slots <- case (decl, live) of
         (Just cached, MkDecl ks cons)
             | null declSlots
-            , ks == replicate (length args) kType
+            , ks == kinds
             , cached == live
             , length cons == size
             , and (zipWith slotsMatch constructors cons) ->
@@ -11746,8 +11748,8 @@ trPayloadTagGuard env tc args tag left right matched different = do
     yes <- workerApp env trueDataCon [] []
     no <- workerApp env falseDataCon [] []
     let argEnv = Syn.tyArgs (revTys ts)
-        arm params (dc, MkCon fields) scope =
-            defaultAlt scope dc fields (galtTy fields (slotFieldPis TMultMany fields params) params r)
+        arm locals (dc, MkCon fields) scope =
+            defaultAlt scope dc fields (galtTy fields (slotFieldPis TMultMany fields locals) locals r)
         open fields e = foldr (const (shiftE Zero)) e fields
     rows <- forM slots $ \entry@(dc, MkCon fields) -> arm argEnv entry env $ \scope -> do
         let inner = foldr (const (shiftArgs Zero)) argEnv fields
@@ -11758,23 +11760,45 @@ trPayloadTagGuard env tc args tag left right matched different = do
     matched' <- trExprAt env boolTy matched
     pure (ECase TMultMany (ECase TMultMany a r rows) r [different', matched'])
   where
-    lazyLayout dc =
-        isVanillaDataCon dc
+    indexKind k = case Fam.monomorphicDatatype k of
+        Just ty -> not (isTypeDataTyCon ty || isClassTyCon ty)
+        Nothing -> False
+
+    parameter tv a =
+        let k = tyVarKind tv
+         in (k `eqType` liftedTypeKind || indexKind k) && typeKind a `eqType` k
+
+    lazyLayout indexed dc =
+        binders
             && not (retainedTele dc)
-            && dataConUserTyVars dc == dataConUnivTyVars dc
-            && length (dataConUnivTyVars dc) == length args
+            && length univ == length args
             && dataConTyCon dc == tc
             && length source == dataConSourceArity dc
             && length worker == length source
-            && length worker == dataConRepArity dc
+            && length (dataConRepArgTys dc) == dataConRepArity dc
             && dataConRepFieldCounts dc == replicate (length source) 1
             && length bangs == length source
             && all lazyBang bangs
             && all (not . isMarkedStrict) (dataConRepStrictness dc)
             && and (zipWith sameField source worker)
       where
-        source = dataConOrigArgTys dc
-        worker = dataConRepArgTys dc
+        (univ, exs, specs, theta, source, _) = dataConFullSig dc
+        (proofs, worker) = splitAt (length specs) (dataConRepArgTys dc)
+        binders
+            | indexed =
+                not (null specs)
+                    && null theta
+                    && not (dataConHasTrailingContext dc)
+                    && null (dataConRetainedResultProofs dc)
+                    && isNothing (dataConGadtProof_maybe dc)
+                    && exs == dataConExTyCoVars dc
+                    && all (\v -> isTyVar v && indexKind (tyVarKind v)) exs
+                    && all indexEq specs
+                    && dataConUserTyVars dc == filter (`notElem` map eqSpecTyVar specs) univ ++ exs
+                    && all (isManyTy . R.scaledMult) proofs
+                    && eqTypes (map R.scaledThing proofs) (eqSpecPreds specs)
+            | otherwise = isVanillaDataCon dc && dataConUserTyVars dc == univ
+        indexEq spec = let k = tyVarKind (eqSpecTyVar spec) in indexKind k && typeKind (eqSpecType spec) `eqType` k
         bangs = dataConImplBangs dc
 
     lazyBang HsLazy = True
@@ -11785,7 +11809,18 @@ trPayloadTagGuard env tc args tag left right matched different = do
             && R.scaledThing source `eqType` R.scaledThing worker
             && R.scaledMult source `eqType` R.scaledMult worker
 
-    slotsMatch dc (MkCon fields) = length fields == dataConSourceArity dc && all plainField fields
+    slotsMatch dc (MkCon fields) =
+        let (_, exs, specs, _, _, _) = dataConFullSig dc
+            (xs, rest) = splitAt (length exs) fields
+            (qs, fs) = splitAt (length specs) rest
+         in length fields == length exs + length specs + dataConSourceArity dc
+                && all existential xs
+                && all equation qs
+                && all plainField fs
+    existential SEx{} = True
+    existential _ = False
+    equation SEq{} = True
+    equation _ = False
     plainField SField{} = True
     plainField _ = False
 

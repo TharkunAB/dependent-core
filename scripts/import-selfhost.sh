@@ -426,15 +426,16 @@ run_pool() {
   spawn_job run_check_module 4 "Data.Function.Dependent" 0 8 "$DEPENDENT_BASE/Data/Function/Dependent.hs"
   spawn_job run_check_module 5 "Data.Sigma.Dependent" 0 4 "$DEPENDENT_BASE/Data/Sigma/Dependent.hs"
   spawn_job run_check_module 6 "Data.Type.Equality.Dependent" 0 15 "$DEPENDENT_BASE/Data/Type/Equality/Dependent.hs"
-  spawn_job run_check_module 7 "Data.Nat.Dependent" 0 45 "$DEPENDENT_BASE/Data/Nat/Dependent.hs" --show-assumptions \
-    '$fEqNat_$c==' '$fNumNat3' '$fNumNat5' '$fNumNat7' '$fNumNat9' '$fNumNat13' '$fNumNat15' '$fNumNat17' '$fNumNat19' \
+  spawn_job run_check_module 7 "Data.Nat.Dependent" 0 46 "$DEPENDENT_BASE/Data/Nat/Dependent.hs" --show-assumptions \
+    '$fEqNat_$c==' '$fEqLE_$c==' '$fNumNat3' '$fNumNat5' '$fNumNat7' '$fNumNat9' '$fNumNat13' '$fNumNat15' '$fNumNat17' '$fNumNat19' \
     '$fShowNat_$cshowsPrec' '$fShowLE_$cshowsPrec'
   spawn_job run_check_module 8 "Data.Decision" 0 34 "$DEPENDENT_BASE/Data/Decision.hs" \
     --show-assumptions eqNatSoundLocal '$fDecEqNat_$cdecEq' --check-only '$fDecEqNat'
-  spawn_job run_check_module 9 "Data.Fin.Dependent" 0 8 "$DEPENDENT_BASE/Data/Fin/Dependent.hs"
-  spawn_job run_check_module 10 "Data.Vec.Dependent" 0 30 "$DEPENDENT_BASE/Data/Vec/Dependent.hs" --show-assumptions \
-    '$fShowVec_$cshowsPrec' mkFinVec
-  spawn_job run_check_module_omit 11 "Data.Vec.Dependent" 20 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
+  spawn_job run_check_module 9 "Data.Fin.Dependent" 0 19 "$DEPENDENT_BASE/Data/Fin/Dependent.hs" \
+    --show-assumptions '$fEqFin_$c=='
+  spawn_job run_check_module 10 "Data.Vec.Dependent" 0 31 "$DEPENDENT_BASE/Data/Vec/Dependent.hs" --show-assumptions \
+    '$fEqVec_$c==' '$fShowVec_$cshowsPrec' mkFinVec
+  spawn_job run_check_module_omit 11 "Data.Vec.Dependent" 31 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
   spawn_job run_check_module 12 "Data.Nat.Dependent.Properties" 0 21 "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs" plusComm mulComm
   spawn_job run_check_module 13 "Data.List.Dependent.Properties" 0 2 "$DEPENDENT_BASE/Data/List/Dependent/Properties.hs" \
     appendNilR mapId lengthZip lengthReverseOnto
@@ -515,7 +516,8 @@ run_pool() {
     --dep "$vec_proof" appendQ fromListQ snocQ toVecQ
   spawn_job run_check_module 47 "Data.Deque.Dependent" 0 21 "$DEPENDENT_CONTAINERS/Data/Deque/Dependent.hs" \
     --dep "$vec_proof" fromListD fromVecD toVecD
-  spawn_job run_check_module 48 "Data.Graph.Dependent" 0 9 "$DEPENDENT_CONTAINERS/Data/Graph/Dependent.hs"
+  spawn_job run_check_module 48 "Data.Graph.Dependent" 0 47 "$DEPENDENT_CONTAINERS/Data/Graph/Dependent.hs" \
+    --show-assumptions isValidTopOrder
   spawn_job run_check_module 49 "Data.Sequence.Dependent" 0 100 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs" \
     splitFin viewLSeq viewRSeq
   # Map uses checked AVL values. Set also uses Map.singleton.
