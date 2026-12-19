@@ -611,6 +611,8 @@ revAppendRolesSuffixLe ::
     RolesLe (revAppendRoles rs1 acc1) (revAppendRoles rs2 acc2) ->
     RolesLe acc1 acc2
 revAppendRolesSuffixLe [] [] _ _ RLNil RLNil le = le
+revAppendRolesSuffixLe [] (_ : _) _ _ RLNil l _ = case l of {}
+revAppendRolesSuffixLe (_ : _) [] _ _ (RLCons _) l _ = case l of {}
 revAppendRolesSuffixLe (r1 : rs1) (r2 : rs2) acc1 acc2 (RLCons rl1) (RLCons rl2) le =
     case revAppendRolesSuffixLe rs1 rs2 (r1 : acc1) (r2 : acc2) rl1 rl2 le of
         ListLECons _ rest -> rest
@@ -2164,6 +2166,8 @@ bumpKindsLe ::
     RoleKinds rt' rs' ks rsRev' ->
     RolesLe (bumpKinds rt ks rs rsRev) (revAppendRoles rs' rsRev')
 bumpKindsLe _ [] [] _ _ ListLENil leRev RKNil = leRev
+bumpKindsLe _ [] (_ : _) _ _ (ListLECons _ _) _ rk = case rk of {}
+bumpKindsLe _ (_ : _) [] _ _ ListLENil _ rk = case rk of {}
 bumpKindsLe rt (k : ks) (r : rs) rsRev rtle (ListLECons leHead leTail) leRev (RKCons rk rest) =
     let le1 = bumpKindLe rt Zero k rsRev rtle leRev rk
      in bumpKindsLe rt ks rs (r : bumpKind rt Zero k rsRev) rtle leTail (ListLECons leHead le1) rest
@@ -2258,6 +2262,7 @@ stepDeclsLe ::
     RolesOk sig rt' ds rts' ->
     RoleTableLe (stepDecls rt ds rts) rts'
 stepDeclsLe _ [] [] _ ListLENil RolesNil = ListLENil
+stepDeclsLe _ [] (_ : _) _ (ListLECons _ _) ok = case ok of {}
 stepDeclsLe rt (MkDecl ks cs : ds) (rs : rts) rtle (ListLECons le restLe) (RolesDecl rk rcs restOk) =
     let le1 = bumpKindsLe rt ks rs [] rtle le ListLENil rk
         le2 = bumpConsLe rt cs (bumpKinds rt ks rs []) rtle le1 rcs
@@ -2275,6 +2280,7 @@ stepDeclsLe rt (MkNewDecl ks rep : ds) (rs : rts) rtle (ListLECons le restLe) (R
         le2 = bumpTyLe rt Zero rep RRep (bumpKinds rt ks rs []) rtle le1 RGRep rrep
      in case revRolesInvolR le of
             Refl -> ListLECons (revRolesLe le2) (stepDeclsLe rt ds rts rtle restLe restOk)
+stepDeclsLe _ (_ : _) [] _ ListLENil ok = case ok of {}
 
 -- | Same-length witness between a typing context and a role list.
 type CtxLen :: List Entry -> List Role -> Type

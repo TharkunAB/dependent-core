@@ -609,9 +609,9 @@ run_pool() {
 }
 
 run_roles() {
-  run_check_module 69 "DHCore.Dep.Roles" 0 118 "$ROOT/src/DHCore/Dep/Roles.hs" \
+  run_check_module 69 "DHCore.Dep.Roles" 0 121 "$ROOT/src/DHCore/Dep/Roles.hs" \
     --dep "$thinning_proof" --dep "$syntax_proof" roleGeTrans notPhantGe rolesLeTrans inferLeastRoles1 \
-    paramCtxAccLen belowNominal inferLeastRoles2 \
+    paramCtxAccLen belowNominal revAppendRolesSuffixLe inferLeastRoles2 \
     bumpAt bumpVar 'bumpTy+bumpTyAct+bumpApp+bumpTys+bumpKind+bumpExpr+bumpExprs+bumpRCo+bumpRArgs+bumpSizeSub+bumpRCos+bumpSubMult+bumpCloseCo+bumpAppStep' \
     bumpTy bumpTyAct bumpApp bumpKind bumpTys bumpExpr bumpExprs bumpAppStep \
     bumpAtMono bumpVarMono lookupBumpAt lookupBumpVar \
@@ -621,7 +621,7 @@ run_roles() {
     'bumpTyLe+bumpTyActLe+bumpTysLe+bumpKindLe+bumpAppApplyLe+bumpExprLe+bumpExprsLe+bumpRCoLe+bumpRArgsLe+bumpSizeSubLe+bumpRCosLe+bumpSubMultLe+bumpCloseCoLe' \
     bumpTyLe bumpTyActLe bumpTysLe bumpKindLe bumpAppApplyLe bumpExprLe bumpExprsLe \
     bumpRCoLe bumpRArgsLe bumpSizeSubLe bumpRCosLe bumpSubMultLe bumpCloseCoLe \
-    bumpSlotsLe bumpConsLe bumpTyPairLe bumpEqSlotLe bumpFieldSlotLe \
+    bumpKindsLe bumpSlotsLe bumpConsLe stepDeclsLe bumpTyPairLe bumpEqSlotLe bumpFieldSlotLe \
     bumpCon bumpCons bumpConsMono bumpKinds bumpKindsMono bumpSlots stepDecl stepDecls \
     bumpRCo bumpRArgs bumpSizeSub bumpRCos bumpSubMult bumpCloseCo \
     bumpRCoMono bumpRArgsMono bumpSizeSubMono bumpRCosMono bumpSubMultMono bumpCloseCoMono \
