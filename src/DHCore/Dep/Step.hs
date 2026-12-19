@@ -1142,11 +1142,13 @@ coArgsUniqueAgree ag left right =
 
 {- Note [Representational endpoint comparison]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-The proof for agreeing contexts is mutually recursive with kinding and
-nominal comparison. Match both arguments directly there. The termination
+The direct proof is mutually recursive with kinding and nominal
+comparison. Match both arguments directly there. The termination
 check needs to see both smaller premises in those calls.
 
-For one context, take nominal comparison as a premise. Use it for
+The proof for values takes nominal comparison as a premise. Extend
+the agreement only under a common binder. Use the same proof at
+reflexive agreement for the one-context results. Use the premise for
 nominal children, runtime classifiers and binder kinds. CArr on a reflexive
 domain records its runtime classifier in the left arrow type. CAllD
 on a constant body records both binder kinds. Compare the original
@@ -1184,36 +1186,39 @@ binderAll ::
 binderAll mf tag wk wl kc = CAllD tag (CRefl mf) mf mf kc wk wl KSize KSize (CRefl KSize)
 {-# NOINLINE binderAll #-}
 
--- | Compare nominal coercions in any single context.
+-- | Compare nominal coercions across any agreeing contexts.
 type NominalComparison sig =
-    forall ctx co a b c d. CoHas sig ctx co a b -> CoHas sig ctx co c d -> Eq2 a c b d
+    forall g h co a b c d. CtxAgree g h -> CoHas sig g co a b -> CoHas sig h co c d -> Eq2 a c b d
 
--- | Compare representational endpoints in a common context.
+-- | Compare representational endpoints in agreeing contexts.
 rcoBy ::
     NominalComparison sig ->
+    CtxAgree g h ->
     RCoHas sig g r a b ->
-    RCoHas sig g r c d ->
+    RCoHas sig h r c d ->
     Eq2 a c b d
-rcoBy nominal left right =
-    rcoUniqueWith nominal (\l r -> rcoBy nominal l r) (\l r -> rcoListBy nominal l r) (\l r -> rcoArgsBy nominal l r) left right
+rcoBy nominal ag left right =
+    rcoUniqueWith ag (\l r -> nominal ag l r) (\l r -> rcoBy nominal ag l r) (\l r -> rcoBy nominal (CtxAgreeCons ag) l r) (\l r -> rcoListBy nominal ag l r) (\l r -> rcoArgsBy nominal ag l r) left right
 
 -- | Compare components with the same nominal comparison.
 rcoListBy ::
     NominalComparison sig ->
+    CtxAgree g h ->
     RCoList sig g rs as bs ->
-    RCoList sig g rs cs ds ->
+    RCoList sig h rs cs ds ->
     Eq2 as cs bs ds
-rcoListBy nominal left right =
-    rcoListUniqueWith (\l r -> rcoBy nominal l r) (\l r -> rcoListBy nominal l r) left right
+rcoListBy nominal ag left right =
+    rcoListUniqueWith (\l r -> rcoBy nominal ag l r) (\l r -> rcoListBy nominal ag l r) left right
 
 -- | Compare arguments with the same nominal comparison.
 rcoArgsBy ::
     NominalComparison sig ->
+    CtxAgree g h ->
     RCoArgs sig g rs roles as bs ->
-    RCoArgs sig g rs roles' cs ds ->
+    RCoArgs sig h rs roles' cs ds ->
     Eq2 as cs bs ds
-rcoArgsBy nominal left right =
-    rcoArgsUniqueWith nominal (\l r -> rcoBy nominal l r) (\l r -> rcoArgsBy nominal l r) left right
+rcoArgsBy nominal ag left right =
+    rcoArgsUniqueWith (\l r -> nominal ag l r) (\l r -> rcoBy nominal ag l r) (\l r -> rcoArgsBy nominal ag l r) left right
 
 -- | Representational coercion endpoints are unique across agreeing contexts.
 rcoUniqueAgree :: CtxAgree g1 g2 -> RCoHas sig g1 rco t1 t2 -> RCoHas sig g2 rco u1 u2 -> Eq2 t1 u1 t2 u2
@@ -1498,9 +1503,9 @@ repFixedCompare RVFixed = Eq2 Refl Refl
 
 -- | Use the equality of the child endpoints in the two projections.
 repUnaryCompare ::
-    (forall r a b c d. RCoHas sig g r a b -> RCoHas sig g r c d -> Eq2 a c b d) ->
+    (forall r a b c d. RCoHas sig g r a b -> RCoHas sig h r c d -> Eq2 a c b d) ->
     RCoHas sig g child x y ->
-    RepView sig g r a b (RepUnary child) ->
+    RepView sig h r a b (RepUnary child) ->
     Eq2 (RepFirst r x y) a (RepSecond r x y) b
 repUnaryCompare child left (RVUnary right) = case child left right of
     Eq2 Refl Refl -> Eq2 Refl Refl
@@ -1533,84 +1538,86 @@ repVectors (RVVectors p) = p
 
 -- | Compare both derivations in the order of the left premises.
 rcoUniqueWith ::
-    NominalComparison sig ->
-    (forall ctx r a b c d. RCoHas sig ctx r a b -> RCoHas sig ctx r c d -> Eq2 a c b d) ->
-    (forall rs as bs cs ds. RCoList sig g rs as bs -> RCoList sig g rs cs ds -> Eq2 as cs bs ds) ->
-    (forall rs roles roles' as bs cs ds. RCoArgs sig g rs roles as bs -> RCoArgs sig g rs roles' cs ds -> Eq2 as cs bs ds) ->
+    CtxAgree g h ->
+    (forall co a b c d. CoHas sig g co a b -> CoHas sig h co c d -> Eq2 a c b d) ->
+    (forall r a b c d. RCoHas sig g r a b -> RCoHas sig h r c d -> Eq2 a c b d) ->
+    (forall en r a b c d. RCoHas sig (en : g) r a b -> RCoHas sig (en : h) r c d -> Eq2 a c b d) ->
+    (forall rs as bs cs ds. RCoList sig g rs as bs -> RCoList sig h rs cs ds -> Eq2 as cs bs ds) ->
+    (forall rs roles roles' as bs cs ds. RCoArgs sig g rs roles as bs -> RCoArgs sig h rs roles' cs ds -> Eq2 as cs bs ds) ->
     RCoHas sig g rco t1 t2 ->
-    RCoHas sig g rco u1 u2 ->
+    RCoHas sig h rco u1 u2 ->
     Eq2 t1 u1 t2 u2
-rcoUniqueWith _ _ _ _ (RCRefl _) right = repFixedCompare (repView right)
-rcoUniqueWith _ _ _ _ (RCVar l1) right = case repTerms (repView right) of
-    RVVar l2 -> case lookupEntryUnique l1 l2 of
+rcoUniqueWith _ _ _ _ _ _ (RCRefl _) right = repFixedCompare (repView right)
+rcoUniqueWith ag _ _ _ _ _ (RCVar l1) right = case repTerms (repView right) of
+    RVVar l2 -> case ctxAgreeLookup ag l1 l2 of
         Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCCoArrRR d1) right = repUnaryCompare child d1 (repView right)
-rcoUniqueWith _ child _ _ (RCCoArrLR d1) right = repUnaryCompare child d1 (repView right)
-rcoUniqueWith _ child _ _ (RCSym d1) right = repUnaryCompare child d1 (repView right)
-rcoUniqueWith _ child _ _ (RCTrans a1 b1) right = case repTerms (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCCoArrRR d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ child _ _ _ (RCCoArrLR d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ child _ _ _ (RCSym d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ child _ _ _ (RCTrans a1 b1) right = case repTerms (repView right) of
     RVTrans a2 b2 -> case child a1 a2 of
         Eq2 Refl _ -> case child b1 b2 of
             Eq2 _ Refl -> Eq2 Refl Refl
-rcoUniqueWith nominal _ _ _ (RCSub d1) right = case repTerms (repView right) of
+rcoUniqueWith _ nominal _ _ _ _ (RCSub d1) right = case repTerms (repView right) of
     RVSub d2 -> nominal d1 d2
-rcoUniqueWith _ _ _ _ (RCNew l1 _) right = case repTerms (repView right) of
+rcoUniqueWith _ _ _ _ _ _ (RCNew l1 _) right = case repTerms (repView right) of
     RVNew l2 -> case lookupUnique l1 l2 of
         Refl -> Eq2 Refl Refl
-rcoUniqueWith nominal child _ _ left@RCArr{} right = rcoArrCompare nominal child left (repBinders (repView right))
-rcoUniqueWith _ child _ _ (RCAll _ _ _ _ d1) right = case repBinders (repView right) of
+rcoUniqueWith _ nominal child _ _ _ left@RCArr{} right = rcoArrCompare nominal child left (repBinders (repView right))
+rcoUniqueWith _ _ _ child _ _ (RCAll _ _ _ _ d1) right = case repBinders (repView right) of
     RVAll d2 -> case child d1 d2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith nominal child _ _ (RCAllD tag1 m1 km1 _ k1 wk1 wl1 _ _ b1) right = case repBinders (repView right) of
+rcoUniqueWith _ nominal _ child _ _ (RCAllD tag1 m1 km1 _ k1 wk1 wl1 _ _ b1) right = case repBinders (repView right) of
     RVAllD tag2 m2 km2 k2 wk2 wl2 b2 -> case nominal m1 m2 of
         Eq2 Refl Refl -> case nominal (binderAll km1 tag1 wk1 wl1 k1) (binderAll km2 tag2 wk2 wl2 k2) of
             Eq2 Refl Refl -> case child b1 b2 of
                 Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCExists d1 _ _) right = repUnaryCompare child d1 (repView right)
-rcoUniqueWith _ _ _ _ RCReplay{} right = repFixedCompare (repView right)
-rcoUniqueWith _ _ _ _ RCPackKind{} right = repFixedCompare (repView right)
-rcoUniqueWith _ _ _ _ RCPackField{} right = repFixedCompare (repView right)
-rcoUniqueWith _ child _ _ left@RCPi{} right = rcoPiCompare child left (repBinders (repView right))
-rcoUniqueWith nominal child _ _ left@RCPiD{} right = rcoPiDCompare nominal child left (repBinders (repView right))
-rcoUniqueWith _ _ _ args (RCCon _ _ ds1 _ _) right = case repTerms (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCExists d1 _ _) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ _ _ _ _ RCReplay{} right = repFixedCompare (repView right)
+rcoUniqueWith _ _ _ _ _ _ RCPackKind{} right = repFixedCompare (repView right)
+rcoUniqueWith _ _ _ _ _ _ RCPackField{} right = repFixedCompare (repView right)
+rcoUniqueWith _ _ _ child _ _ left@RCPi{} right = rcoPiCompare child left (repBinders (repView right))
+rcoUniqueWith _ nominal _ child _ _ left@RCPiD{} right = rcoPiDCompare nominal child left (repBinders (repView right))
+rcoUniqueWith _ _ _ _ _ args (RCCon _ _ ds1 _ _) right = case repTerms (repView right) of
     RVCon ds2 -> case args ds1 ds2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith nominal child _ _ (RCApp f1 a1 _ _) right = case repTerms (repView right) of
+rcoUniqueWith _ nominal child _ _ _ (RCApp f1 a1 _ _) right = case repTerms (repView right) of
     RVApp f2 a2 -> case child f1 f2 of
         Eq2 Refl Refl -> case nominal a1 a2 of
             Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCFunDom v11 v12 d1) right = case repSelectors (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCFunDom v11 v12 d1) right = case repSelectors (repView right) of
     RVFunDom v21 v22 d2 -> case child d1 d2 of
         Eq2 Refl Refl -> case funViewUnique v11 v21 of
             Eq2 Refl _ -> case funViewUnique v12 v22 of
                 Eq2 Refl _ -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCFunInst v11 v12 d1 _) right = case repSelectors (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCFunInst v11 v12 d1 _) right = case repSelectors (repView right) of
     RVFunInst v21 v22 d2 -> case child d1 d2 of
         Eq2 Refl Refl -> case funViewUnique v11 v21 of
             Eq2 _ Refl -> case funViewUnique v12 v22 of
                 Eq2 _ Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCDom d1) right = repUnaryCompare child d1 (repView right)
-rcoUniqueWith _ child _ _ (RCSoloField _ _ d1) right = repUnaryCompare child d1 (repView right)
-rcoUniqueWith _ child _ _ (RCCod d1) right = repUnaryCompare child d1 (repView right)
-rcoUniqueWith _ child _ _ (RCInst d1 _) right = case repInsts (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCDom d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ child _ _ _ (RCSoloField _ _ d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ child _ _ _ (RCCod d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ child _ _ _ (RCInst d1 _) right = case repInsts (repView right) of
     RVInst d2 -> case child d1 d2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCInstK d1 _) right = case repInsts (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCInstK d1 _) right = case repInsts (repView right) of
     RVInstK d2 -> case child d1 d2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCInstArr _ d1 _) right = case repInsts (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCInstArr _ d1 _) right = case repInsts (repView right) of
     RVInstArr d2 -> case child d1 d2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCPiDom d1) right = repUnaryCompare child d1 (repView right)
-rcoUniqueWith _ child _ _ (RCInstR d1 _) right = case repInsts (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCPiDom d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ child _ _ _ (RCInstR d1 _) right = case repInsts (repView right) of
     RVInstR d2 -> case child d1 d2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCCoInst d1 _) right = case repInsts (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCCoInst d1 _) right = case repInsts (repView right) of
     RVCoInst d2 -> case child d1 d2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCCoInstR d1 _) right = case repInsts (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCCoInstR d1 _) right = case repInsts (repView right) of
     RVCoInstR d2 -> case child d1 d2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCField d1 e11 e12 ld1 lj1 _ _ _ _ i11 i12) right = case repSelectors (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCField d1 e11 e12 ld1 lj1 _ _ _ _ i11 i12) right = case repSelectors (repView right) of
     RVField d2 e21 e22 ld2 lj2 i21 i22 ->
         case child d1 d2 of
             Eq2 Refl Refl -> case e11 of
@@ -1624,23 +1631,23 @@ rcoUniqueWith _ child _ _ (RCField d1 e11 e12 ld1 lj1 _ _ _ _ i11 i12) right = c
                                             Refl -> case i12 of
                                                 Refl -> case i22 of
                                                     Refl -> Eq2 Refl Refl
-rcoUniqueWith nominal child _ _ (RCSizeArr a1 b1 _ _ _ _) right = case repTerms (repView right) of
+rcoUniqueWith _ nominal child _ _ _ (RCSizeArr a1 b1 _ _ _ _) right = case repTerms (repView right) of
     RVSizeArr a2 b2 -> case nominal a1 a2 of
         Eq2 Refl Refl -> case child b1 b2 of
             Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCSizeArrCod d1) right = repUnaryCompare child d1 (repView right)
-rcoUniqueWith _ _ list _ (RCUTuple d1 _ _) right = case repVectors (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCSizeArrCod d1) right = repUnaryCompare child d1 (repView right)
+rcoUniqueWith _ _ _ _ list _ (RCUTuple d1 _ _) right = case repVectors (repView right) of
     RVUTuple d2 -> case list d1 d2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCUTupleElem d1 l11 l12) right = case repVectors (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCUTupleElem d1 l11 l12) right = case repVectors (repView right) of
     RVUTupleElem d2 l21 l22 -> case child d1 d2 of
         Eq2 Refl Refl -> case lookupUnique l11 l21 of
             Refl -> case lookupUnique l12 l22 of
                 Refl -> Eq2 Refl Refl
-rcoUniqueWith _ _ list _ (RCUSum d1 _ _) right = case repVectors (repView right) of
+rcoUniqueWith _ _ _ _ list _ (RCUSum d1 _ _) right = case repVectors (repView right) of
     RVUSum d2 -> case list d1 d2 of
         Eq2 Refl Refl -> Eq2 Refl Refl
-rcoUniqueWith _ child _ _ (RCUSumElem d1 l11 l12) right = case repVectors (repView right) of
+rcoUniqueWith _ _ child _ _ _ (RCUSumElem d1 l11 l12) right = case repVectors (repView right) of
     RVUSumElem d2 l21 l22 -> case child d1 d2 of
         Eq2 Refl Refl -> case lookupUnique l11 l21 of
             Refl -> case lookupUnique l12 l22 of
@@ -1649,10 +1656,10 @@ rcoUniqueWith _ child _ _ (RCUSumElem d1 l11 l12) right = case repVectors (repVi
 
 -- | Check the runtime premises on the left before the right witness.
 rcoArrCompare ::
-    NominalComparison sig ->
-    (forall r a b c d. RCoHas sig g r a b -> RCoHas sig g r c d -> Eq2 a c b d) ->
+    (forall co a b c d. CoHas sig g co a b -> CoHas sig h co c d -> Eq2 a c b d) ->
+    (forall r a b c d. RCoHas sig g r a b -> RCoHas sig h r c d -> Eq2 a c b d) ->
     RCoHas sig g (RCoArr tm mf mp a b) t1 t2 ->
-    RepBinders sig g (RCoArr tm mf mp a b) u1 u2 ->
+    RepBinders sig h (RCoArr tm mf mp a b) u1 u2 ->
     Eq2 t1 u1 t2 u2
 rcoArrCompare nominal child (RCArr m1 p1 _ _ a1 a1rt@RuntimeType{} _ b1 b1rt@RuntimeType{} _) right = case right of
     RVArr m2 p2 a2 a2rt@RuntimeType{} b2 b2rt@RuntimeType{} ->
@@ -1666,9 +1673,9 @@ rcoArrCompare nominal child (RCArr m1 p1 _ _ a1 a1rt@RuntimeType{} _ b1 b1rt@Run
 
 -- | Compare the retained function premises at a fixed syntax index.
 rcoPiCompare ::
-    (forall ctx c x y u v. RCoHas sig ctx c x y -> RCoHas sig ctx c u v -> Eq2 x u y v) ->
+    (forall en c x y u v. RCoHas sig (en : g) c x y -> RCoHas sig (en : h) c u v -> Eq2 x u y v) ->
     RCoHas sig g (RCoPi tm vl vr mp a r) t1 t2 ->
-    RepBinders sig g (RCoPi tm vl vr mp a r) u1 u2 ->
+    RepBinders sig h (RCoPi tm vl vr mp a r) u1 u2 ->
     Eq2 t1 u1 t2 u2
 rcoPiCompare child (RCPi _ _ _ _ _ d1) right = case right of
     RVPi d2 -> case child d1 d2 of
@@ -1677,10 +1684,10 @@ rcoPiCompare child (RCPi _ _ _ _ _ d1) right = case right of
 
 -- | Compare the dependent retained function premises at a fixed syntax index.
 rcoPiDCompare ::
-    NominalComparison sig ->
-    (forall ctx c x y u v. RCoHas sig ctx c x y -> RCoHas sig ctx c u v -> Eq2 x u y v) ->
+    (forall co a b c d. CoHas sig g co a b -> CoHas sig h co c d -> Eq2 a c b d) ->
+    (forall en c x y u v. RCoHas sig (en : g) c x y -> RCoHas sig (en : h) c u v -> Eq2 x u y v) ->
     RCoHas sig g (RCoPiD tm vl vr mp a r) t1 t2 ->
-    RepBinders sig g (RCoPiD tm vl vr mp a r) u1 u2 ->
+    RepBinders sig h (RCoPiD tm vl vr mp a r) u1 u2 ->
     Eq2 t1 u1 t2 u2
 rcoPiDCompare nominal child (RCPiD _ p1 _ _ a1 _ _ _ _ b1) right = case right of
     RVPiD p2 a2 b2 -> case nominal p1 p2 of
@@ -1750,15 +1757,15 @@ coArgsUnique left right = coArgsUniqueWith coUnique (\l r -> coArgsUnique l r) l
 
 -- | Representational coercion endpoints are unique in every context @g@.
 rcoUnique :: RCoHas sig g rco t1 t2 -> RCoHas sig g rco u1 u2 -> Eq2 t1 u1 t2 u2
-rcoUnique left right = rcoBy coUnique left right
+rcoUnique left right = rcoBy coUniqueAgree CtxAgreeRefl left right
 
 -- | Representational coercion list endpoints are unique in every context @g@.
 rcoListUnique :: RCoList sig g rcos ts1 us1 -> RCoList sig g rcos ts2 us2 -> Eq2 ts1 ts2 us1 us2
-rcoListUnique left right = rcoListBy coUnique left right
+rcoListUnique left right = rcoListBy coUniqueAgree CtxAgreeRefl left right
 
 -- | Representational coercion argument list endpoints are unique in every context @g@.
 rcoArgsUnique :: RCoArgs sig g rargs rs1 ts1 us1 -> RCoArgs sig g rargs rs2 ts2 us2 -> Eq2 ts1 ts2 us1 us2
-rcoArgsUnique left right = rcoArgsBy coUnique left right
+rcoArgsUnique left right = rcoArgsBy coUniqueAgree CtxAgreeRefl left right
 
 -- | Directed sub-multiplicity coercion endpoints are unique across agreeing contexts.
 subMultUniqueAgree :: CtxAgree g1 g2 -> SubMultHas sig g1 sc t1 t2 -> SubMultHas sig g2 sc u1 u2 -> Eq2 t1 u1 t2 u2
@@ -2108,73 +2115,406 @@ sizeSubUnique left right =
         left
         right
 
--- | A value does not step in any context @g@.
+{- Note [Select a strict literal]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A constructor can step only at its first pending strict field.
+Select that field from the ready telescope. Retain the actual
+primitive reduction to apply 'literalNoReduction'. The general
+'readyNoFieldStep' takes an unapplied promoted constructor as a
+type argument. The importer requires saturated literal heads.
+
+Inspect readiness before the field step at each position. Demand
+a tag witness only when the two positions differ.
+-}
+
+-- | Retrieve the strict literal that the step moves.
+data MovedLiteral sig g where
+    MovedLiteral :: PrimFieldReduction sig g (ELit l) e -> MovedLiteral sig g
+
+-- | Account for the tag of a lazy argument.
+lazyTag :: LazySlot t -> t :~: TagTm
+lazyTag LazyTm = Refl
+{-# NOINLINE lazyTag #-}
+
+-- | Force the lazy evidence before rejecting a strict tag.
+badLazy :: LazySlot TagPrim -> r
+badLazy l = case lazyTag l of {}
+{-# NOINLINE badLazy #-}
+
+-- | Erased positions cannot be primitive slots.
+badErased :: ErasedSlot TagPrim -> r
+badErased e = case e of {}
+{-# NOINLINE badErased #-}
+
+-- | Select the literal from an observed ready telescope.
+selectLiteral :: FieldsReady ELit ord es -> FieldStep ELit (PrimFieldReduction sig g) ord es fs -> MovedLiteral sig g
+selectLiteral ReadyEnd s = case s of {}
+selectLiteral (ReadyErased e d) s = case s of
+    FieldPastErased _ st -> selectLiteral d st
+    FieldPastLazy l _ -> disjointFields e l
+    FieldHere _ -> badErased e
+    FieldPastPrim _ -> badErased e
+selectLiteral (ReadyLazy l d) s = case s of
+    FieldPastLazy _ st -> selectLiteral d st
+    FieldPastErased e _ -> disjointFields e l
+    FieldHere _ -> badLazy l
+    FieldPastPrim _ -> badLazy l
+selectLiteral (ReadyPrim d) s = case s of
+    FieldHere st -> MovedLiteral st
+    FieldPastPrim st -> selectLiteral d st
+    FieldPastErased e _ -> badErased e
+    FieldPastLazy l _ -> badLazy l
+{-# NOINLINE selectLiteral #-}
+
+-- | Eliminate a contradictory Boolean equation.
+badAtom :: False :~: True -> a
+badAtom eq = case eq of {}
+{-# NOINLINE badAtom #-}
+
+-- | A cast spine cannot have a constructor head.
+badSpine :: IsCastSpine :~: IsConSpine d ts -> a
+badSpine eq = case eq of {}
+{-# NOINLINE badSpine #-}
+
+{- Note [Source of a step]
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+Matching every step rule against each value repeats thousands of
+impossible alternatives. Inspect the rule once. 'StepClass' separates
+the sources that never step from the sources that cannot be values.
+For the remaining six forms, keep just the premises used to refute a
+value. Each field stays lazy until the value proof needs it.
+
+Inspect the value before the step. At a representational cast, inspect
+the cast value first too. Only a constructor push requires endpoint
+comparison. See Note [Representational endpoint comparison].
+-}
+
+-- | Keep the arguments that affect disjointness with values.
+data StepShape
+    = Inert
+    | OtherRedex
+    | InPayload Expr
+    | InSize Expr SizeSubEv
+    | InClose CloseCoTarget Expr
+    | InMult Expr SubMultCo
+    | InFields (List SlotTag) (List Expr)
+    | InCast Expr RCo
+
+-- | Classify the source expression before inspecting the step.
+type family StepClass (e :: Expr) :: StepShape where
+    StepClass (ELam tm mp a b) = Inert
+    StepClass (ELamR tm vis mp a b) = Inert
+    StepClass (ETLam tm k b) = Inert
+    StepClass (ECoLam t1 t2 b) = Inert
+    StepClass (ECoLamR t1 t2 b) = Inert
+    StepClass (ESizeOrdLam p b) = Inert
+    StepClass (ESizeSubLam a b e) = Inert
+    StepClass (EDelay s i f body) = Inert
+    StepClass (ESolo e) = Inert
+    StepClass (EUTuple rs ts es) = Inert
+    StepClass (EUSum rs ts i e) = Inert
+    StepClass (ELit l) = Inert
+    StepClass (EMatch m) = Inert
+    StepClass EMultOne = Inert
+    StepClass EMultMany = Inert
+    StepClass (EMultMul p q) = Inert
+    StepClass ESize0 = Inert
+    StepClass (ESizeUp i) = Inert
+    StepClass (ESizeMax i j) = Inert
+    StepClass (ESizeFin i) = Inert
+    StepClass ESizeInfty = Inert
+    StepClass (EApp _ _) = OtherRedex
+    StepClass (ETApp _ _) = OtherRedex
+    StepClass (ECoApp _ _) = OtherRedex
+    StepClass (ECoAppR _ _) = OtherRedex
+    StepClass (EUnpack _ _ _ _ _) = OtherRedex
+    StepClass (EPrivateField _ _ _) = OtherRedex
+    StepClass (EObservedCase _ _ _ _ _) = OtherRedex
+    StepClass (EObservedField _ _ _) = OtherRedex
+    StepClass (EUnpackNested _ _ _ _) = OtherRedex
+    StepClass (EUnpackCase _ _ _ _) = OtherRedex
+    StepClass (EUnpackPack _ _ _ _ _) = OtherRedex
+    StepClass (ECast _ _) = OtherRedex
+    StepClass (ECase _ _ _ _) = OtherRedex
+    StepClass (ECaseMatch _ _ _ _) = OtherRedex
+    StepClass (ECaseSolo _ _) = OtherRedex
+    StepClass (EIntAdd _ _ _) = OtherRedex
+    StepClass (EPrimOp1 _ _ _) = OtherRedex
+    StepClass (EPrimOp2 _ _ _ _) = OtherRedex
+    StepClass (ECaseUTuple _ _ _) = OtherRedex
+    StepClass (ECaseUSum _ _ _) = OtherRedex
+    StepClass (ECaseLit _ _ _ _ _) = OtherRedex
+    StepClass (ECaseR _ _ _ _ _ _) = OtherRedex
+    StepClass (ELet _ _ _ _) = OtherRedex
+    StepClass (EFix _ _) = OtherRedex
+    StepClass (ESizeOrdApp _ _) = OtherRedex
+    StepClass (ESizeSubApp _ _) = OtherRedex
+    StepClass (EForce _ _ _) = OtherRedex
+    StepClass (ECon _ _ _ ord _ _ es) = InFields ord es
+    StepClass (EPack _ _ v) = InPayload v
+    StepClass (ESubMult v sc) = InMult v sc
+    StepClass (ECastR v r) = InCast v r
+    StepClass (ECoerceSize v sc) = InSize v sc
+    StepClass (ECloseCo tgt v) = InClose tgt v
+
+-- | A possible rule under a representational cast.
+data CastMove sig g v r where
+    CastInner :: Step sig g v y -> CastMove sig g v r
+    CastNominal :: CastMove sig g (ECast e co) r
+    CastOuter :: CastMove sig g (ECastR e co) r
+    CastPush :: RCoHas sig g r a b -> tConSpine b :~: IsConSpine d ts' -> CastMove sig g (ECon d j ts ord xs kos es) r
+
+-- | The step premises that can conflict with a value at this index.
+data StepView sig g shape where
+    OtherRule :: StepView sig g OtherRedex
+    PayloadRule :: Step sig g v y -> StepView sig g (InPayload v)
+    SizeInner :: Step sig g v y -> StepView sig g (InSize v sc)
+    SizeOuter :: isAtomSizeSub sc :~: False -> StepView sig g (InSize v sc)
+    CloseInner :: Step sig (EType (KVal TSize) : g) v y -> StepView sig g (InClose tgt v)
+    CloseOuter :: StepView sig g (InClose (CCTCon d pre post plans) v)
+    MultInner :: Step sig g v y -> StepView sig g (InMult v sc)
+    MultOuter :: isAtomSubMult sc :~: False -> StepView sig g (InMult v sc)
+    FieldsRule :: FieldStep ELit (PrimFieldReduction sig g) ord es fs -> StepView sig g (InFields ord es)
+    CastRule :: CastMove sig g v r -> StepView sig g (InCast v r)
+
+-- | Inspect only the outer step constructor.
+stepView :: Step sig g e y -> StepView sig g (StepClass e)
+stepView (SConField st) = FieldsRule st
+stepView SBeta{} = OtherRule
+stepView SBetaR{} = OtherRule
+stepView STBeta{} = OtherRule
+stepView SCoBeta{} = OtherRule
+stepView SCoBetaR{} = OtherRule
+stepView SAppL{} = OtherRule
+stepView STAppL{} = OtherRule
+stepView SCoAppL{} = OtherRule
+stepView SCoAppLR{} = OtherRule
+stepView SUnpack{} = OtherRule
+stepView SSuspendScrut{} = OtherRule
+stepView SSuspendPack{} = OtherRule
+stepView SSuspendCast{} = OtherRule
+stepView SObservedScrut{} = OtherRule
+stepView SObservedPack{} = OtherRule
+stepView SObservedCast{} = OtherRule
+stepView SObservedFieldScrut{} = OtherRule
+stepView SObservedFieldPack{} = OtherRule
+stepView SObservedFieldCast{} = OtherRule
+stepView SNestedScrut{} = OtherRule
+stepView SNestedPack{} = OtherRule
+stepView SNestedCast{} = OtherRule
+stepView SOpenCaseScrut{} = OtherRule
+stepView SOpenCasePack{} = OtherRule
+stepView SOpenCaseCast{} = OtherRule
+stepView SUnpackPack{} = OtherRule
+stepView (SPackCong st) = PayloadRule st
+stepView SSubMultRefl = MultOuter Refl
+stepView SSubMultTrans = MultOuter Refl
+stepView (SSubMultCong _ st) = MultInner st
+stepView SSubMultAppOne{} = OtherRule
+stepView SSubMultAppArr{} = OtherRule
+stepView SSubMultTApp{} = OtherRule
+stepView SSubMultAppPi{} = OtherRule
+stepView SCastCong{} = OtherRule
+stepView SCastLam{} = OtherRule
+stepView SCastMatch{} = OtherRule
+stepView SCastMultOne{} = OtherRule
+stepView SCastMultMany{} = OtherRule
+stepView SCastMultMul{} = OtherRule
+stepView SCastSize0{} = OtherRule
+stepView SCastSizeUp{} = OtherRule
+stepView SCastSizeMax{} = OtherRule
+stepView SCastSizeFin{} = OtherRule
+stepView SCastSizeInfty{} = OtherRule
+stepView SCastSolo{} = OtherRule
+stepView SCastUTuple{} = OtherRule
+stepView SCastUSum{} = OtherRule
+stepView SCastLit{} = OtherRule
+stepView SCastPack{} = OtherRule
+stepView SCastSubMult{} = OtherRule
+stepView SCastDelay{} = OtherRule
+stepView SCastCoerceSize{} = OtherRule
+stepView SCastCloseCo{} = OtherRule
+stepView SCastCon{} = OtherRule
+stepView SCastTrans{} = OtherRule
+stepView SCastNomR{} = OtherRule
+stepView SPush{} = OtherRule
+stepView (SCastRCong _ st) = CastRule (CastInner st)
+stepView SCastRNom = CastRule CastNominal
+stepView SCastRTrans = CastRule CastOuter
+stepView (SPushRCon _ d eq) = CastRule (CastPush d eq)
+stepView SPushRApp{} = OtherRule
+stepView SPushRAppR{} = OtherRule
+stepView SPushRAppSM{} = OtherRule
+stepView SPushRAppCS{} = OtherRule
+stepView SPushRAppCloseCo{} = OtherRule
+stepView SPushRTAppK{} = OtherRule
+stepView SPushRTAppArr{} = OtherRule
+stepView SPushRTAppKSM{} = OtherRule
+stepView SPushRTAppArrSM{} = OtherRule
+stepView SPushRCoApp{} = OtherRule
+stepView SPushRCoAppR{} = OtherRule
+stepView SCase{} = OtherRule
+stepView SCaseMatchScrut{} = OtherRule
+stepView SCaseMatchM{} = OtherRule
+stepView SCaseMatchU{} = OtherRule
+stepView SCaseMatchCastM{} = OtherRule
+stepView SCaseMatchCastU{} = OtherRule
+stepView SCaseSoloScrut{} = OtherRule
+stepView SCaseSolo{} = OtherRule
+stepView SCaseSoloCast{} = OtherRule
+stepView SIntAddLeft{} = OtherRule
+stepView SIntAddRight{} = OtherRule
+stepView SIntAddValues{} = OtherRule
+stepView SPrimOp1Arg{} = OtherRule
+stepView SPrimOp1Val{} = OtherRule
+stepView SPrimOp2Left{} = OtherRule
+stepView SPrimOp2Right{} = OtherRule
+stepView SPrimOp2Val{} = OtherRule
+stepView SCaseUTupleScrut{} = OtherRule
+stepView SCaseUTuple{} = OtherRule
+stepView SCaseUTupleCast{} = OtherRule
+stepView SCaseUSumScrut{} = OtherRule
+stepView SCaseUSum{} = OtherRule
+stepView SCaseUSumCast{} = OtherRule
+stepView SCaseLitScrut{} = OtherRule
+stepView SLitCase{} = OtherRule
+stepView SLitCaseCast{} = OtherRule
+stepView SCaseScrut{} = OtherRule
+stepView SCaseR{} = OtherRule
+stepView SCaseRScrut{} = OtherRule
+stepView SLet{} = OtherRule
+stepView SFix{} = OtherRule
+stepView SSizeOrdBeta{} = OtherRule
+stepView SSizeSubBeta{} = OtherRule
+stepView SSizeOrdAppL{} = OtherRule
+stepView SSizeSubAppL{} = OtherRule
+stepView SForceCong{} = OtherRule
+stepView SForceBeta{} = OtherRule
+stepView SForceSubDelay{} = OtherRule
+stepView SCoerceSizeRefl{} = SizeOuter Refl
+stepView SCoerceSizeTrans{} = SizeOuter Refl
+stepView SCoerceSizeCast{} = SizeOuter Refl
+stepView (SCoerceSizeCong _ st) = SizeInner st
+stepView SCoerceSizeConCov{} = SizeOuter Refl
+stepView SCoerceSizeConContra{} = SizeOuter Refl
+stepView SCoerceSizeAppFun{} = OtherRule
+stepView (SCloseCoCong st) = CloseInner st
+stepView SCloseCoCon{} = CloseOuter
+stepView SForceCloseCo{} = OtherRule
+stepView SAppCloseCo{} = OtherRule
+stepView SPushRSizeOrdAppLt{} = OtherRule
+stepView SPushRSizeOrdAppLe{} = OtherRule
+stepView SPushRSizeSubApp{} = OtherRule
+stepView SPushRForce{} = OtherRule
+{-# NOINLINE stepView #-}
+
+-- | A source with no applicable rule cannot have a step.
+inertStep :: StepView sig g Inert -> a
+inertStep v = case v of {}
+{-# NOINLINE inertStep #-}
+
+-- | The field selected by this rule must move a literal.
+noFields :: FieldsReady ELit ord es -> StepView sig g (InFields ord es) -> a
+noFields ready (FieldsRule s) = case selectLiteral ready s of
+    MovedLiteral st -> literalNoReduction st
+{-# NOINLINE noFields #-}
+
+-- | A package must reduce its payload.
+noPayload :: (forall y. Step sig g v y -> a) -> StepView sig g (InPayload v) -> a
+noPayload no (PayloadRule st) = no st
+{-# NOINLINE noPayload #-}
+
+-- | Only congruence applies to an atomic size coercion.
+noSize :: isAtomSizeSub sc :~: True -> (forall y. Step sig g v y -> a) -> StepView sig g (InSize v sc) -> a
+noSize _ no (SizeInner st) = no st
+noSize eq _ (SizeOuter Refl) = badAtom eq
+{-# NOINLINE noSize #-}
+
+-- | Only congruence applies to an atomic multiplicity coercion.
+noMult :: isAtomSubMult sc :~: True -> (forall y. Step sig g v y -> a) -> StepView sig g (InMult v sc) -> a
+noMult _ no (MultInner st) = no st
+noMult eq _ (MultOuter Refl) = badAtom eq
+{-# NOINLINE noMult #-}
+
+-- | A delayed or function target cannot close a constructor.
+badClose :: IsCloseCoVal (CCTCon d pre post plans) -> a
+badClose v = case v of {}
+{-# NOINLINE badClose #-}
+
+-- | Only congruence applies to a closing value.
+noClose :: IsCloseCoVal tgt -> (forall y. Step sig (EType (KVal TSize) : g) v y -> a) -> StepView sig g (InClose tgt v) -> a
+noClose _ no (CloseInner st) = no st
+noClose iv _ CloseOuter = badClose iv
+{-# NOINLINE noClose #-}
+
+-- | Select the representational cast rule.
+castMove :: StepView sig g (InCast v r) -> CastMove sig g v r
+castMove (CastRule mv) = mv
+{-# NOINLINE castMove #-}
+
+-- | A value in one context cannot step in an agreeing context.
 valueNoStepAgree :: CtxAgree g1 g2 -> Value sig g1 e -> Step sig g2 e e' -> a
-valueNoStepAgree ag VMatch s = case s of {}
-valueNoStepAgree ag VMultOne s = case s of {}
-valueNoStepAgree ag VMultMany s = case s of {}
-valueNoStepAgree ag VMultMul s = case s of {}
-valueNoStepAgree ag VSize0 s = case s of {}
-valueNoStepAgree ag VSizeUp s = case s of {}
-valueNoStepAgree ag VSizeMax s = case s of {}
-valueNoStepAgree ag VSizeFin s = case s of {}
-valueNoStepAgree ag VSizeInfty s = case s of {}
-valueNoStepAgree ag VLam s = case s of {}
-valueNoStepAgree ag VLamR s = case s of {}
-valueNoStepAgree ag VTLam s = case s of {}
-valueNoStepAgree ag VCoLam s = case s of {}
-valueNoStepAgree ag VCoLamR s = case s of {}
-valueNoStepAgree ag VSizeOrdLam s = case s of {}
-valueNoStepAgree ag VSizeSubLam s = case s of {}
-valueNoStepAgree ag VDelay s = case s of {}
-valueNoStepAgree ag (VCoerceSize eq _) SCoerceSizeRefl = case eq of {}
-valueNoStepAgree ag (VCoerceSize eq _) SCoerceSizeTrans = case eq of {}
-valueNoStepAgree ag (VCoerceSize eq _) SCoerceSizeCast = case eq of {}
-valueNoStepAgree ag (VCoerceSize eq _) SCoerceSizeConCov{} = case eq of {}
-valueNoStepAgree ag (VCoerceSize eq _) SCoerceSizeConContra{} = case eq of {}
-valueNoStepAgree ag (VCoerceSize _ vv) (SCoerceSizeCong _ s) = valueNoStepAgree ag vv s
-valueNoStepAgree ag (VCloseCo _ vv) (SCloseCoCong s) = valueNoStepAgree (CtxAgreeCons ag) vv s
-valueNoStepAgree ag (VCloseCo icv _) SCloseCoCon{} = case icv of {}
-valueNoStepAgree ag (VCon ready) (SConField s) = readyNoFieldStep literalNoReduction ready s
-valueNoStepAgree ag VSolo s = case s of {}
-valueNoStepAgree ag VUTuple s = case s of {}
-valueNoStepAgree ag VUSum s = case s of {}
-valueNoStepAgree ag VLit s = case s of {}
-valueNoStepAgree ag (VPack vp) (SPackCong s) = valueNoStepAgree ag vp s
-valueNoStepAgree ag (VSubMult eq _) SSubMultRefl = case eq of {}
-valueNoStepAgree ag (VSubMult eq _) SSubMultTrans = case eq of {}
-valueNoStepAgree ag (VSubMult _ vv) (SSubMultCong _ s) = valueNoStepAgree ag vv s
-valueNoStepAgree ag (VCastR CRVMatch) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVMultOne) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVMultMany) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVMultMul) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVSize0) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVSizeUp) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVSizeMax) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVSizeFin) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVSizeInfty) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVSolo) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVUTuple) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVUSum) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR CRVLit) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR (CRVPack vp)) (SCastRCong _ (SPackCong s)) = valueNoStepAgree ag vp s
-valueNoStepAgree ag (VCastR (CRVSubMult eq vv)) (SCastRCong _ s) = valueNoStepAgree ag (VSubMult eq vv) s
-valueNoStepAgree ag (VCastR CRVDelay) (SCastRCong _ s) = case s of {}
-valueNoStepAgree ag (VCastR (CRVCoerceSize eq vv)) (SCastRCong _ s) = valueNoStepAgree ag (VCoerceSize eq vv) s
-valueNoStepAgree ag (VCastR (CRVCloseCo icv vv)) (SCastRCong _ s) = valueNoStepAgree ag (VCloseCo icv vv) s
-valueNoStepAgree ag (VCastR (CRVLam lv)) (SCastRCong _ s) = lamNoStep lv s
-valueNoStepAgree ag (VCastR (CRVLam lv)) SCastRNom = case lv of {}
-valueNoStepAgree ag (VCastR (CRVLam lv)) SCastRTrans = case lv of {}
-valueNoStepAgree ag (VCastR (CRVLam lv)) (SPushRCon _ _ _) = case lv of {}
-valueNoStepAgree ag (VCastR (CRVNew ready _ _ _)) (SCastRCong _ s) = valueNoStepAgree ag (VCon ready) s
-valueNoStepAgree ag (VCastR (CRVNew _ neq d1 eq1)) (SPushRCon _ d2 eq2) = case rcoUniqueAgree ag d1 d2 of
+valueNoStepAgree _ VLam s = inertStep (stepView s)
+valueNoStepAgree _ VLamR s = inertStep (stepView s)
+valueNoStepAgree _ VTLam s = inertStep (stepView s)
+valueNoStepAgree _ VCoLam s = inertStep (stepView s)
+valueNoStepAgree _ VCoLamR s = inertStep (stepView s)
+valueNoStepAgree _ VSizeOrdLam s = inertStep (stepView s)
+valueNoStepAgree _ VSizeSubLam s = inertStep (stepView s)
+valueNoStepAgree _ VDelay s = inertStep (stepView s)
+valueNoStepAgree _ VSolo s = inertStep (stepView s)
+valueNoStepAgree _ VUTuple s = inertStep (stepView s)
+valueNoStepAgree _ VUSum s = inertStep (stepView s)
+valueNoStepAgree _ VLit s = inertStep (stepView s)
+valueNoStepAgree _ VMatch s = inertStep (stepView s)
+valueNoStepAgree _ VMultOne s = inertStep (stepView s)
+valueNoStepAgree _ VMultMany s = inertStep (stepView s)
+valueNoStepAgree _ VMultMul s = inertStep (stepView s)
+valueNoStepAgree _ VSize0 s = inertStep (stepView s)
+valueNoStepAgree _ VSizeUp s = inertStep (stepView s)
+valueNoStepAgree _ VSizeMax s = inertStep (stepView s)
+valueNoStepAgree _ VSizeFin s = inertStep (stepView s)
+valueNoStepAgree _ VSizeInfty s = inertStep (stepView s)
+valueNoStepAgree ag (VCoerceSize eq v) s = noSize eq (\t -> valueNoStepAgree ag v t) (stepView s)
+valueNoStepAgree ag (VSubMult eq v) s = noMult eq (\t -> valueNoStepAgree ag v t) (stepView s)
+valueNoStepAgree ag (VCloseCo iv v) s = noClose iv (\t -> valueNoStepAgree (CtxAgreeCons ag) v t) (stepView s)
+valueNoStepAgree ag (VPack v) s = noPayload (\t -> valueNoStepAgree ag v t) (stepView s)
+valueNoStepAgree _ (VCon ready) s = noFields ready (stepView s)
+valueNoStepAgree ag (VCastR cr) s = noCast ag cr (castMove (stepView s))
+
+-- | Inspect the cast value before demanding its step.
+noCast :: CtxAgree g1 g2 -> CastRValue sig g1 v r -> CastMove sig g2 v r -> a
+noCast _ CRVDelay (CastInner s) = inertStep (stepView s)
+noCast _ CRVSolo (CastInner s) = inertStep (stepView s)
+noCast _ CRVUTuple (CastInner s) = inertStep (stepView s)
+noCast _ CRVUSum (CastInner s) = inertStep (stepView s)
+noCast _ CRVLit (CastInner s) = inertStep (stepView s)
+noCast _ CRVMatch (CastInner s) = inertStep (stepView s)
+noCast _ CRVMultOne (CastInner s) = inertStep (stepView s)
+noCast _ CRVMultMany (CastInner s) = inertStep (stepView s)
+noCast _ CRVMultMul (CastInner s) = inertStep (stepView s)
+noCast _ CRVSize0 (CastInner s) = inertStep (stepView s)
+noCast _ CRVSizeUp (CastInner s) = inertStep (stepView s)
+noCast _ CRVSizeMax (CastInner s) = inertStep (stepView s)
+noCast _ CRVSizeFin (CastInner s) = inertStep (stepView s)
+noCast _ CRVSizeInfty (CastInner s) = inertStep (stepView s)
+noCast _ (CRVLam lv) (CastInner s) = lamNoStep lv s
+noCast _ (CRVLam lv) CastNominal = case lv of {}
+noCast _ (CRVLam lv) CastOuter = case lv of {}
+noCast _ (CRVLam lv) CastPush{} = case lv of {}
+noCast ag (CRVPack v) (CastInner s) = noPayload (\t -> valueNoStepAgree ag v t) (stepView s)
+noCast ag (CRVSubMult eq v) (CastInner s) = noMult eq (\t -> valueNoStepAgree ag v t) (stepView s)
+noCast ag (CRVCoerceSize eq v) (CastInner s) = noSize eq (\t -> valueNoStepAgree ag v t) (stepView s)
+noCast ag (CRVCloseCo iv v) (CastInner s) = noClose iv (\t -> valueNoStepAgree (CtxAgreeCons ag) v t) (stepView s)
+noCast _ (CRVNew ready _ _ _) (CastInner s) = noFields ready (stepView s)
+noCast ag (CRVNew _ neq d1 eq1) (CastPush d2 eq2) = case rcoBy coUniqueAgree ag d1 d2 of
     Eq2 _ Refl -> case eq1 of
         Refl -> case eq2 of
             Refl -> neqIrrefl neq
-valueNoStepAgree ag (VCastR (CRVCast ready _ _)) (SCastRCong _ s) = valueNoStepAgree ag (VCon ready) s
-valueNoStepAgree ag (VCastR (CRVCast _ d1 eq1)) (SPushRCon _ d2 eq2) = case rcoUniqueAgree ag d1 d2 of
+noCast _ (CRVCast ready _ _) (CastInner s) = noFields ready (stepView s)
+noCast ag (CRVCast _ d1 eq1) (CastPush d2 eq2) = case rcoBy coUniqueAgree ag d1 d2 of
     Eq2 _ Refl -> case eq1 of
-        Refl -> case eq2 of {}
+        Refl -> badSpine eq2
 
 -- | A stored literal does not take a field step.
 literalNoReduction :: PrimFieldReduction sig g (ELit l) e -> a

@@ -638,7 +638,7 @@ run_roles() {
 }
 
 run_step() {
-  run_check_module 70 "DHCore.Dep.Step" 0 10 "$ROOT/src/DHCore/Dep/Step.hs" \
+  run_check_module 70 "DHCore.Dep.Step" 0 101 "$ROOT/src/DHCore/Dep/Step.hs" \
     --dep "$thinning_proof" --dep "$syntax_proof" funViewUnique funViewMultUnique literalNoReduction lamNoStep subMultUnique \
     coArgsUniqueWith rcoListUniqueWith rcoArgsUniqueWith \
     kcoUniqueWith kcoReflCompare kcoSymCompare kcoTransCompare kcoTyCompare kcoFunCompare \
@@ -648,29 +648,23 @@ run_step() {
     runtimeArrow binderAll repView repFixedCompare repUnaryCompare \
     repInsts repTerms repBinders repSelectors repVectors \
     rcoArrCompare rcoPiCompare rcoPiDCompare rcoUniqueWith \
-    'rcoBy+rcoListBy+rcoArgsBy' rcoBy rcoListBy rcoArgsBy
+    'rcoBy+rcoListBy+rcoArgsBy' rcoBy rcoListBy rcoArgsBy \
+    lazyTag badLazy badErased selectLiteral badAtom badSpine stepView inertStep \
+    noFields noPayload noSize noMult badClose noClose castMove
   local log="$build_dir/import-selfhost/logs/070.log"
-  if [[ ! -e "$WORK/failed/070" ]] && {
-    ! grep -Fq 'OK   castRDelayNoStepAgree ::' "$log" ||
-    ! grep -Fxq 'OK   castRDelayNoStepAgree: the kernel rejects the changed binding' "$log" ||
-    ! grep -Eq '^LOCAL ASSUMPTIONS castRDelayNoStepAgree: (none|valueNoStepAgree@[0-9]+)$' "$log"
-  }; then
-    echo "FAIL DHCore.Dep.Step (-O0): missing checked castRDelayNoStepAgree with at most the valueNoStepAgree assumption" >"$WORK/logs/070.log"
-    echo "DHCore.Dep.Step" >"$WORK/failed/070"
-  fi
-  if [[ ! -e "$WORK/failed/070" ]] && {
-    ! grep -Fq 'OK   sizeSubUnique ::' "$log" ||
-    ! grep -Fxq 'OK   sizeSubUnique: the kernel rejects the changed binding' "$log" ||
-    ! grep -Eq '^LOCAL ASSUMPTIONS sizeSubUnique: (none|coUniqueAgree@[0-9]+)$' "$log"
-  }; then
-    echo "FAIL DHCore.Dep.Step (-O0): missing checked sizeSubUnique with at most the coUniqueAgree assumption" >"$WORK/logs/070.log"
-    echo "DHCore.Dep.Step" >"$WORK/failed/070"
-  fi
   [[ ! -e "$WORK/failed/070" ]] || return 0
+  # The point-free valueNoStep wrapper may have no mutation site.
+  if ! grep -Fq 'OK   valueNoStep ::' "$log" ||
+    ! grep -Eq '^LOCAL ASSUMPTIONS valueNoStep: (none|coUniqueAgree@[0-9]+)$' "$log"; then
+    echo "FAIL DHCore.Dep.Step (-O0): missing checked valueNoStep proof or unexpected local assumptions" >"$WORK/logs/070.log"
+    echo "DHCore.Dep.Step" >"$WORK/failed/070"
+    return 0
+  fi
   local name allowed
-  for name in coArgsUnique rcoUnique rcoListUnique rcoArgsUnique kcoUnique kindUnique; do
+  for name in valueNoStepAgree castRDelayNoStepAgree sizeSubUnique \
+    coArgsUnique rcoUnique rcoListUnique rcoArgsUnique kcoUnique kindUnique; do
     case "$name" in
-      coArgsUnique|rcoUnique|rcoListUnique|rcoArgsUnique) allowed='coUniqueAgree@[0-9]+' ;;
+      valueNoStepAgree|castRDelayNoStepAgree|sizeSubUnique|coArgsUnique|rcoUnique|rcoListUnique|rcoArgsUnique) allowed='coUniqueAgree@[0-9]+' ;;
       kcoUnique|kindUnique) allowed='coUniqueAgree@[0-9]+, tyUniqueAgree@[0-9]+' ;;
     esac
     if ! grep -Fq "OK   $name ::" "$log" ||
