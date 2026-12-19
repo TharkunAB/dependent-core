@@ -3,7 +3,7 @@
 # dependent Core importer, in plain+mutate ("both") and omit modes. Runs
 # independent modules in parallel against disjoint per-job output directories
 # backed by a locked interface cache. Both DHCore.Dep.Context profiles share
-# one worker slot.
+# one worker slot. At most one other importer runs alongside Roles.
 # These checks count typing and mutation results, so skip evaluation of closed values.
 # Keep issued installed term proofs in the private job directory.
 #
@@ -168,15 +168,15 @@ require_provider_mutations() {
 # Context and Roles use a larger old-generation growth factor.
 # Roles, Typing and Step use a 43% threshold for old-generation compaction.
 run_numbered_import() {
-  local label=$1 gc_factor=1.25
+  local label=$1 gc_factor=1.25 heap=10500m
   local compact=()
   shift
   case "$label" in
     DHCore.Dep.Context) gc_factor=2 ;;
-    DHCore.Dep.Roles) gc_factor=2; compact=(-c43) ;;
+    DHCore.Dep.Roles) heap=24G; gc_factor=2; compact=(-c43) ;;
     DHCore.Dep.Typing|DHCore.Dep.Step) compact=(-c43) ;;
   esac
-  "$selfhost_importer" +RTS -M10500m "-F$gc_factor" -A4m "${compact[@]}" -RTS --no-eval "$@"
+  "$selfhost_importer" +RTS "-M$heap" "-F$gc_factor" -A4m "${compact[@]}" -RTS --no-eval "$@"
 }
 
 # run_check_module IDX LABEL OPTLEVEL MIN_CHECKED FILE [--dep PROOF]... [--check-local-projection NAME] [--show-assumptions] [REQUIRED_BINDINGS...] [--check-only BINDINGS...]
@@ -379,15 +379,22 @@ run_pool() {
 
   local pids=()
   spawn_job() {
-    local token
-    IFS= read -r -u "$sem_fd" token
+    local token i permits=1
+    # Reserve all but one slot for the larger Roles heap.
+    if [[ $1 == run_roles && $max_workers -gt 2 ]]; then
+      permits=$((max_workers - 1))
+    fi
+    for ((i = 0; i < permits; i++)); do
+      IFS= read -r -u "$sem_fd" token
+    done
     (
-      trap 'printf "\n" >&'"$sem_fd" EXIT
+      trap 'for ((i = 0; i < permits; i++)); do printf "\n" >&"$sem_fd"; done' EXIT
       "$@"
     ) &
     pids+=("$!")
   }
 
+  spawn_job run_roles
   if [[ "$max_workers" -gt 1 ]]; then
     spawn_job run_context
   fi
@@ -403,7 +410,6 @@ run_pool() {
   if [[ "$max_workers" -ge 4 && "$typing_cached" -eq 0 ]]; then
     # Start the long checks first when four or more workers can run them.
     cold_priority=1
-    spawn_job run_roles
     spawn_job run_typing
     spawn_job run_step
   elif [[ "$typing_cached" -eq 1 ]]; then
@@ -555,7 +561,6 @@ run_pool() {
     if [[ "$typing_cached" -eq 0 ]]; then
       spawn_job run_typing
     fi
-    spawn_job run_roles
     spawn_job run_step
   fi
 
@@ -609,8 +614,18 @@ run_pool() {
 }
 
 run_roles() {
-  run_check_module 69 "DHCore.Dep.Roles" 0 121 "$ROOT/src/DHCore/Dep/Roles.hs" \
+  local group
+  local members=(
+    bumpTyOk bumpAppOk bumpExprOk bumpKindOk bumpRuntimeOk bumpAltsOk bumpRCoOk
+    bumpKArgsTysOk bumpRCoArgsOk bumpSlotsOkXs bumpSlotsOkKos bumpSlotsOkEs
+    bumpKUTupleRepsOk bumpRCoListOk bumpSubMultOk bumpUTupleRepsOk bumpUTupleTysOk
+    bumpUTupleExprsOk bumpKUTupleTysOk bumpUSumAltsOk bumpLitBranches bumpAltsROk
+    bumpSizeSubOk bumpHKLTysOk bumpCloseCoOk bumpKRepTysOk bumpResultKindOk bumpTysOk
+  )
+  group=$(IFS=+; echo "${members[*]}")
+  run_check_module 69 "DHCore.Dep.Roles" 0 153 "$ROOT/src/DHCore/Dep/Roles.hs" \
     --dep "$thinning_proof" --dep "$syntax_proof" roleGeTrans notPhantGe rolesLeTrans inferLeastRoles1 \
+    "$group" "${members[@]}" bumpTyActOk \
     paramCtxAccLen belowNominal revAppendRolesSuffixLe inferLeastRoles2 \
     bumpAt bumpVar 'bumpTy+bumpTyAct+bumpApp+bumpTys+bumpKind+bumpExpr+bumpExprs+bumpRCo+bumpRArgs+bumpSizeSub+bumpRCos+bumpSubMult+bumpCloseCo+bumpAppStep' \
     bumpTy bumpTyAct bumpApp bumpKind bumpTys bumpExpr bumpExprs bumpAppStep \
@@ -626,15 +641,6 @@ run_roles() {
     bumpRCo bumpRArgs bumpSizeSub bumpRCos bumpSubMult bumpCloseCo \
     bumpRCoMono bumpRArgsMono bumpSizeSubMono bumpRCosMono bumpSubMultMono bumpCloseCoMono \
     peelApplyKind splitApplyKindsByTys splitApplyKindsByRArgsL splitApplyKindsByRArgsR
-  [[ ! -e "$WORK/failed/069" ]] || return 0
-  local log="$build_dir/import-selfhost/logs/069.log"
-  if ! grep -Fq "OK   bumpTyActOk ::" "$log" ||
-    ! grep -Fxq "OK   bumpTyActOk: the kernel rejects the changed binding" "$log" ||
-    ! grep -Eq '^LOCAL ASSUMPTIONS bumpTyActOk: (none|bumpAppOk@[0-9]+)$' "$log"; then
-    echo "FAIL DHCore.Dep.Roles (-O0): missing checked bumpTyActOk proof or unexpected local assumptions" >"$WORK/logs/069.log"
-    echo "DHCore.Dep.Roles" >"$WORK/failed/069"
-    return 0
-  fi
 }
 
 run_step() {
