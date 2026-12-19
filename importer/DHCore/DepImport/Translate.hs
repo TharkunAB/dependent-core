@@ -66,7 +66,7 @@ import DHCoreHost.FamilyRegistry.Header (ResolvedHead (..), defaultHeaderPrimiti
 import DHCoreHost.FamilyRegistry.Link (linkRegisteredRegistryWith)
 import DHCoreHost.OHS (DeclKey (..), GlobalKey (..), ModuleName, encodeNamedKind)
 import DHCoreHost.Prim (addrLit, bigNatLit, charLit, doubleBits, floatBits, int16Lit, int32Lit, int64Lit, int8Lit, intLit, word16Lit, word32Lit, word64Lit, word8Lit, wordLit)
-import DHCoreHost.Traverse (CollectIntSet (..), kindRefs, toNat, traverseVarsTy, tyRefs)
+import DHCoreHost.Traverse (CollectIntSet (..), kindRefs, toNat, traverseVarsExpr, traverseVarsTy, tyRefs)
 import Data.ByteString qualified as BS
 import Data.Char (chr)
 import Data.IntMap.Strict qualified as IntMap
@@ -1823,7 +1823,11 @@ withSharedGroupAt env valueArgs d typeDeps sgParamTys ids pairs = case ids of
                         ++ concatMap (map sdKey . epgTypeDeps) epgs
                     )
         (env1, wrap1) <- buildWrapperLayers env Set.empty axiomNames directMembers ordered
-        (env2, wrap2) <- bindExtProofGroups env1 epgs
+        (envShared, wrap2) <- bindExtProofGroups env1 epgs
+        (env2, wrap3) <-
+            if null valueArgs || null typeDeps
+                then pure (envShared, id)
+                else bindBridgedVars env envShared tys exprs
         let lookupTypeArg td = case sharedVarIndex td env2 of
                 Just i -> pure (TVar (nat i))
                 Nothing -> pure (TTm (sdClosed td))
@@ -1834,22 +1838,38 @@ withSharedGroupAt env valueArgs d typeDeps sgParamTys ids pairs = case ids of
         tysAtEnv <- mapM (trTy env2 . idType) ids
         sig <- currentSig
         let needBridge = tysAtEnv /= fieldTysAtEnv
-        bridgeCos <-
+        bridges <-
             if not needBridge
                 then pure []
                 else forM (zip tysAtEnv fieldTysAtEnv) $ \(tVar, tField) ->
                     if tVar == tField
-                        then pure (CoRefl tVar)
+                        then pure (False, CoRefl tVar)
                         else case replaceGroupMembersCo sig env2 tVar of
-                            Just (co, tRewritten) | tRewritten == tField -> pure co
+                            Just (co, tRewritten)
+                                | tRewritten == tField -> pure (False, co)
+                                | not (null valueArgs)
+                                , not (null typeDeps)
+                                , Just (localCo, localTy) <- rewriteGroupMembers False sig env2 tVar
+                                , localTy == tField ->
+                                    pure (True, localCo)
                             _ -> failM "group wrapper member bridge failed"
-        let n = length ids
+        let (recovered, bridgeCos) = unzip bridges
+            n = length ids
             tysUnderFix = map (shiftTy Zero) tysAtEnv
             fieldTysUnderFix = map (shiftTy Zero) fieldTysAtEnv
             cosUnderFix = map (shiftCo Zero) bridgeCos
             tags = map (const TagTm) ids
             rhsEnv = reverse (map BVar ids) ++ (BAnon : env2)
-            mkUnpacked k rhs
+            needsCast CoRefl{} = False
+            needsCast _ = True
+            prepare rhs
+                | not needBridge = pure ([], rhs)
+                | n > 1
+                , or recovered
+                , all needsCast bridgeCos =
+                    sparseBridgeBody n (length rhsEnv) rhs
+                | otherwise = pure ([0 .. n - 1], shiftByE n n rhs)
+            mkUnpacked k (fields, rhs)
                 | not needBridge =
                     ECase
                         TMultMany
@@ -1857,14 +1877,14 @@ withSharedGroupAt env valueArgs d typeDeps sgParamTys ids pairs = case ids of
                         (tysUnderFix !! k)
                         [foldr (\(j, t) acc -> ELam ModeP TMultMany (shiftTyN j t) acc) rhs (zip [0 ..] tysUnderFix)]
                 | otherwise =
-                    let innerLam = foldr (\(j, t) acc -> ELamR ModeP Specified TMultMany (shiftTyN (n + j) t) acc) (shiftByE n n rhs) (zip [0 ..] tysUnderFix)
+                    let innerLam = foldr (\(j, t) acc -> ELamR ModeP Specified TMultMany (shiftTyN (n + j) t) acc) rhs (zip [0 ..] [tysUnderFix !! i | i <- fields])
                         castArgs =
                             [ let raw = EVar (nat (n - 1 - j))
                                   coJ = cosUnderFix !! j
                                in case coJ of
                                     CoRefl _ -> raw
                                     _ -> ECast raw (CoSym (shiftCoN n coJ))
-                            | j <- [0 .. n - 1]
+                            | j <- fields
                             ]
                         applied = foldl EApp innerLam castArgs
                         castRes = case cosUnderFix !! k of
@@ -1876,9 +1896,49 @@ withSharedGroupAt env valueArgs d typeDeps sgParamTys ids pairs = case ids of
                             (fieldTysUnderFix !! k)
                             [foldr (\(j, t) acc -> ELam ModeP TMultMany (shiftTyN j t) acc) castRes (zip [0 ..] fieldTysUnderFix)]
         rawRhss <- mapM (trExpr rhsEnv . snd) pairs
-        let rhss = zipWith mkUnpacked [0 ..] rawRhss
+        prepared <- mapM prepare rawRhss
+        let rhss = zipWith mkUnpacked [0 ..] prepared
             groupBody = EFix groupTyAtEnv (ECon (nat d) Zero (map (shiftTy Zero) typeArgs) tags [] [] rhss)
-        pure (wrap1 (wrap2 groupBody))
+        pure (wrap1 (wrap2 (wrap3 groupBody)))
+
+{- Note [Sparse recursive bridges]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Use this only after a local-only bridge recovers a mixed group.
+The outer case still binds all n fields. The inner lambda binds the
+casts of the m fields that the translated method uses. Count references
+in types and coercions too. Keep the original field order. An omitted
+argument does not force its field because SBetaR substitutes lazily.
+
+The original RHS starts with n member slots. External offsets gain m
+slots for the inner binders. Expanding back must recover the full body
+under n inner binders. Reject references to the intervening outer
+fields. The result cast and its equation evidence stay in the outer arm.
+-}
+
+-- | Select the used casts of a mixed group. See Note [Sparse recursive bridges].
+sparseBridgeBody :: Int -> Int -> Expr -> M ([Int], Expr)
+sparseBridgeBody n width rhs = do
+    let collect depth index = CollectIntSet $ \acc ->
+            let i = natToInt index - depth
+             in if i >= 0 && i < n then IntSet.insert i acc else acc
+        used = IntSet.toAscList (runCollectIntSet (traverseVarsExpr collect 0 rhs) IntSet.empty)
+        m = length used
+        dense = IntMap.fromDistinctAscList (zip used [0 ..])
+        original = IntMap.fromDistinctAscList (zip [0 ..] used)
+        rename inner slots delta upper depth index
+            | i < 0 = Just index
+            | i < inner = nat . (depth +) <$> IntMap.lookup i slots
+            | i >= upper = Nothing
+            | otherwise = Just (nat (depth + i + delta))
+          where
+            i = natToInt index - depth
+        compact = rename n dense m width
+        expand = rename (m + n) original (n - m) (width + m)
+    case traverseVarsExpr compact 0 rhs of
+        Just body
+            | traverseVarsExpr expand 0 body == Just (shiftByE n n rhs) ->
+                pure ([n - 1 - i | i <- reverse used], body)
+        _ -> failM "invalid recursive bridge scope"
 
 -- | Project member @j@ of a parameterized local recursive group inside a sharing wrapper.
 buildSharedGroupProj :: [Bnd] -> [Ty] -> Int -> [SharedDef] -> [Ty] -> Int -> M Expr
@@ -2755,7 +2815,13 @@ the flat 'CoVar' equalities already in scope (no 'CoStep's on closed group
 definitions). See Note [Transparent alias unfolding].
 -}
 replaceGroupMembersCo :: Sig -> [Bnd] -> Ty -> Maybe (Co, Ty)
-replaceGroupMembersCo sig env ty0
+replaceGroupMembersCo = rewriteGroupMembers True
+
+{- | Keep the upstream slots fixed when only the local tuple changes.
+See Note [Sharing local tables in open proof groups].
+-}
+rewriteGroupMembers :: Bool -> Sig -> [Bnd] -> Ty -> Maybe (Co, Ty)
+rewriteGroupMembers includeTransparent sig env ty0
     | null eqMembers = Just (CoRefl ty0, ty0)
     | otherwise = go 0 ty0
   where
@@ -2771,14 +2837,16 @@ replaceGroupMembersCo sig env ty0
         )
             : collect (eqIdx + 2) rest
     collect eqIdx (BTransparent (Just nm) fTy body : BVar tv : rest)
-        | isGroupMember (eqIdx + 2) body =
+        | includeTransparent
+        , isGroupMember (eqIdx + 2) body =
             ( eqIdx + 1
             , \depth -> CoVar (nat (eqIdx + depth))
             , (`shiftTyN` shiftTyN (eqIdx + 2) fTy)
             , (`shiftEN` shiftEN (eqIdx + 2) body)
             )
                 : collect (eqIdx + 2) rest
-        | idName tv == nm
+        | includeTransparent
+        , idName tv == nm
         , EVar ti <- body
         , Just (eqIdxs, targetExpr) <- resolveAliasTarget (Set.singleton (eqIdx + 1)) [eqIdx] (natToInt ti + eqIdx + 2) =
             ( eqIdx + 1
@@ -15872,6 +15940,12 @@ definition. Add the closed local tables after the values. Substitute all
 the original arguments into the new field types and compare them with
 the original member types. Check the translation again after building
 the wrapper. On failure, 'tryM' restores the state before 'buildOpenGroup'.
+
+The full member rewrite can replace an upstream value with its own
+projection. A field that still names that value then differs from the
+rewritten type. For a mixed group, retry that mismatch with the local
+member equations alone. Keep every slot in place and require the exact
+field type. Preserve the full rewrite for aliases and other callers.
 
 Each projection sits below the group and the earlier members. Shift the
 upstream arguments under those binders and the wrapper. Their coercions
