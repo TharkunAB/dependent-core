@@ -134,7 +134,7 @@ module DHCore.Dep.Context (
     entryKindShift (..),
 ) where
 
-import DHCore.Arith (LE (..))
+import DHCore.Arith (LE (..), shiftVarShiftVarE)
 import DHCore.Dep.AlmostDevoid (
     AllFalseMask (..),
     DevoidCo (..),
@@ -147,7 +147,7 @@ import DHCore.Dep.AlmostDevoid (
  )
 import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), executableRules (..), patternArgs (..))
-import DHCore.Dep.Lemmas
+import DHCore.Dep.Lemmas hiding (shiftShiftK, shiftShiftTy)
 import DHCore.Dep.Prim.Ops (primOp1ResTy (..), primOp2ResTy (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (MultProd (..), instSlotAt (..), slotOrder (..))
@@ -456,7 +456,9 @@ entryAt (_ : g) (EThere l) = case entryAt g l of
     Is en -> Is (shiftEntry Zero en)
 entryAt [] l = case l of {}
 
--- | 'shiftShiftTy' on an entry.
+{- | 'shiftShiftTy' on an entry.
+See Note [Direct shift commutation].
+-}
 shiftShiftEntry ::
     forall (i :: Nat) (c :: Nat).
     LE i c ->
@@ -2002,3 +2004,409 @@ funMode t fv = case fv of
         TArr tm _ _ _ _ _ _ -> Is tm
     RetainedFun -> case t of
         TPi tm _ _ _ _ -> Is tm
+
+{- Note [Direct shift commutation]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The importer cannot translate the polymorphic shift group used by
+'DHCore.Dep.Lemmas.shiftShiftTy'. Prove the same equations directly on
+syntax. Keep these functions local so 'shiftShiftEntry' uses their
+checked bindings. An imported unfolding can copy the entire group.
+
+The original proof traverses the syntax before it inspects variable
+indices. For example, it checks both children of a 'TApp' before it
+inspects a 'TVar' index in the first child. Keep that order. 'Same'
+traverses the syntax without inspecting the indices. 'Ordered' then
+uses 'shiftVarShiftVarE' at each variable. Both passes use the same
+recursive group.
+
+Run scripts/generate-shift-pair.py after changes to the fromShift2
+clauses in "DHCore.Dep.Syntax.DescLaws". Use --check to verify the
+generated equations.
+-}
+
+-- | The three cutoffs in the two-shift equation.
+data Cuts (a :: Nat) (i :: Nat) (c :: Nat) where
+    Same :: Cuts n n n
+    Ordered :: LE i c -> Cuts (Succ c) i c
+
+-- | Move all cutoffs under one binder.
+under :: Cuts a i c -> Cuts (Succ a) (Succ i) (Succ c)
+under Same = Same
+under (Ordered le) = Ordered (LESucc le)
+
+-- | Prove the two-shift equation for one variable.
+shiftPairVar :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (x :: Nat) -> shiftVar a (shiftVar i x) :~: shiftVar i (shiftVar c x)
+shiftPairVar Same _ = Refl
+shiftPairVar (Ordered le) x = shiftVarShiftVarE le x
+
+-- | Commute two shifts of a kind.
+shiftShiftK :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: Kind) -> shiftKind (Succ c) (shiftKind i t) :~: shiftKind i (shiftKind c t)
+shiftShiftK le t = case shiftPairK (Same :: Cuts Zero Zero Zero) t of
+    Refl -> shiftPairK (Ordered le) t
+
+-- | Commute two shifts of a type.
+shiftShiftTy :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (t :: Ty) -> shiftTy (Succ c) (shiftTy i t) :~: shiftTy i (shiftTy c t)
+shiftShiftTy le t = case shiftPairTy (Same :: Cuts Zero Zero Zero) t of
+    Refl -> shiftPairTy (Ordered le) t
+
+{- FOURMOLU_DISABLE -}
+-- BEGIN GENERATED SHIFT PAIRS
+-- | Prove the two-shift equation for @Kind@.
+shiftPairK :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (t :: Kind) -> shiftKind a (shiftKind i t) :~: shiftKind i (shiftKind c t)
+shiftPairK cuts (KTy KClassSort a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairK cuts (KTy (KClassVal h0) a0) = case shiftPairTy cuts h0 of Refl -> case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairK cuts (KFun a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairK cuts a1 of Refl -> case shiftPairK (under cuts) a2 of Refl -> Refl
+shiftPairK cuts (KCoFun a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairK (under cuts) a2 of Refl -> Refl
+
+-- | Prove the two-shift equation for @Ty@.
+shiftPairTy :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (t :: Ty) -> shiftTy a (shiftTy i t) :~: shiftTy i (shiftTy c t)
+shiftPairTy cuts (TVar x) = case shiftPairVar cuts x of Refl -> Refl
+shiftPairTy _ TSort = Refl
+shiftPairTy cuts (TTypeHead _ a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairTy _ TLevity = Refl
+shiftPairTy _ (TLevVal _) = Refl
+shiftPairTy _ TRuntimeRep = Refl
+shiftPairTy cuts (TRepBoxed a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairTy _ (TRepScalar _) = Refl
+shiftPairTy cuts (TRepTuple a0) = case shiftPairTys cuts a0 of Refl -> Refl
+shiftPairTy cuts (TRepSum a0) = case shiftPairTys cuts a0 of Refl -> Refl
+shiftPairTy cuts (TStatePrim a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairTy cuts (TUnboxedTuple a0 a1) = case shiftPairTys cuts a0 of Refl -> case shiftPairTys cuts a1 of Refl -> Refl
+shiftPairTy cuts (TUnboxedSum a0 a1) = case shiftPairTys cuts a0 of Refl -> case shiftPairTys cuts a1 of Refl -> Refl
+shiftPairTy _ TMatchability = Refl
+shiftPairTy _ TMultiplicity = Refl
+shiftPairTy _ TMultOne = Refl
+shiftPairTy _ TMultMany = Refl
+shiftPairTy cuts (TMultMul a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairTy _ TSize = Refl
+shiftPairTy _ TExtSize = Refl
+shiftPairTy _ TSize0 = Refl
+shiftPairTy cuts (TSizeUp a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairTy cuts (TSolo a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairTy cuts (TSizeMax a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairTy cuts (TSizeFin a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairTy _ TSizeInfty = Refl
+shiftPairTy cuts (TSizeLt _ a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairTy cuts (TSizeLe _ a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairTy cuts (TSizeSub a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairTy cuts (TDelayed _ a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairTy cuts a2 of Refl -> Refl
+shiftPairTy cuts (TSizeArr a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairTy cuts (THidden a0) = case shiftPairE cuts a0 of Refl -> Refl
+shiftPairTy cuts (TArr _ a0 a1 h1 h2 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairTy cuts h1 of Refl -> case shiftPairTy cuts h2 of Refl -> case shiftPairTy cuts a2 of Refl -> case shiftPairTy cuts a3 of Refl -> Refl
+shiftPairTy cuts (TAll _ a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairK cuts a1 of Refl -> case shiftPairTy (under cuts) a2 of Refl -> Refl
+shiftPairTy cuts (TExists _ a1 a2) = case shiftPairK cuts a1 of Refl -> case shiftPairTy (under cuts) a2 of Refl -> Refl
+shiftPairTy cuts (TPi _ _ a1 a2 a3) = case shiftPairTy cuts a1 of Refl -> case shiftPairTy cuts a2 of Refl -> case shiftPairTy (under cuts) a3 of Refl -> Refl
+shiftPairTy cuts (TCoArr k0 k1 a0 a1 a2) = case shiftPairK cuts k0 of Refl -> case shiftPairK cuts k1 of Refl -> case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairTy (under cuts) a2 of Refl -> Refl
+shiftPairTy cuts (TCoArrR a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairTy (under cuts) a2 of Refl -> Refl
+shiftPairTy _ (TCon _) = Refl
+shiftPairTy cuts (TFam _ a1) = case shiftPairTys cuts a1 of Refl -> Refl
+shiftPairTy _ (TPrim _) = Refl
+shiftPairTy cuts (TApp a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairTy cuts (TCast a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairKCo cuts a1 of Refl -> Refl
+shiftPairTy cuts (TCApp a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairTy cuts (TPro _ _ a2 a3) = case shiftPairTys cuts a2 of Refl -> case shiftPairTys cuts a3 of Refl -> Refl
+shiftPairTy cuts (TTm a0) = case shiftPairE cuts a0 of Refl -> Refl
+
+-- | Prove the two-shift equation for @Co@.
+shiftPairCo :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (t :: Co) -> shiftCo a (shiftCo i t) :~: shiftCo i (shiftCo c t)
+shiftPairCo cuts (CoVar x) = case shiftPairVar cuts x of Refl -> Refl
+shiftPairCo cuts (CoRefl a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSym a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoTrans a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoCon _ a1) = case shiftPairCos cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoFamily _ _ a2 a3) = case shiftPairTys cuts a2 of Refl -> case shiftPairTys cuts a3 of Refl -> Refl
+shiftPairCo cuts (CoFamilyCong _ a1) = case shiftPairCos cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoApp a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoAppE a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoCApp a0 a1 a2) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo cuts a2 of Refl -> Refl
+shiftPairCo cuts (CoAppL a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoAppR a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoPro _ _ a2 a3) = case shiftPairTys cuts a2 of Refl -> case shiftPairCos cuts a3 of Refl -> Refl
+shiftPairCo cuts (CoStep a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoNth _ a1) = case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoCall a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairCos cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoFunExt _ f g p) = case shiftPairTy cuts f of Refl -> case shiftPairTy cuts g of Refl -> case shiftPairE cuts p of Refl -> Refl
+shiftPairCo cuts (CoCase a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo cuts a2 of Refl -> case shiftPairCos cuts a3 of Refl -> Refl
+shiftPairCo cuts (CoCaseR a0 a1 a2 a3 a4 a5 a6) = case shiftPairTy cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo cuts a2 of Refl -> case shiftPairCo cuts a3 of Refl -> case shiftPairCo cuts a4 of Refl -> case shiftPairCo cuts a5 of Refl -> case shiftPairCos cuts a6 of Refl -> Refl
+shiftPairCo cuts (CoFieldR _ _ a2 a3 a4 a5) = case shiftPairTys cuts a2 of Refl -> case shiftPairRArgs cuts a3 of Refl -> case shiftPairEs cuts a4 of Refl -> case shiftPairRCo cuts a5 of Refl -> Refl
+shiftPairCo cuts (CoCoArrL a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoCoArrR a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoKindDom a0) = case shiftPairKCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoMultMul a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoSelMult a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSelMultR a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSizeUp a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSizeUpDom a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSizeMax a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoSizeFin a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSizeFinDom a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSizeLt _ a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoSizeLe _ a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoSizeOrdL a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSizeOrdR a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSizeSub a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoSizeSubL a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSizeSubR a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoDelayed _ a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoDelayedSize a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoDelayedFn a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSizeArr a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoSizeArrDom a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoSizeArrCod a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoArr _ a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo cuts a2 of Refl -> case shiftPairCo cuts a3 of Refl -> Refl
+shiftPairCo cuts (CoAll _ a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairK cuts a1 of Refl -> case shiftPairCo (under cuts) a2 of Refl -> Refl
+shiftPairCo cuts (CoAllD _ a0 a1 a2) = case shiftPairCo cuts a0 of Refl -> case shiftPairKCo cuts a1 of Refl -> case shiftPairCo (under cuts) a2 of Refl -> Refl
+shiftPairCo cuts (CoExists _ a1) = case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoPi _ _ _ a2 a3 a4) = case shiftPairTy cuts a2 of Refl -> case shiftPairTy cuts a3 of Refl -> case shiftPairCo (under cuts) a4 of Refl -> Refl
+shiftPairCo cuts (CoPiD _ _ _ a2 a3 a4) = case shiftPairCo cuts a2 of Refl -> case shiftPairCo cuts a3 of Refl -> case shiftPairCo (under cuts) a4 of Refl -> Refl
+shiftPairCo cuts (CoCoArr a0 a1 a2) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo (under cuts) a2 of Refl -> Refl
+shiftPairCo cuts (CoPiDom a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoDom a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoCod a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoInst a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoInstR a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoCoInst a0 a1 a2) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo cuts a2 of Refl -> Refl
+shiftPairCo cuts (CoGRefl a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoGReflFun a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairKCo cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoLam _ a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo (under cuts) a2 of Refl -> Refl
+shiftPairCo cuts (CoLamR _ _ _ a2 a3 a4) = case shiftPairTy cuts a2 of Refl -> case shiftPairCo cuts a3 of Refl -> case shiftPairCo (under cuts) a4 of Refl -> Refl
+shiftPairCo cuts (CoTLam _ a0 a1) = case shiftPairKCo cuts a0 of Refl -> case shiftPairCo (under cuts) a1 of Refl -> Refl
+shiftPairCo cuts (CoCoLam a0 a1 a2) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo (under cuts) a2 of Refl -> Refl
+shiftPairCo cuts (CoFix a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo (under cuts) a1 of Refl -> Refl
+shiftPairCo cuts (CoLet a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo cuts a2 of Refl -> case shiftPairCo (under cuts) a3 of Refl -> Refl
+shiftPairCo cuts (CoTypeHead _ a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoTypeHeadRep a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoRepBoxed a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoRepBoxedLev a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoRepTuple a0) = case shiftPairCos cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoRepTupleNth _ a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoRepSum a0) = case shiftPairCos cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoRepSumNth _ a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoStatePrim a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoStatePrimDom a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoUTuple a0 a1) = case shiftPairCos cuts a0 of Refl -> case shiftPairCos cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoUTupleRepNth _ a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoUTupleElemNth _ a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoUSum a0 a1) = case shiftPairCos cuts a0 of Refl -> case shiftPairCos cuts a1 of Refl -> Refl
+shiftPairCo cuts (CoUSumRepNth _ a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoUSumElemNth _ a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairCo cuts (CoAbsurd a0 a1 a2) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo cuts a2 of Refl -> Refl
+
+-- | Prove the two-shift equation for @KCo@.
+shiftPairKCo :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (t :: KCo) -> shiftKCo a (shiftKCo i t) :~: shiftKCo i (shiftKCo c t)
+shiftPairKCo cuts (KCoRefl a0) = case shiftPairK cuts a0 of Refl -> Refl
+shiftPairKCo cuts (KCoSym a0) = case shiftPairKCo cuts a0 of Refl -> Refl
+shiftPairKCo cuts (KCoTrans a0 a1) = case shiftPairKCo cuts a0 of Refl -> case shiftPairKCo cuts a1 of Refl -> Refl
+shiftPairKCo cuts (KCoTy a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairKCo cuts (KCoFunK a0 a1 a2) = case shiftPairCo cuts a0 of Refl -> case shiftPairKCo cuts a1 of Refl -> case shiftPairKCo (under cuts) a2 of Refl -> Refl
+shiftPairKCo cuts (KCoCoFun a0 a1 a2) = case shiftPairCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairKCo (under cuts) a2 of Refl -> Refl
+shiftPairKCo cuts (KCoAllDom a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairKCo cuts (KCoKind a0) = case shiftPairCo cuts a0 of Refl -> Refl
+
+-- | Prove the two-shift equation for @RCo@.
+shiftPairRCo :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (t :: RCo) -> shiftRCo a (shiftRCo i t) :~: shiftRCo i (shiftRCo c t)
+shiftPairRCo cuts (RCoVar x) = case shiftPairVar cuts x of Refl -> Refl
+shiftPairRCo cuts (RCoRefl a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoReplay a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> case shiftPairE cuts a3 of Refl -> Refl
+shiftPairRCo cuts (RCoPackPush a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> case shiftPairRCo cuts a3 of Refl -> Refl
+shiftPairRCo cuts (RCoSym a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoTrans a0 a1) = case shiftPairRCo cuts a0 of Refl -> case shiftPairRCo cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoSub a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoNew _ a1) = case shiftPairTys cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoArr _ a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairRCo cuts a2 of Refl -> case shiftPairRCo cuts a3 of Refl -> Refl
+shiftPairRCo cuts (RCoAll _ a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairK cuts a1 of Refl -> case shiftPairRCo (under cuts) a2 of Refl -> Refl
+shiftPairRCo cuts (RCoAllD _ a0 a1 a2) = case shiftPairCo cuts a0 of Refl -> case shiftPairKCo cuts a1 of Refl -> case shiftPairRCo (under cuts) a2 of Refl -> Refl
+shiftPairRCo cuts (RCoExists _ a1) = case shiftPairRCo cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoPi _ _ _ a2 a3 a4) = case shiftPairTy cuts a2 of Refl -> case shiftPairTy cuts a3 of Refl -> case shiftPairRCo (under cuts) a4 of Refl -> Refl
+shiftPairRCo cuts (RCoPiD _ _ _ a2 a3 a4) = case shiftPairCo cuts a2 of Refl -> case shiftPairCo cuts a3 of Refl -> case shiftPairRCo (under cuts) a4 of Refl -> Refl
+shiftPairRCo cuts (RCoCon _ a1) = case shiftPairRArgs cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoApp a0 a1) = case shiftPairRCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoDom a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoSoloField a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoCod a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoInst a0 a1) = case shiftPairRCo cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoInstK a0 a1) = case shiftPairRCo cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoInstArr a0 a1) = case shiftPairRCo cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoFunDom a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoFunInst a0 a1) = case shiftPairRCo cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoPiDom a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoInstR a0 a1) = case shiftPairRCo cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoCoInst a0 a1) = case shiftPairRCo cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoRCoArrL a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoRCoArrR a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoRCoInst a0 a1) = case shiftPairRCo cuts a0 of Refl -> case shiftPairRCo cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoField _ _ a2 a3 a4 a5) = case shiftPairTys cuts a2 of Refl -> case shiftPairRArgs cuts a3 of Refl -> case shiftPairEs cuts a4 of Refl -> case shiftPairRCo cuts a5 of Refl -> Refl
+shiftPairRCo cuts (RCoSizeArr a0 a1) = case shiftPairCo cuts a0 of Refl -> case shiftPairRCo cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoSizeArrCod a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoUTuple a0 a1) = case shiftPairTys cuts a0 of Refl -> case shiftPairRCos cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoUTupleElem _ a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRCo cuts (RCoUSum a0 a1) = case shiftPairTys cuts a0 of Refl -> case shiftPairRCos cuts a1 of Refl -> Refl
+shiftPairRCo cuts (RCoUSumElem _ a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+
+-- | Prove the two-shift equation for @RArg@.
+shiftPairRArg :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (t :: RArg) -> shiftRArg a (shiftRArg i t) :~: shiftRArg i (shiftRArg c t)
+shiftPairRArg cuts (RANom a0) = case shiftPairCo cuts a0 of Refl -> Refl
+shiftPairRArg cuts (RARep a0) = case shiftPairRCo cuts a0 of Refl -> Refl
+shiftPairRArg cuts (RAPhant a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairRArg cuts (RASizeOrd a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairRArg cuts (RASizeSub a0) = case shiftPairSizeSub cuts a0 of Refl -> Refl
+
+-- | Prove the two-shift equation for @SubMultCo@.
+shiftPairSubMultCo :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (t :: SubMultCo) -> shiftSubMultCo a (shiftSubMultCo i t) :~: shiftSubMultCo i (shiftSubMultCo c t)
+shiftPairSubMultCo cuts (SMCoRefl a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairSubMultCo cuts (SMCoOne _ a0 a1 h1 h2 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairTy cuts h1 of Refl -> case shiftPairTy cuts h2 of Refl -> case shiftPairTy cuts a2 of Refl -> case shiftPairTy cuts a3 of Refl -> Refl
+shiftPairSubMultCo cuts (SMCoArr _ a0 a1 h1 h2 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairTy cuts h1 of Refl -> case shiftPairTy cuts h2 of Refl -> case shiftPairSubMultCo cuts a2 of Refl -> case shiftPairSubMultCo cuts a3 of Refl -> Refl
+shiftPairSubMultCo cuts (SMCoAll _ a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairK cuts a1 of Refl -> case shiftPairSubMultCo (under cuts) a2 of Refl -> Refl
+shiftPairSubMultCo cuts (SMCoPi _ _ a1 a2 a3) = case shiftPairTy cuts a1 of Refl -> case shiftPairTy cuts a2 of Refl -> case shiftPairSubMultCo (under cuts) a3 of Refl -> Refl
+shiftPairSubMultCo cuts (SMCoTrans a0 a1) = case shiftPairSubMultCo cuts a0 of Refl -> case shiftPairSubMultCo cuts a1 of Refl -> Refl
+
+-- | Prove the two-shift equation for @SizeOrdEv@.
+shiftPairSizeOrd :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (t :: SizeOrdEv) -> shiftSizeOrd a (shiftSizeOrd i t) :~: shiftSizeOrd i (shiftSizeOrd c t)
+shiftPairSizeOrd cuts (SOrdVar x) = case shiftPairVar cuts x of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdCast a0 a1 a2) = case shiftPairSizeOrd cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> case shiftPairCo cuts a2 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdReflLe _ a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdZeroLe a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdUpLt a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdTransLe _ a0 a1) = case shiftPairSizeOrd cuts a0 of Refl -> case shiftPairSizeOrd cuts a1 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdTransLt _ a0 a1) = case shiftPairSizeOrd cuts a0 of Refl -> case shiftPairSizeOrd cuts a1 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdTransLtLe _ a0 a1) = case shiftPairSizeOrd cuts a0 of Refl -> case shiftPairSizeOrd cuts a1 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdTransLeLt _ a0 a1) = case shiftPairSizeOrd cuts a0 of Refl -> case shiftPairSizeOrd cuts a1 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdLtToLe a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdUpMonoLe a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdUpMonoLt a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdLtUp a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdUpLe a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdMaxL a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdMaxR a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdMaxLubLe a0 a1) = case shiftPairSizeOrd cuts a0 of Refl -> case shiftPairSizeOrd cuts a1 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdMaxLubLt _ a0 a1) = case shiftPairSizeOrd cuts a0 of Refl -> case shiftPairSizeOrd cuts a1 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdFinInf a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdLeInf a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdExtZeroLe a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdFinMonoLe a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdFinUnpackLe a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdFinLt a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdFinUnpackLt a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdExtLtToLe a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdExtUpLe a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdExtLtToUpLe a0) = case shiftPairSizeOrd cuts a0 of Refl -> Refl
+shiftPairSizeOrd cuts (SOrdExtMaxLubLe a0 a1) = case shiftPairSizeOrd cuts a0 of Refl -> case shiftPairSizeOrd cuts a1 of Refl -> Refl
+
+-- | Prove the two-shift equation for @SizeSubEv@.
+shiftPairSizeSub :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (t :: SizeSubEv) -> shiftSizeSub a (shiftSizeSub i t) :~: shiftSizeSub i (shiftSizeSub c t)
+shiftPairSizeSub cuts (SSubVar x) = case shiftPairVar cuts x of Refl -> Refl
+shiftPairSizeSub cuts (SubCast a0 a1) = case shiftPairSizeSub cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairSizeSub cuts (SubRefl a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairSizeSub cuts (SubTrans a0 a1) = case shiftPairSizeSub cuts a0 of Refl -> case shiftPairSizeSub cuts a1 of Refl -> Refl
+shiftPairSizeSub cuts (SubFun _ a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairSizeSub cuts a2 of Refl -> case shiftPairSizeSub cuts a3 of Refl -> Refl
+shiftPairSizeSub cuts (SubDelay _ a0 a1 a2 a3 a4 a5) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairTy cuts a2 of Refl -> case shiftPairTy cuts a3 of Refl -> case shiftPairSizeOrd cuts a4 of Refl -> case shiftPairSizeSub (under (under cuts)) a5 of Refl -> Refl
+shiftPairSizeSub cuts (SubCov _ _ pre post i j ev) = case shiftPairTys cuts pre of Refl -> case shiftPairTys cuts post of Refl -> case shiftPairTy cuts i of Refl -> case shiftPairTy cuts j of Refl -> case shiftPairSizeOrd cuts ev of Refl -> Refl
+shiftPairSizeSub cuts (SubContra _ _ pre post i j ev) = case shiftPairTys cuts pre of Refl -> case shiftPairTys cuts post of Refl -> case shiftPairTy cuts i of Refl -> case shiftPairTy cuts j of Refl -> case shiftPairSizeOrd cuts ev of Refl -> Refl
+
+-- | Prove the two-shift equation for @CloseCoSlot@.
+shiftPairCloseCoSlot :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (sl :: CloseCoSlot) -> shiftCloseCoSlot a (shiftCloseCoSlot i sl) :~: shiftCloseCoSlot i (shiftCloseCoSlot c sl)
+shiftPairCloseCoSlot _ CCSlotFresh = Refl
+shiftPairCloseCoSlot cuts (CCSlotClose tgt) = case shiftPairCloseCoTarget cuts tgt of Refl -> Refl
+
+-- | Prove the two-shift equation for @List CloseCoSlot@.
+shiftPairCloseCoSlots :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (sls :: List CloseCoSlot) -> shiftCloseCoSlots a (shiftCloseCoSlots i sls) :~: shiftCloseCoSlots i (shiftCloseCoSlots c sls)
+shiftPairCloseCoSlots _ [] = Refl
+shiftPairCloseCoSlots cuts (sl : sls) = case shiftPairCloseCoSlot cuts sl of Refl -> case shiftPairCloseCoSlots cuts sls of Refl -> Refl
+
+-- | Prove the two-shift equation for @List (List CloseCoSlot)@.
+shiftPairCloseCoPlans :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (ps :: List (List CloseCoSlot)) -> shiftCloseCoPlans a (shiftCloseCoPlans i ps) :~: shiftCloseCoPlans i (shiftCloseCoPlans c ps)
+shiftPairCloseCoPlans _ [] = Refl
+shiftPairCloseCoPlans cuts (p : ps) = case shiftPairCloseCoSlots cuts p of Refl -> case shiftPairCloseCoPlans cuts ps of Refl -> Refl
+
+-- | Prove the two-shift equation for @CloseCoTarget@.
+shiftPairCloseCoTarget :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (tgt :: CloseCoTarget) -> shiftCloseCoTarget a (shiftCloseCoTarget i tgt) :~: shiftCloseCoTarget i (shiftCloseCoTarget c tgt)
+shiftPairCloseCoTarget cuts (CCTCon _ pre post plans) = case shiftPairTys cuts pre of Refl -> case shiftPairTys cuts post of Refl -> case shiftPairCloseCoPlans cuts plans of Refl -> Refl
+shiftPairCloseCoTarget cuts (CCTDelay mf fn) = case shiftPairTy cuts mf of Refl -> case shiftPairTy cuts fn of Refl -> Refl
+shiftPairCloseCoTarget cuts (CCTArr _ mf mp a0 tgt) = case shiftPairTy cuts mf of Refl -> case shiftPairTy cuts mp of Refl -> case shiftPairTy cuts a0 of Refl -> case shiftPairCloseCoTarget cuts tgt of Refl -> Refl
+
+-- | Prove the two-shift equation for @Expr@.
+shiftPairE :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (t :: Expr) -> shiftE a (shiftE i t) :~: shiftE i (shiftE c t)
+shiftPairE cuts (EVar x) = case shiftPairVar cuts x of Refl -> Refl
+shiftPairE _ (EMatch _) = Refl
+shiftPairE _ EMultOne = Refl
+shiftPairE _ EMultMany = Refl
+shiftPairE cuts (EMultMul a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> Refl
+shiftPairE _ ESize0 = Refl
+shiftPairE cuts (ESizeUp a0) = case shiftPairE cuts a0 of Refl -> Refl
+shiftPairE cuts (ESolo a0) = case shiftPairE cuts a0 of Refl -> Refl
+shiftPairE cuts (ESizeMax a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> Refl
+shiftPairE cuts (ESizeFin a0) = case shiftPairE cuts a0 of Refl -> Refl
+shiftPairE _ ESizeInfty = Refl
+shiftPairE cuts (ELam _ a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE (under cuts) a2 of Refl -> Refl
+shiftPairE cuts (ELamR _ _ a1 a2 a3) = case shiftPairTy cuts a1 of Refl -> case shiftPairTy cuts a2 of Refl -> case shiftPairE (under cuts) a3 of Refl -> Refl
+shiftPairE cuts (EIntAdd _ a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> Refl
+shiftPairE cuts (EPrimOp1 _ _ a0) = case shiftPairE cuts a0 of Refl -> Refl
+shiftPairE cuts (EPrimOp2 _ _ a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> Refl
+shiftPairE cuts (EUTuple rs ts es) = case shiftPairTys cuts rs of Refl -> case shiftPairTys cuts ts of Refl -> case shiftPairEs cuts es of Refl -> Refl
+shiftPairE cuts (ECaseUTuple e r arm) = case shiftPairE cuts e of Refl -> case shiftPairTy cuts r of Refl -> case shiftPairE cuts arm of Refl -> Refl
+shiftPairE cuts (EUSum rs ts _ e) = case shiftPairTys cuts rs of Refl -> case shiftPairTys cuts ts of Refl -> case shiftPairE cuts e of Refl -> Refl
+shiftPairE cuts (ECaseUSum e r alts) = case shiftPairE cuts e of Refl -> case shiftPairTy cuts r of Refl -> case shiftPairEs cuts alts of Refl -> Refl
+shiftPairE cuts (EApp a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> Refl
+shiftPairE cuts (ECaseSolo a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> Refl
+shiftPairE cuts (ETLam _ a0 a1) = case shiftPairK cuts a0 of Refl -> case shiftPairE (under cuts) a1 of Refl -> Refl
+shiftPairE cuts (ETApp a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> Refl
+shiftPairE cuts (ECoLam a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE (under cuts) a2 of Refl -> Refl
+shiftPairE cuts (ECoLamR a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE (under cuts) a2 of Refl -> Refl
+shiftPairE cuts (EPack a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> Refl
+shiftPairE cuts (EUnpack a0 a1 a2 a3 a4) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> case shiftPairTy cuts a3 of Refl -> case shiftPairE (under (under cuts)) a4 of Refl -> Refl
+shiftPairE cuts (EObservedCase a0 a1 a2 a3 a4) = case shiftPairTy cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> case shiftPairTy cuts a3 of Refl -> case shiftPairEs (under (under cuts)) a4 of Refl -> Refl
+shiftPairE cuts (EObservedField a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> Refl
+shiftPairE cuts (EPrivateField a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> Refl
+shiftPairE cuts (EUnpackNested a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> case shiftPairTy cuts a2 of Refl -> case shiftPairEs (under (under cuts)) a3 of Refl -> Refl
+shiftPairE cuts (EUnpackCase a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> case shiftPairTy cuts a2 of Refl -> case shiftPairEs (under cuts) a3 of Refl -> Refl
+shiftPairE cuts (EUnpackPack a0 a1 a2 a3 a4) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairTy cuts a2 of Refl -> case shiftPairE cuts a3 of Refl -> case shiftPairE (under (under cuts)) a4 of Refl -> Refl
+shiftPairE cuts (ECoApp a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairE cuts (ECoAppR a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairRCo cuts a1 of Refl -> Refl
+shiftPairE cuts (ECast a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+shiftPairE cuts (ECastR a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairRCo cuts a1 of Refl -> Refl
+shiftPairE cuts (ESubMult a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairSubMultCo cuts a1 of Refl -> Refl
+shiftPairE cuts (ESizeOrdLam a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairE (under cuts) a1 of Refl -> Refl
+shiftPairE cuts (ESizeSubLam a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE (under cuts) a2 of Refl -> Refl
+shiftPairE cuts (ESizeOrdApp a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairSizeOrd cuts a1 of Refl -> Refl
+shiftPairE cuts (ESizeSubApp a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairSizeSub cuts a1 of Refl -> Refl
+shiftPairE cuts (EDelay _ a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> Refl
+shiftPairE cuts (EForce a0 a1 a2) = case shiftPairTy cuts a0 of Refl -> case shiftPairSizeOrd cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> Refl
+shiftPairE cuts (ECoerceSize a0 a1) = case shiftPairE cuts a0 of Refl -> case shiftPairSizeSub cuts a1 of Refl -> Refl
+shiftPairE cuts (ECloseCo tgt body) = case shiftPairCloseCoTarget cuts tgt of Refl -> case shiftPairE (under cuts) body of Refl -> Refl
+shiftPairE cuts (ECon _ _ a2 _ a4 a5 a6) = case shiftPairTys cuts a2 of Refl -> case shiftPairTys cuts a4 of Refl -> case shiftPairRArgs cuts a5 of Refl -> case shiftPairEs cuts a6 of Refl -> Refl
+shiftPairE cuts (ECaseLit a0 a1 _ a3 a4) = case shiftPairE cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairEs (under cuts) a3 of Refl -> case shiftPairE (under cuts) a4 of Refl -> Refl
+shiftPairE cuts (ECase a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairE cuts a1 of Refl -> case shiftPairTy cuts a2 of Refl -> case shiftPairEs cuts a3 of Refl -> Refl
+shiftPairE cuts (ECaseMatch a0 a1 a2 a3) = case shiftPairE cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> case shiftPairE cuts a3 of Refl -> Refl
+shiftPairE cuts (ECaseR a0 a1 a2 a3 a4 a5) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> case shiftPairCo cuts a3 of Refl -> case shiftPairTy cuts a4 of Refl -> case shiftPairEs cuts a5 of Refl -> Refl
+shiftPairE cuts (ELet a0 a1 a2 a3) = case shiftPairTy cuts a0 of Refl -> case shiftPairTy cuts a1 of Refl -> case shiftPairE cuts a2 of Refl -> case shiftPairE (under cuts) a3 of Refl -> Refl
+shiftPairE cuts (EFix a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairE (under cuts) a1 of Refl -> Refl
+shiftPairE _ (ELit _) = Refl
+shiftPairE cuts (ETy a0) = case shiftPairTy cuts a0 of Refl -> Refl
+shiftPairE cuts (EAbsurd a0 a1) = case shiftPairTy cuts a0 of Refl -> case shiftPairCo cuts a1 of Refl -> Refl
+
+-- | Prove the two-shift equation for @List Ty@.
+shiftPairTys :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (ts :: List Ty) -> shiftTys a (shiftTys i ts) :~: shiftTys i (shiftTys c ts)
+shiftPairTys _ [] = Refl
+shiftPairTys cuts (x : xs) = case shiftPairTy cuts x of Refl -> case shiftPairTys cuts xs of Refl -> Refl
+
+-- | Prove the two-shift equation for @List Co@.
+shiftPairCos :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (ts :: List Co) -> shiftCos a (shiftCos i ts) :~: shiftCos i (shiftCos c ts)
+shiftPairCos _ [] = Refl
+shiftPairCos cuts (x : xs) = case shiftPairCo cuts x of Refl -> case shiftPairCos cuts xs of Refl -> Refl
+
+-- | Prove the two-shift equation for @List RCo@.
+shiftPairRCos :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (ts :: List RCo) -> shiftRCos a (shiftRCos i ts) :~: shiftRCos i (shiftRCos c ts)
+shiftPairRCos _ [] = Refl
+shiftPairRCos cuts (x : xs) = case shiftPairRCo cuts x of Refl -> case shiftPairRCos cuts xs of Refl -> Refl
+
+-- | Prove the two-shift equation for @List RArg@.
+shiftPairRArgs :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (ts :: List RArg) -> shiftRArgs a (shiftRArgs i ts) :~: shiftRArgs i (shiftRArgs c ts)
+shiftPairRArgs _ [] = Refl
+shiftPairRArgs cuts (x : xs) = case shiftPairRArg cuts x of Refl -> case shiftPairRArgs cuts xs of Refl -> Refl
+
+-- | Prove the two-shift equation for @List Expr@.
+shiftPairEs :: forall (a :: Nat) (i :: Nat) (c :: Nat). Cuts a i c -> foreach (ts :: List Expr) -> shiftEs a (shiftEs i ts) :~: shiftEs i (shiftEs c ts)
+shiftPairEs _ [] = Refl
+shiftPairEs cuts (x : xs) = case shiftPairE cuts x of Refl -> case shiftPairEs cuts xs of Refl -> Refl
+-- END GENERATED SHIFT PAIRS
+{- FOURMOLU_ENABLE -}

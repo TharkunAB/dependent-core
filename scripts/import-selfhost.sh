@@ -678,10 +678,34 @@ run_step() {
 }
 
 run_context() {
-  local rc=0
-  run_check_module 67 "DHCore.Dep.Context" 0 93 "$ROOT/src/DHCore/Dep/Context.hs" \
-    --show-assumptions shiftSelected noCoerEntryAt || rc=1
-  run_check_module_omit 68 "DHCore.Dep.Context" 95 "$ROOT/src/DHCore/Dep/Context.hs" || rc=1
+  local rc=0 tag log group
+  local members=(
+    shiftPairK shiftPairTy shiftPairTys shiftPairE shiftPairEs shiftPairCo shiftPairCos
+    shiftPairRArgs shiftPairRCo shiftPairKCo shiftPairRCos shiftPairSizeOrd shiftPairSizeSub
+    shiftPairSubMultCo shiftPairCloseCoTarget shiftPairCloseCoPlans shiftPairCloseCoSlots
+  )
+  group=$(IFS=+; echo "${members[*]}")
+  # GHC inlines the single call to shiftShiftK into shiftShiftEntry.
+  local proofs=(under shiftPairVar "$group" "${members[@]}" shiftShiftTy shiftShiftEntry lookupWkWith lookupWk)
+  run_check_module 67 "DHCore.Dep.Context" 0 115 "$ROOT/src/DHCore/Dep/Context.hs" \
+    --show-assumptions shiftSelected noCoerEntryAt "${proofs[@]}" || rc=1
+  run_check_module_omit 68 "DHCore.Dep.Context" 117 "$ROOT/src/DHCore/Dep/Context.hs" || rc=1
+  for tag in 067 068; do
+    [[ ! -e "$WORK/failed/$tag" ]] || continue
+    log="$build_dir/import-selfhost/logs/$tag.log"
+    if ! awk -v proofs="${proofs[*]}" '
+        /\[assumes:/ { conditional=1 }
+        $1 == "OK" && $3 == "::" { checked[$2]=1 }
+        END {
+          count=split(proofs, names)
+          for (i=1; i<=count; i++) if (!checked[names[i]]) exit 1
+          exit conditional
+        }
+      ' "$log"; then
+      echo "FAIL DHCore.Dep.Context ($tag): conditional proof or missing weakening proof" >"$WORK/logs/$tag.log"
+      echo "DHCore.Dep.Context" >"$WORK/failed/$tag"
+    fi
+  done
   return "$rc"
 }
 
